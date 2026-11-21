@@ -1335,7 +1335,7 @@
 - 验证结论：后端 5446 passed / 0 skipped；前端 820 passed；真实 Weaviate 1.27.10 探针 PASS；ffmpeg 媒体链路 21 passed；知识库定向契约/存储/解析/向量/manager/工具/API/隔离全绿；Mock 回归以契约 Mock + 前端 mock 等价通过。
 - 产出物清单：4 个 public 契约 + CHANGELOG/STUB_INDEX；后端内核 17 文件 + router + tools + agents 清理；前端客户端/页面/3 组件/路由/i18n；后端 8 个测试文件 + 前端 2 个测试文件；证据目录（gate_summary + 4 日志 + Weaviate/ASR 探针与日志）。
 - 未闭合项：faster-whisper 真实转写（HF 网络阻断）。
-- Git 状态提示：用户已授权收口；保留子代理误建提交 `c58aeb6`，以第二个提交收口剩余改动（不做历史改写）。
+- Git 收口：保留子代理误建提交 `c58aeb6`，剩余改动以 `3871dbe` 收口（31 文件）；工作区干净，未推送、未改写历史。
 
 ### (4) 请示闭环追踪
 
