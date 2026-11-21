@@ -76,3 +76,13 @@ pytest-asyncio>=0.23
 
 # PDF 文档解析（server/core/document/parser.py 可选依赖；缺失时对应测试应跳过）
 pypdf>=4.0
+
+# ----------------------------------------
+# 独立知识库多模态解析（server/core/knowledge/asr.py、media.py、parsers/）
+# ----------------------------------------
+# 本地语音转写（asr.py 的 faster_whisper provider；缺失时 ASR 走不可用降级）
+faster-whisper>=1.0.3
+# ffmpeg 可执行文件兜底发现（media.py 的 ffmpeg_fallback_to_imageio 回退路径）
+imageio-ffmpeg>=0.5.1
+# 三层契约与解析结果的数据校验（rules-3 §一 validation）
+jsonschema>=4.0

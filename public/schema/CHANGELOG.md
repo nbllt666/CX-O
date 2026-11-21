@@ -2,6 +2,32 @@
 
 > 遵循 AC 范式 v6 rules-3 §六 契约版本化规则。所有契约变更必须记录版本号、变更内容、变更原因、影响范围。
 
+## [1.16.0] - 2026-11-21
+
+### 变更内容
+
+- **数据契约新增（MINOR）**：新增 `schema/knowledge.schema.json`（@version 1.0.0，draft-07，`$id: https://cxo.local/schema/knowledge.schema.json`）
+  - 6 个 definitions：`parse_status`（5 状态枚举）/ `item_type`（doc_chunk、experience）/ `error_codes`（8 个全局错误码）
+  - 3 类实体：`knowledge_document` / `knowledge_item` / `knowledge_search_hit`，顶层 `oneOf` 三选一
+- **接口契约新增（MINOR）**：新增 `interface_stub/knowledge_service.pyi`
+  - `KnowledgeManager` 10 个公开方法 + `__init__`（共 11 个类签名）
+  - 模块级 `parse(source_path, filename, mime, config=None) -> "ParseResult"`
+  - 7 个异常类（仅类头，无方法）：`KnowledgeError` / `KnowledgeValidationError` / `KnowledgeParseError` / `KnowledgeUnsupportedMediaError` / `KnowledgeStoreError` / `KnowledgeASRUnavailableError` / `KnowledgeFFmpegUnavailableError`
+- **配置契约新增（MINOR）**：新增 `config_template/knowledge_config.json`（39 个配置键，每个 property 带 default，`additionalProperties: false`；`collection_prefix` 默认 `CXOKnowledge`）
+- **预生成 Mock 新增**：新增 `pre_generated_mock/mock_knowledge_service.py`（`MockKnowledgeService`，10 个公开方法，与 `.pyi` 同名同参）
+- **测试套件新增**：`CX-O-SERVER/tests/test_knowledge_contract.py`（三层契约 + Mock + 日志可验证性用例）
+
+### 变更原因
+
+- spec `sync-cxhms-knowledge-base` 实施：将 CXHMS 已冻结的模块11 独立知识库三层契约同步为 CX-O 口径（`server/core/knowledge/` 路径、`CXO` 前缀），使 CX-O 在不复制实现的前提下先获得可并行开发的契约与 Mock 支点（rules-3 §四/§五）
+- 人类显式授权（批准 spec `sync-cxhms-knowledge-base`）：仅新建上述 4 个 public 文件 + 追加本 CHANGELOG 条目与 `interface_stub/STUB_INDEX.md` 索引行，不修改 `public/` 既有正文
+
+### 影响范围
+
+- MINOR 变更（纯新增契约）：不阻断既有模块。4 个文件独立于现有 schema / .pyi / config / 预生成 Mock
+- `public/pre_generated_mock/__init__.py` 未修改；消费方直接按模块路径导入 `mock_knowledge_service.py`
+- 版本序列：`1.15.0` → `1.16.0`（MINOR）。后续 `KnowledgeManager` 真实实现落地时按 `.pyi` 签名对齐，不改既有契约
+
 ## [1.15.0] - 2026-09-30
 
 ### 变更内容
