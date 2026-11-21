@@ -40,7 +40,7 @@ _SERVER_DIR = os.path.dirname(_CORE_DIR)
 _SERVER_ROOT = os.path.dirname(_SERVER_DIR)
 _EMBEDDED_DATA_DIR = os.path.join(_SERVER_ROOT, "data", "weaviate_knowledge")
 
-# 与 CX-O config/default.yaml 保持一致的默认值（配置缺失时兜底）
+# 与 CX-O server.config 的 memory.weaviate / vector 配置保持一致的默认值（配置缺失时兜底）
 _DEFAULT_COLLECTION_PREFIX = "CXOKnowledge"
 _DEFAULT_VECTOR_ENABLED = True
 _DEFAULT_VECTOR_SIZE = 1024

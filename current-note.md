@@ -1295,3 +1295,62 @@
 - 验证结论：定向 130 passed；全量 5298 passed / 0 failed / 263.11s；合规 diff 为空。
 - 产出物清单：3 个生产文件、2 个测试文件（+8 例）、变更文档与本 note 段落。
 - 未闭合项：SILENT 判定晚到的 ASR 上下文边界、E2E 未跑。
+
+---
+
+## 〇、最新变更（2026-11-21 19:20）：从上游 CXHMS 同步独立知识库（模块11-20261121-01）
+
+> 关联 spec：`.trae/specs/sync-cxhms-knowledge-base/`（change-id `sync-cxhms-knowledge-base`）
+> 关联变更文档：`.trae/documents/20261121_模块11_同步上游独立知识库.md`（status=已完成）
+> 闸门证据：`.trae/documents/test_reports/knowledge_gate_20261121/`
+
+### (1) 工程过程
+
+1. 需求收束：用户四项裁决（目标 CX-O / 后端+契约+前端+测试 / 全模态解析 / 复用 Weaviate）。
+2. spec 三件套 + GN-004 T1 审查（警示放行）→ 用户批准 → 实现。
+3. Task 0~11：契约与 Mock → 内核基础层 → 向量索引 ∥ 解析器/媒体 → manager/registry → API+Agent 清理 → 工具 → 配置/装配 → 前端 ∥ 隔离测试 → 前端测试。
+4. Task 12：后端 5443 passed / 前端 820 passed → GN-004 T3 警示放行 → 修复 3 项 WARN（Agent 清理解耦、锚点状态、台账来源）→ 复跑 5445 passed。
+5. Task 13：变更文档结果、README、本 note 收尾。
+6. Task 14：补装 imageio-ffmpeg/faster-whisper；临时 Weaviate 1.27.10 探针 PASS；ffmpeg 媒体链路 21 passed；最终全量 5446 passed / 0 skipped。
+
+### (2) 交接状态
+
+| 对象 | 状态（三值标记） |
+|------|------------------|
+| 三层契约 + Mock | 已闭合 |
+| 后端内核（17 文件） | 已闭合 |
+| API 10 端点 + 2 工具 | 已闭合 |
+| Agent 删除联动清理 | 已闭合（registry/manager 缺失也可清理） |
+| 前端页面/路由/i18n | 已闭合 |
+| 后端全量回归 | 已闭合（5446 passed / 0 skipped） |
+| 前端三重闸门 | 已闭合（typecheck 0 / lint 0 / 820 passed） |
+| GN-004 合流前审查 | 已闭合（警示放行，WARN 已修复） |
+| 真实 Weaviate 向量链路 | 已闭合（1.27.10 探针 PASS，容器已清理） |
+| ffmpeg 真机媒体链路 | 已闭合（21 passed / 0 skipped） |
+| faster-whisper 真实转写 | 未闭合（依赖已装、可用；模型下载被 HF 网络阻断，失败语义已验证） |
+| 根 AGENTS.md 同步 | 已闭合（V-20261121-07 授权，已同步 §4.11 与计数） |
+
+### (3) 最终结果
+
+- 验证结论：后端 5446 passed / 0 skipped；前端 820 passed；真实 Weaviate 1.27.10 探针 PASS；ffmpeg 媒体链路 21 passed；知识库定向契约/存储/解析/向量/manager/工具/API/隔离全绿；Mock 回归以契约 Mock + 前端 mock 等价通过。
+- 产出物清单：4 个 public 契约 + CHANGELOG/STUB_INDEX；后端内核 17 文件 + router + tools + agents 清理；前端客户端/页面/3 组件/路由/i18n；后端 8 个测试文件 + 前端 2 个测试文件；证据目录（gate_summary + 4 日志 + Weaviate/ASR 探针与日志）。
+- 未闭合项：faster-whisper 真实转写（HF 网络阻断）。
+- Git 状态提示：用户已授权收口；保留子代理误建提交 `c58aeb6`，以第二个提交收口剩余改动（不做历史改写）。
+
+### (4) 请示闭环追踪
+
+| 追踪 ID | 请示内容 | 响应 | 状态 |
+|---------|---------|------|------|
+| V-20261121-01 | 同步目标仓库 | 同步到 C:\CX-O | 已闭合 |
+| V-20261121-02 | 交付范围 | 后端+契约+前端+测试 | 已闭合 |
+| V-20261121-03 | 媒体解析范围 | 文本+图片+音频+视频 | 已闭合 |
+| V-20261121-04 | 向量检索接线 | 复用 CX-O Weaviate，前缀 CXOKnowledge | 已闭合 |
+| V-20261121-05 | GN-004 T1 警示放行处置 | 8 条 WARN/INFO 全部修订后继续 | 已闭合 |
+| V-20261121-06 | GN-004 T3 警示放行处置 | 3 项 WARN 修复并复跑全量 | 已闭合 |
+| V-20261121-07 | 根 AGENTS.md 同步 + Git 收口授权 | 用户回复「授权」；已同步 AGENTS.md，按保留 c58aeb6 + 追加提交收口 | 已闭合 |
+
+### (5) 审查记录
+
+- GN-004 T1：`8a84154d-cc9b-45e3-926a-8ecc3cb96233`，警示放行。
+- GN-004 T3：`64f44325-dc37-4ee4-8387-dbafcc3888e1`，警示放行；修复 agent `c8021d4c-c628-44b8-a0e6-c72caf985ccd`。
+- 结论：无 BLOCK / SOFT_BLOCK；未闭合项已显式登记。

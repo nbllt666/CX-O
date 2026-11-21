@@ -358,6 +358,9 @@ async def lifespan(app: FastAPI):
             else:
                 embedding_model = services.llm_client
 
+            # 共享嵌入模型供知识库装配复用（两条分支均覆盖；向量搜索未启用时为 None）
+            services.embedding_model = embedding_model
+
             vector_backend = settings.config.memory.vector_backend
             if vector_backend == "weaviate":
                 services.memory_manager.enable_vector_search(
@@ -388,6 +391,20 @@ async def lifespan(app: FastAPI):
                 )
 
         await init_service("向量搜索", _init_vector_search, logger_=lifespan_logger)
+
+    def _init_knowledge_registry():
+        from server.core.knowledge import KnowledgeRegistry
+        from server.core.knowledge.config import load_knowledge_config
+
+        registry = KnowledgeRegistry(
+            config=load_knowledge_config(),
+            embedding_model=getattr(services, "embedding_model", None),
+        )
+        services.knowledge_registry = registry
+        return registry
+
+    # 装配失败由 init_service 记录并继续启动；未装配时 /api/knowledge/* 由依赖层返回 503
+    await init_service("知识库", _init_knowledge_registry, logger_=lifespan_logger)
 
     async def _init_alarm_and_ws():
         from server.core.alarm import get_alarm_manager
@@ -1108,6 +1125,14 @@ async def lifespan(app: FastAPI):
         close_all_graph_databases()
 
     await shutdown_service("图数据库", _shutdown_graph, logger_=lifespan_logger)
+
+    async def _shutdown_knowledge():
+        registry = getattr(services, "knowledge_registry", None)
+        if registry is not None:
+            registry.close_all()
+
+    # 知识库关闭失败只告警，不阻断后续关闭步骤
+    await shutdown_service("知识库", _shutdown_knowledge, logger_=lifespan_logger)
 
     async def _shutdown_alarm():
         from server.core.alarm import get_alarm_manager

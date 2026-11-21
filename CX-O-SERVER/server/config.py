@@ -1337,6 +1337,85 @@ class DreamSection(BaseModel):
     )
 
 
+class KnowledgeConfig(BaseModel):
+    """模块11 独立知识库配置节（39 键）。
+
+    默认值必须与 public/config_template/knowledge_config.json 配置契约保持同步
+    （与 server/core/knowledge/config.py::CODE_DEFAULTS 一致）。此处内联声明默认值，
+    不在本模块顶层 import server.core.knowledge.*（会与 knowledge.vector_index 形成循环导入）。
+    """
+
+    enabled: bool = True
+    db_dir: str = "data"
+    db_filename_prefix: str = "knowledge"
+    files_dir: str = "data/knowledge_files"
+    collection_prefix: str = "CXOKnowledge"
+    max_document_size_mb: int = 20
+    max_media_size_mb: int = 200
+    allowed_document_mimes: List[str] = Field(
+        default_factory=lambda: [
+            "application/pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/msword",
+            "text/plain",
+            "text/markdown",
+        ]
+    )
+    allowed_image_mimes: List[str] = Field(
+        default_factory=lambda: ["image/png", "image/jpeg", "image/webp", "image/bmp"]
+    )
+    allowed_audio_mimes: List[str] = Field(
+        default_factory=lambda: [
+            "audio/mpeg",
+            "audio/wav",
+            "audio/x-wav",
+            "audio/mp4",
+            "audio/flac",
+            "audio/ogg",
+            "audio/aac",
+            "audio/opus",
+        ]
+    )
+    allowed_video_mimes: List[str] = Field(
+        default_factory=lambda: [
+            "video/mp4",
+            "video/quicktime",
+            "video/x-matroska",
+            "video/webm",
+            "video/x-msvideo",
+            "video/x-flv",
+        ]
+    )
+    chunk_size: int = 800
+    chunk_overlap: int = 120
+    max_chunks_per_document: int = 2000
+    parse_max_workers: int = 2
+    asr_provider: str = "faster_whisper"
+    asr_model: str = "small"
+    asr_device: str = "auto"
+    asr_compute_type: str = "int8"
+    asr_language: str = "zh"
+    asr_download_root: str = "data/models/faster_whisper"
+    asr_base_url: str = ""
+    asr_api_key: str = ""
+    asr_timeout_seconds: int = 600
+    ffmpeg_path: str = ""
+    ffmpeg_fallback_to_imageio: bool = True
+    ffmpeg_audio_sample_rate: int = 16000
+    video_frame_interval_seconds: int = 10
+    video_max_frames: int = 12
+    max_media_duration_seconds: int = 3600
+    vector_enabled: bool = True
+    vector_top_k_default: int = 8
+    vector_top_k_max: int = 50
+    vector_rrf_k: int = 60
+    fts_enabled: bool = True
+    fts_fallback_like: bool = True
+    search_top_k_default: int = 8
+    search_top_k_max: int = 50
+    preview_chars: int = 500
+
+
 class UnifiedConfig(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
@@ -1378,6 +1457,8 @@ class UnifiedConfig(BaseModel):
     # CX-O 自主系统 / 梦境引擎（Task 6.2 迁移自 server/autonomy/data/*.json，零侵入）
     autonomy: AutonomySection = Field(default_factory=AutonomySection)
     dream: DreamSection = Field(default_factory=DreamSection)
+    # 模块11 独立知识库（39 键与 public/config_template/knowledge_config.json 契约同步）
+    knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
 
 
 def atomic_write_json(path: str, data: Dict[str, Any]) -> None:

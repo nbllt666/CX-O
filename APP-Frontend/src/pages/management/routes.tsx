@@ -22,6 +22,7 @@ import {
   Archive,
   AudioLines,
   AudioWaveform,
+  BookOpen,
   Bot,
   Brain,
   Captions,
@@ -248,6 +249,13 @@ export const MANAGEMENT_ROUTES: readonly ManagementRouteEntry[] = [
     titleKey: 'management.nav.cxfc',
     icon: Plug,
     Component: lazy(() => import('./CxfcPage')),
+  },
+  // ── 知识库页（Task 9，仅追加，不改既有条目） ──
+  {
+    path: 'knowledge',
+    titleKey: 'management.nav.knowledge',
+    icon: BookOpen,
+    Component: lazy(() => import('./KnowledgePage')),
   },
 ];
 

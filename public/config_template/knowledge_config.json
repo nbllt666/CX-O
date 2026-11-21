@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cxo.local/config_template/knowledge_config.json",
   "title": "CX-O Knowledge Config",
-  "description": "CX-O 独立知识库配置契约（rules-3 §三）。定义 knowledge 段的全部配置参数、默认值与自动补齐规则（auto_fill）：配置加载时按 config/default.yaml::knowledge → 本契约 default → 代码兜底 顺序补齐缺失字段。相对路径（db_dir / files_dir / asr_download_root）在 CX-O 中解析到 CX-O-SERVER 根目录。禁止业务代码硬编码这些配置参数。",
+  "description": "CX-O 独立知识库配置契约（rules-3 §三）。定义 knowledge 段的全部配置参数、默认值与自动补齐规则（auto_fill）：配置加载时按 server.config 的 knowledge 段 → 本契约 default → 代码兜底 顺序补齐缺失字段。相对路径（db_dir / files_dir / asr_download_root）在 CX-O 中解析到 CX-O-SERVER 根目录。禁止业务代码硬编码这些配置参数。",
   "type": "object",
   "additionalProperties": false,
   "properties": {

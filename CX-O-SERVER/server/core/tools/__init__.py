@@ -104,6 +104,11 @@ from .graph_tools import (
     user_graph_update_relation,
 )
 from .mcp import MCPManager, MCPServer
+from .knowledge_tools import (
+    register_knowledge_tools,
+    search_knowledge,
+    write_knowledge_experience,
+)
 from .registry import Tool, ToolRegistry, parse_tool_args, tool_registry
 from .summary_tools import (
     clear_summary_context,
@@ -141,6 +146,10 @@ __all__ = [
     "acp_join_group",
     "acp_leave_group",
     "set_master_dependencies",
+    # Knowledge tools
+    "register_knowledge_tools",
+    "write_knowledge_experience",
+    "search_knowledge",
     # Preset tools
     "register_preset_tools",
     "save_emotion_preset",

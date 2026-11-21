@@ -6,7 +6,10 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List
 
 from server.config import Settings
+from server.core.logging_config import get_contextual_logger
 from .registry import tool_registry
+
+logger = get_contextual_logger(__name__)
 
 _MEMORY_MANAGER = None
 _SECONDARY_ROUTER = None
@@ -390,6 +393,15 @@ def register_master_tools():
         tags=["acp", "group", "network"],
         examples=["离开协作群组"],
     )
+
+    # 14. 知识库工具（模块11）——独立注册函数，失败仅告警不阻断主工具链
+    try:
+        from server.core.tools.knowledge_tools import register_knowledge_tools
+
+        register_knowledge_tools()
+    except Exception as exc:
+        logger.warning(f"注册知识库工具失败，已跳过: {exc}")
+
 
 def write_long_term_memory(
     content: str = None,

@@ -6,7 +6,7 @@
     - `classify_mime`：MIME 分类（document / image / audio / video / unsupported）
 
 默认 MIME 白名单与 `public/config_template/knowledge_config.json`
-（`config/default.yaml::knowledge` 同键）保持一致，供 router 在 `config=None`
+（`server.config::knowledge` 同键）保持一致，供 router 在 `config=None`
 或白名单缺失时兜底（rules-3 §三 auto_fill）。
 
 本模块只依赖标准库，不导入 image/audio/video 解析器，避免并行开发期导入失败。

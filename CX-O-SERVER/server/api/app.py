@@ -35,6 +35,7 @@ from server.api.routers import (
     discovery,
     distillation,
     graph,
+    knowledge,
     memory,
     memory_chat,
     multimodal,
@@ -89,6 +90,8 @@ def register_api_routes(app: FastAPI):
     app.include_router(config.router, prefix="/api")
     app.include_router(memory.router, prefix="/api")
     app.include_router(memory_chat.router, prefix="/api")
+    # 模块11 独立知识库（/api/knowledge/*）：路由级强制管理密钥鉴权
+    app.include_router(knowledge.router, prefix="/api")
     app.include_router(context.router, prefix="/api")
     app.include_router(tools.router, prefix="/api")
     app.include_router(acp.router, prefix="/api")

@@ -94,10 +94,10 @@ CX-O 是**多服务架构**，以下服务目录是独立服务，**非 AC 模�
 | 契约层 | 源真理（真实契约源） | public/ 落点 | 当前状态 |
 |--------|---------------------|--------------|----------|
 | 数据契约 | `data/agents.json`、`CX-O-SERVER/server/protocol/message.py`、`server/core/*/models.py`、`APP-Frontend/src/api/types.ts` | `public/schema/` | 🟡 种子阶段，待 s0201 |
-| 接口契约 | `CX-O-SERVER/server/api/routers/` 36 个 FastAPI router + WS Actions | `public/interface_stub/` | 🟡 种子阶段，待 s0201 |
+| 接口契约 | `CX-O-SERVER/server/api/routers/` 37 个 FastAPI router + WS Actions | `public/interface_stub/` | 🟡 部分冻结（知识库 `knowledge_service.pyi` 已冻结），其余待 s0201 |
 | 配置契约 | `CX-O-SERVER/server/config.py` UnifiedConfig、`config/*.yaml`、`.env.example` | `public/config_template/` | 🟡 种子阶段，待 s0201 |
 
-**前端 API 客户端结构**（前端迁移至 APP-Frontend 后）：`APP-Frontend/src/api/clients/` 下 26 个域客户端（admin/agents/audio/autonomy/avatarManifest/avatars/chat/cluster/config/cxfc/discovery/distillation/dream/graph/health/meeting/memories/metrics/neko/physio/service/tools/tuner/vector/vision/voiceworkstation）+ 2 共享文件（base.ts + types.ts），所有 DTO 在 `types.ts`。
+**前端 API 客户端结构**（前端迁移至 APP-Frontend 后）：`APP-Frontend/src/api/clients/` 下 27 个域客户端（admin/agents/audio/autonomy/avatarManifest/avatars/chat/cluster/config/cxfc/discovery/distillation/dream/graph/health/knowledge/meeting/memories/metrics/neko/physio/service/tools/tuner/vector/vision/voiceworkstation）+ 2 共享文件（base.ts + types.ts），所有 DTO 在 `types.ts`。
 
 ### 4.4 全局错误码要求
 
@@ -165,11 +165,24 @@ CX-O-SERVER 在 spec `migrate-cxhms-radix-acp-multimodal` 下从 CXHMS 迁移了
 
 ### 4.10 鉴权基线（2026-10-24）
 
-- `ADMIN_API_KEY` 为**必填**环境变量，同时用于：CX-A 基础管理端点、记忆业务端点（`/api/memories/*`，36 个，默认强制）、WebSocket 握手（`/ws`、`/ws/live`、`/api/ws/*`）。
+- `ADMIN_API_KEY` 为**必填**环境变量，同时用于：CX-A 基础管理端点、记忆业务端点（`/api/memories/*`，36 个，默认强制）、知识库端点（`/api/knowledge/*`，10 个，默认强制）、WebSocket 握手（`/ws`、`/ws/live`、`/api/ws/*`）。
 - 未配置时：HTTP 端点返回 `403`；WebSocket 仅允许 loopback，远端裸连接以 `1008` 关闭。
 - 前端 `APP-Frontend/src/api/base.ts` 的 HTTP 拦截器注入 `x-api-key`，`withWsAuth()` 为 WS URL 追加 `token`；管理密钥由「设置 → 管理密钥」写入 localStorage。
 - EvalKit 必须在 `config.json` 的 `target.admin_api_key` 配置同一把密钥。
 - WebSocket 握手仍受 Origin 白名单 / same-origin 校验，新增 WS 端点必须复用 `server/core/websocket/security.py`，禁止自建免鉴权握手。
+
+### 4.11 独立知识库（模块11，2026-11-21 自上游 CXHMS 同步）
+
+- **内核**：`CX-O-SERVER/server/core/knowledge/`（17 文件）——per-agent SQLite + 文件目录 + Weaviate collection（`CXOKnowledge[_safe]`）、FTS5 trigram + 向量 RRF 混合检索、多模态解析（文本/图片/音频/视频）、ASR/ffmpeg 媒体链路。
+- **API**：`server/api/routers/knowledge.py` 10 端点（health / upload / entries / items×3 / search / documents×3），router 级 `verify_admin_api_key`，由 `server/api/app.py` 挂 `/api`。
+- **工具**：`server/core/tools/knowledge_tools.py` 的 `write_knowledge_experience` / `search_knowledge`，在 `master_tools.register_master_tools()` 末尾安全注册。
+- **配置与装配**：`server/config.py::KnowledgeConfig`（39 键）；`server/main.py` 在向量搜索初始化后装配 `KnowledgeRegistry`（复用 `services.embedding_model`），关闭时 `close_all()`；`server/api/routers/agents.py` 删除 Agent 时联动清理 db/文件/collection（default 保护，不依赖 registry/manager 缓存）。
+- **前端**：`APP-Frontend/src/api/clients/knowledge.ts` + `src/pages/management/KnowledgePage.tsx` + `src/components/knowledge/*`；侧边栏「知识库」入口（`management.nav.knowledge`）。
+- **契约**：`public/schema/knowledge.schema.json`、`public/interface_stub/knowledge_service.pyi`、`public/config_template/knowledge_config.json`、`public/pre_generated_mock/mock_knowledge_service.py`（CHANGELOG 1.16.0）。
+- **依赖**：`faster-whisper>=1.0.3`、`imageio-ffmpeg>=0.5.1`、`jsonschema>=4.0`（`CX-O-SERVER/requirements.txt`）。
+- **数据落点**：`CX-O-SERVER/data/knowledge.db`、`data/knowledge_{safe}.db`、`data/knowledge_files/{safe}/`。
+- **验证基线**（2026-11-21）：后端全量 5446 passed / 0 skipped；前端 820 passed；真实 Weaviate 1.27.10 探针 PASS；ffmpeg 媒体链路 21 passed。
+- **已知限制**：真实 faster-whisper 转写因模型下载网络阻断未实测（依赖可用，失败按 `KNOWLEDGE_ASR_UNAVAILABLE` 返回）；生产 Weaviate 需 >=1.27.0（`weaviate-client 4.20.5` 版本校验）。
 
 ---
 
@@ -195,6 +208,9 @@ CX-O-SERVER 在 spec `migrate-cxhms-radix-acp-multimodal` 下从 CXHMS 迁移了
 | 聊天流式管线 | `CX-O-SERVER/server/core/chat/stream.py` |
 | 打断判定收敛 | `CX-O-SERVER/server/services/interrupt_llm.py` |
 | 共享 HTTP 连接池 | `CX-O-SERVER/server/core/utils.py` |
+| 独立知识库内核 | `CX-O-SERVER/server/core/knowledge/` |
+| 独立知识库 API | `CX-O-SERVER/server/api/routers/knowledge.py` |
+| 独立知识库前端 | `APP-Frontend/src/pages/management/KnowledgePage.tsx` |
 
 ---
 

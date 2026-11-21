@@ -136,6 +136,7 @@ docker compose -f docker/compose/docker-compose.neko-adapter.yml up -d
 | 实时语音对话 | 全双工通话，边听边说，双向互相插话，首包 <300ms，全链路 P50 约 450–610ms / P95 <800ms；还能听声辨人——说句「记住我的声音」就能给说话人建档，谁在说话一眼看清 |
 | 虚拟形象 | Live2D 和 VRM 双引擎，表情/骨骼/视线/动作、口型同步、风场、音画同步 |
 | 记忆系统 | 三层记忆 + 向量搜索 + 知识图谱 + 自动衰减 + 记忆蒸馏 |
+| 独立知识库 | 每个角色独立知识库，支持文本/PDF/Word/图片/音频/视频上传解析，FTS5 + 向量混合检索；主模型可自主沉淀可复用经验并跨会话检索 |
 | 多 Agent | 多个人格独立管理，各自专属音色，ACP 协议互通信，角色卡快速创建 |
 | 直播推流 | OBS 四源拆分（形象/弹幕/字幕/音频），弹幕实时互动 |
 | 声音克隆 | VoxCPM 音色设计与情感参考 + So-VITS-SVC 训练推理 |
@@ -192,6 +193,8 @@ CX-O/
 ├── tests/                  # E2E / 集成测试
 └── tools/                  # 运维与构建脚本
 ```
+
+知识库内核位于 `CX-O-SERVER/server/core/knowledge/`：按 agent 隔离的 SQLite + 文件目录 + Weaviate collection（`CXOKnowledge`），对外提供 `/api/knowledge/*` 10 个端点与主模型 `write_knowledge_experience` / `search_knowledge` 工具；前端管理窗「知识库」页可上传、检索、查看解析状态。
 
 ---
 

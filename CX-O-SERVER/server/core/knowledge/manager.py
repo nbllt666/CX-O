@@ -736,7 +736,7 @@ class KnowledgeRegistry:
         """初始化注册表。
 
         Args:
-            config: knowledge 配置段（None 时按 config/default.yaml 加载）
+            config: knowledge 配置段（None 时按 server.config 的 knowledge 段加载）
             embedding_model: 嵌入模型（透传给每个管理器）
             parse_max_workers: 解析线程池大小（None 时取配置值）
         """

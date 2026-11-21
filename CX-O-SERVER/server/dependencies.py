@@ -42,6 +42,9 @@ class ServiceState:
         self.cluster_bridge: Optional[Any] = None
         # 会话清理后台任务是否由本 worker 启动（非 leader 为 None，shutdown 据此跳过）
         self.session_cleanup_started: Optional[bool] = None
+        # 模块11 独立知识库：per-agent 管理器注册表与共享嵌入模型（未装配时 None → 503）
+        self.knowledge_registry: Optional[Any] = None
+        self.embedding_model: Optional[Any] = None
 
 
 _service_state: Optional[ServiceState] = None
@@ -287,3 +290,38 @@ def get_document_memory_manager(state: ServiceState = Depends(get_service_state)
     if state.document_memory_manager is None:
         raise HTTPException(status_code=503, detail="文档记忆服务不可用")
     return state.document_memory_manager
+
+
+# ---- 模块11 独立知识库依赖（per-agent 隔离，迁移自 CXHMS） ----
+
+
+def get_knowledge_registry(state: ServiceState = Depends(get_service_state)) -> Any:
+    """获取知识库注册表；未装配时返回 503。"""
+    state = _resolve_state(state)
+    if state.knowledge_registry is None:
+        raise HTTPException(status_code=503, detail="知识库服务不可用")
+    return state.knowledge_registry
+
+
+def get_knowledge_manager(
+    agent_id: str = "default",
+    state: ServiceState = Depends(get_service_state),
+) -> Any:
+    """按 agent_id 获取知识库管理器（懒创建）；初始化失败返回 503。"""
+    registry = get_knowledge_registry(state)
+    try:
+        return registry.get_manager(agent_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning(f"知识库管理器初始化失败 (agent_id={agent_id}): {exc}")
+        raise HTTPException(status_code=503, detail="知识库服务不可用") from exc
+
+
+def remove_knowledge_manager(
+    agent_id: str = "default",
+    state: ServiceState = Depends(get_service_state),
+) -> None:
+    """关闭并移除指定 agent 的知识库管理器（default 不删除主 collection）。"""
+    registry = get_knowledge_registry(state)
+    registry.close_agent(agent_id)

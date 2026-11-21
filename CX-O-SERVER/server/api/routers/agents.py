@@ -529,14 +529,103 @@ def _cleanup_agent_memory_tables(agent_id: str) -> None:
         logger.warning(f"清理 agent 记忆表失败 (agent_id={agent_id}): {e}")
 
 
+def _cleanup_agent_knowledge(agent_id: str) -> None:
+    """清理指定 agent 的独立知识库资源（default 受保护，不清理）。
+
+    不依赖 registry / manager 是否存活（重启后删除从未访问过的 agent 亦可清理）：
+    - registry 存在时关闭其已缓存 manager（内部会尝试删除 collection）；
+    - 无论 registry 是否存在、manager 是否被缓存，都独立执行一次 collection 删除；
+    - 无条件删除 per-agent SQLite 数据库（含 -wal/-shm）与文件目录。
+    """
+    import shutil
+
+    try:
+        from server.core.knowledge.config import (
+            load_knowledge_config,
+            resolve_project_path,
+        )
+        from server.core.knowledge.manager import DEFAULT_AGENT_ID, safe_agent_id
+        from server.dependencies import _resolve_state
+
+        safe = safe_agent_id(agent_id)
+        if safe == DEFAULT_AGENT_ID:
+            logger.debug(f"默认 agent 不清理知识库 (agent_id={agent_id})")
+            return
+
+        state = _resolve_state()
+        registry = getattr(state, "knowledge_registry", None)
+
+        # 配置来源：优先注册表配置，缺失时按 server.config 的 knowledge 段加载
+        config = getattr(registry, "config", None)
+        if not config:
+            try:
+                config = load_knowledge_config()
+            except Exception as exc:  # noqa: BLE001 - 配置加载失败只降级不抛
+                logger.warning(
+                    f"加载知识库配置失败，跳过配置相关删除 (agent_id={agent_id}): {exc}"
+                )
+                config = None
+
+        # 1. 关闭已缓存管理器（default 保护在 close_agent 内部）
+        if registry is not None:
+            try:
+                registry.close_agent(agent_id)
+            except Exception as exc:  # noqa: BLE001 - 关闭失败不阻塞后续清理
+                logger.warning(f"关闭 agent 知识库管理器失败 (agent_id={agent_id}): {exc}")
+
+        # 2. 独立删除 per-agent collection——不依赖 manager 是否被缓存
+        if config:
+            try:
+                from server.core.knowledge.vector_index import KnowledgeVectorIndex
+
+                index = KnowledgeVectorIndex(config=config)
+                try:
+                    index.delete_agent_collection(agent_id)
+                finally:
+                    index.close()
+            except Exception as exc:  # noqa: BLE001 - 向量不可用只降级
+                logger.warning(
+                    f"删除 agent 知识库 collection 失败 (agent_id={agent_id}): {exc}"
+                )
+
+        if not config:
+            logger.warning(f"知识库配置不可用，跳过 db/文件清理 (agent_id={agent_id})")
+            return
+
+        # 3. 删除 per-agent SQLite 数据库文件（含 WAL/SHM），不依赖 registry 是否存在
+        db_dir = resolve_project_path(str(config.get("db_dir", "data")))
+        prefix = str(config.get("db_filename_prefix", "knowledge"))
+        db_path = os.path.join(db_dir, f"{prefix}_{safe}.db")
+        for suffix in ("", "-wal", "-shm"):
+            candidate = f"{db_path}{suffix}"
+            if os.path.exists(candidate):
+                try:
+                    os.remove(candidate)
+                    logger.info(f"已删除 agent 知识库数据库文件: {candidate}")
+                except OSError as exc:
+                    logger.warning(f"删除 agent 知识库数据库文件失败 ({candidate}): {exc}")
+
+        # 4. 删除 per-agent 文件目录
+        files_root = os.path.join(
+            resolve_project_path(str(config.get("files_dir", "data/knowledge_files"))),
+            safe,
+        )
+        if os.path.isdir(files_root):
+            shutil.rmtree(files_root, ignore_errors=True)
+            logger.info(f"已删除 agent 知识库文件目录: {files_root}")
+    except Exception as e:
+        logger.warning(f"清理 agent 知识库失败 (agent_id={agent_id}): {e}")
+
+
 def _cleanup_agent_resources(agent_id: str) -> None:
-    """清理指定助手的全部 per-agent 资源（图数据库 + Weaviate collection + 记忆表）。
+    """清理指定助手的全部 per-agent 资源（图数据库 + Weaviate collection + 记忆表 + 知识库）。
 
     迁移自 CXHMS: backend/api/routers/agents.py:L488-L492
     """
     _cleanup_agent_graph_db(agent_id)
     _cleanup_agent_weaviate_collection(agent_id)
     _cleanup_agent_memory_tables(agent_id)
+    _cleanup_agent_knowledge(agent_id)
 
 
 @router.delete("/agents/{agent_id}")
