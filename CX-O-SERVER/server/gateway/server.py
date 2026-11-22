@@ -207,7 +207,6 @@ def register_gateway_routes(app: FastAPI):
     from server.handlers.config import register_config_handlers
     from server.handlers.metrics import register_metrics_handlers
     from server.handlers.system import register_system_handlers
-    from server.handlers.dream import register_dream_handlers
 
     register_chat_handlers(ws_manager)
     register_memory_handlers(ws_manager)
@@ -219,7 +218,7 @@ def register_gateway_routes(app: FastAPI):
     register_config_handlers(ws_manager)
     register_metrics_handlers(ws_manager)
     register_system_handlers(ws_manager)
-    register_dream_handlers(ws_manager)
+    # 旧 dream.confirm / dream.reject WS 处理器随候选链路下线，不再注册（协议常量保留）
 
     # 触发 ChatWebSocketHandler 单例初始化，注册 type-based handlers
     # (chat/chat_stream/subscribe/unsubscribe/ping/cancel/config)

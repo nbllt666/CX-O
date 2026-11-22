@@ -4,13 +4,15 @@
 ① 残留清理：历史 embedded 插件双形态条目（cxo-autonomy / embedded_cxo-autonomy）
    先造残留 → 经 manager 公开方法清理 → 断言双形态均移除（防恒真假闭合）；
    幂等（二次清理无变化）、manager 缺失静默、单条目异常隔离。
-② 去插件包装集成：setup_autonomy 后 ToolRegistry 中 autonomy/dream 工具存在且
+② 去插件包装集成：setup_autonomy 后 ToolRegistry 中 autonomy 工具存在且
    category=="builtin"，GET /api/cxfc/plugins 口径（cxfc.get_plugins()）不含
-   autonomy 插件条目，SkillRegistry 直注 source_plugin_id=="builtin"。
+   autonomy 插件条目，SkillRegistry 直注 source_plugin_id=="builtin"；
+   旧 DreamEngine 下线后 dream 工具不再注入（physio 保留、确认仲裁器不装配）。
 ③ 配置迁移幂等：tmp 目录造旧 JSON → 迁移 → 值进 UnifiedConfig、旧文件成
    .migrated 留档 → 再跑一次无变化；非默认节不导入仅留档；非法旧档保留现场。
-④ shutdown 清理断言：patch 引擎 stop 与 flush_physio_store，触发
-   server.main._shutdown_dream_autonomy 断言全部被调、单项异常不影响其余。
+④ shutdown 清理断言：patch autonomy 引擎 stop 与 flush_physio_store，触发
+   server.main._shutdown_dream_autonomy 断言被调、旧 dream 引擎 stop 不再调用、
+   单项异常不影响其余。
 ⑤ 契约镜像与热更新登记：AutonomySection/DreamSection 与引擎侧 AutonomyConfig/
    DreamConfig 字段逐一同构（防双定义漂移）；REQUIRES_RESTART 登记两节。
 
@@ -292,8 +294,8 @@ class TestBuiltinRegistration:
             if getattr(services, "autonomy_engine", None) is not None:
                 await services.autonomy_engine.stop()
 
-    async def test_setup_registers_dream_tools_when_dream_enabled(self, tmp_path):
-        """dream.enabled=true 时 dream 工具并入 builtin 直注（开关语义不变）。"""
+    async def test_setup_does_not_register_dream_tools_when_dream_enabled(self, tmp_path):
+        """dream.enabled=true 时旧 DreamEngine 工具不再注入 builtin（sync-cxd-dreamtalk Task 6）。"""
         from server.autonomy.config import AutonomyConfig, save_config as _legacy_save
         from server.autonomy.dream.config import DreamConfig
         from server.autonomy.main import DREAM_TOOL_SPECS, setup_autonomy
@@ -324,15 +326,17 @@ class TestBuiltinRegistration:
         try:
             manager = await setup_autonomy(services, store_path=str(tmp_path))
             assert manager is not None
+            # 旧引擎下线：dream 工具保留历史定义但不再注入 builtin
             for spec in DREAM_TOOL_SPECS:
-                tool = tr.get_tool(spec["name"])
-                assert tool is not None, f"工具 {spec['name']} 未注册"
-                assert tool.category == "builtin"
-            # dream 引擎已装配：dream_get_status 返回引擎状态（enabled=True → 非 disabled）
-            out = tr.call_tool("dream_get_status", {})
-            assert out["success"] is True
-            assert out["result"]["enabled"] is True
-            assert out["result"]["status"] in ("idle", "sleeping", "dreaming")
+                assert tr.get_tool(spec["name"]) is None, (
+                    f"工具 {spec['name']} 不应再注册"
+                )
+            from server.autonomy import main as autonomy_main
+
+            assert autonomy_main._dream_engine is None
+            # physio 独立能力保留；睡前确认仲裁器随旧引擎停止装配（D1）
+            assert getattr(services, "physio_runtime", None) is not None
+            assert getattr(services, "confirmation_arbiter", None) is None
         finally:
             if getattr(services, "autonomy_engine", None) is not None:
                 await services.autonomy_engine.stop()
@@ -495,7 +499,8 @@ class TestShutdownWiring:
         )
         await server_main._shutdown_dream_autonomy(services, logging.getLogger("test"))
         assert services.autonomy_engine.stop_calls == 1
-        assert services.dream_engine.stop_calls == 1
+        # 旧 DreamEngine 关闭钩子已随 sync-cxd-dreamtalk 下线：不再调用 stop
+        assert services.dream_engine.stop_calls == 0
         assert flush_calls == [1]
 
     async def test_shutdown_isolates_single_failure_and_flushes_last(self, monkeypatch):
@@ -514,7 +519,8 @@ class TestShutdownWiring:
         # 不应抛出任何异常
         await server_main._shutdown_dream_autonomy(services, logging.getLogger("test"))
         assert services.autonomy_engine.stop_calls == 1
-        assert services.dream_engine.stop_calls == 1
+        # 旧 DreamEngine 关闭钩子已随 sync-cxd-dreamtalk 下线：不再调用 stop
+        assert services.dream_engine.stop_calls == 0
         assert flush_calls == [1]
 
     async def test_shutdown_skips_missing_engines_but_flushes(self, monkeypatch):

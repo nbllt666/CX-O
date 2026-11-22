@@ -1354,3 +1354,44 @@
 - GN-004 T1：`8a84154d-cc9b-45e3-926a-8ecc3cb96233`，警示放行。
 - GN-004 T3：`64f44325-dc37-4ee4-8387-dbafcc3888e1`，警示放行；修复 agent `c8021d4c-c628-44b8-a0e6-c72caf985ccd`。
 - 结论：无 BLOCK / SOFT_BLOCK；未闭合项已显式登记。
+
+---
+
+## 2026-11-22 同步 CX-D「梦话」双 LLM 梦境（change-id: sync-cxd-dreamtalk）
+
+### (1) 工程过程
+
+- 读取 `c:\CX-D` README / `docs/PORTING.md` / spec/tasks，确认 DreamTalk 全部 Task 闭合；
+- 调研 CX-O 旧梦境装配（`server/autonomy/main.py`）、旧路由、`DreamPage`、契约与测试引用；
+- 产出 `.trae/specs/sync-cxd-dreamtalk/{spec,tasks,checklist}.md`；
+- GN-004 T1 四轮审查（阻断 ×3 → 通过）→ T2 契约冻结审查（警示放行，W1-W6 已修）；
+- 用户批准 spec（视为接受 §八 D1/D2/D3 默认处置）；
+- Task 0~9 已实施：契约/核心/适配器/Service/路由/装配/前端/测试；
+- 已跑 s0402 三重闸门并落盘证据；GN-004 T3 首轮阻断（锚点与日志缺口）→ 修复 → 复审警示放行（W-a~W-d 已修）。
+
+### (2) 交接状态（七字段）
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | Task 0~11 已闭合；工程侧闸门与证据齐全，交付最终验收待用户回复 |
+| 为什么 | 旧候选管线与 DreamTalk 会话语义互斥，用户裁决替换下线 |
+| 已定决策 | 下线旧候选 6 端点；前端改造原 DreamPage；memory 素材取自 CX-O 记忆系统；全量交付 |
+| 未闭合项 | 无（工程侧已闭合；checklist 已全勾，交付最终验收待用户回复） |
+| 接续入口 | `.trae/specs/sync-cxd-dreamtalk/tasks.md` Task 10/11 |
+| 风险 | 旧端点破坏性变更；D1 睡眠确认/摘要/SleepSensor 刷新停用（已获批准） |
+| 回退点 | 新增目录整体删除；旧端点从 git 历史恢复 |
+
+### (3) 请示闭环追踪
+
+| 追踪 ID | 请示内容 | 响应 | 状态 |
+|---------|---------|------|------|
+| V-20261122-01 | CX-D 同步四项裁决（下线旧端点 / 原页面 / 全量 / 记忆源） | B,A,A + memory 取自 CX-O | 已闭合 |
+| V-20261122-02 | Spec 三件套批准（含 D1/D2/D3 默认处置） | 用户批准 | 已闭合 |
+
+### (4) 审查记录
+
+- GN-004 T1（`c2a0d986-fc65-483e-a4ed-3d9fb7cb9aee`）：阻断 ×3 → 终审通过。
+- GN-004 T2（`4d043a80-1832-47c7-b3fd-0b5ecc3b3856`）：警示放行；W1-W6 已修（CHANGELOG 计数、schema maxLength、get_recall 注记、Mock 参数断言、`--full` SKIP 退出码 2）。
+- GN-004 T3（`c6b61e03-2d03-4e3c-b8e7-910656771a6c`）：首轮阻断（B1 锚点自相矛盾、B2 变更文档未收尾、B3 缺 typecheck/lint 日志、B4 technical.md 旧端点）→ 修复 → 复审警示放行（W-a~W-d 已修：gate_summary 表述、smoke 登记、Task 10/11 勾选、变更文档 related_files/note）。
+- 验证数字：后端 5592 passed / 0 failed；前端 99 文件 846 passed；typecheck 0；lint 0；契约 `--full` PASS；E2E 探针 PASS。
+

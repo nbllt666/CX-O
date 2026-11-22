@@ -186,7 +186,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
 
 
 # ---------------------------------------------------------------------------
-# Dream 工具描述（dream.enabled 时并入 builtin 工具直注，参数为 JSON Schema object）
+# Dream 工具描述（历史定义保留；旧 DreamEngine 下线后不再注入 builtin）
 # ---------------------------------------------------------------------------
 DREAM_TOOL_SPECS: List[Dict[str, Any]] = [
     {
@@ -475,27 +475,9 @@ async def _autonomy_stop_live() -> Dict[str, Any]:
     return await streamer.stop_live()
 
 
-def _build_dream_ws_sender(ws_manager: Any) -> Optional[Callable]:
-    """构造梦境主动提起推送回调（DreamConsolidator.ws_sender）。
-
-    经 ws_manager.broadcast 推送完整 WS 消息（type=dream.surface 等，对齐
-    server/protocol/actions.py 的 DreamActions 约定）；ws_manager 缺失或无
-    broadcast 方法时返回 None（surface 仅记日志，不阻断）。
-    """
-    if ws_manager is None:
-        return None
-    broadcast = getattr(ws_manager, "broadcast", None)
-    if not callable(broadcast):
-        return None
-
-    async def _sender(message: Dict[str, Any]) -> None:
-        await broadcast(message)
-
-    return _sender
-
-
 # ---------------------------------------------------------------------------
-# Dream 工具 handlers（dream.enabled 时并入 builtin 直注；未启用时优雅返回 disabled，不抛错）
+# Dream 工具 handlers（历史定义保留；旧 DreamEngine 下线后 _dream_engine 恒为 None，
+# get_handlers 不再合并这些 handler，调用口径保持 disabled）
 # ---------------------------------------------------------------------------
 def _dream_get_status() -> Dict[str, Any]:
     """真实实现：返回梦境引擎状态快照（未启用返回 disabled，不抛错）。"""
@@ -553,7 +535,8 @@ def get_handlers() -> Dict[str, Callable]:
     autonomy_write_memory / autonomy_retrieve_memory / autonomy_write_diary；
     P2-T3 已接线：autonomy_write_post（经 Poster 发帖）；
     P3-T1 已接线：autonomy_start_live / autonomy_stop_live（经 Streamer 半自动直播）；
-    Dream（dream.enabled 时）已接线：dream_get_status / dream_trigger / dream_list。
+    Dream 工具（dream_get_status / dream_trigger / dream_list）仅为历史定义：
+    旧 DreamEngine 已随 sync-cxd-dreamtalk 下线，`_dream_engine` 恒为 None，不再合并。
     """
     handlers: Dict[str, Callable] = {
         "autonomy_get_status": _autonomy_get_status,
@@ -938,7 +921,6 @@ async def setup_autonomy(services: Any, store_path: str = "") -> Optional[Autono
         from server.autonomy.safety.audit import AuditStore
         from server.autonomy.safety.gate.content_gate import ContentGate
         from server.autonomy.safety.ratelimit.limiter import RateLimiter
-        from server.core.websocket.manager import get_websocket_manager
 
         store_dir = store_path or resolve_store_dir()
 
@@ -1061,189 +1043,89 @@ async def setup_autonomy(services: Any, store_path: str = "") -> Optional[Autono
         circadian = CircadianScheduler(config.schedule.model_dump())
         manager = AutonomyManager(config)
 
-        # ---- CX-O-Dream 梦境引擎（并入 builtin 工具直注；dream.enabled=false 零侵入） ----
-        # 加载生效 DreamConfig（Task 6.2：优先 UnifiedConfig.dream 节，旧档存在时
-        # 兼容读旧档）；enabled 时延迟 import dream 模块，构建引擎组件并挂载模块级
-        # 单例供 dream 工具 handler 使用。任何异常被捕获隔离，不影响 autonomy 装配。
+        # ---- CX-O-Dream 生理信号装配（dream.enabled=false 零侵入） ----
+        # 旧 DreamEngine 候选链路已随 sync-cxd-dreamtalk 下线：本段仅保留 DreamConfig
+        # 加载与 physio 组件（生理信号是独立能力，/api/physio/* 不受影响）。睡前 LLM
+        # 确认与入睡首步自动摘要的唯一消费方是 DreamEngine，随之停止装配（D1）。
+        # 任何异常被捕获隔离，不影响 autonomy 装配。
         dream_config = None
-        dream_engine = None
         physio_runtime = None
         try:
             dream_config = _load_effective_dream_config(store_path=store_path)
         except Exception as e:
-            logger.warning("Dream 配置加载失败，梦境引擎跳过（不影响 autonomy 装配）: %s", e)
+            logger.warning("Dream 配置加载失败，生理信号组件跳过（不影响 autonomy 装配）: %s", e)
             dream_config = None
-        # 休眠前确认仲裁器：默认 None，仅 dream 启用时装配；在外层作用域初始化，
-        # 保证 dream 分支未进入时下方 `services.confirmation_arbiter` 也能安全引用（None）。
+        # 休眠前确认仲裁器：旧引擎下线后不再装配，保留 None 供既有消费方安全引用
         confirmation_arbiter = None
         if dream_config is not None and dream_config.enabled:
+            sleep_sensor = None
+            sleep_sensor_refresh = None
+            physio_runtime = None
             try:
-                from server.autonomy.dream.buffer import DreamBuffer
-                from server.autonomy.dream.collector import DreamMaterialCollector
-                from server.autonomy.dream.consolidator import DreamConsolidator
-                from server.autonomy.dream.engine import DreamEngine
-                from server.autonomy.dream.filter import DreamFilter
-                from server.autonomy.dream.generator import DreamGenerator
-                from server.autonomy.dream.purge import DreamPurgeJob
-
-                ws_manager = getattr(services, "ws_manager", None) or get_websocket_manager()
-                dream_buffer = DreamBuffer(config=dream_config)
-
                 # ---- Physio 生理信号组件（Task 4：SleepSensor + 估计器 + 运行时容器） ----
-                # 装配 physio 组件并注入 DreamEngine（sleep_sensor 确认入睡触发）；任何
-                # physio 异常被捕获隔离，不影响 autonomy/dream 装配（引擎保持纯时间窗口）。
-                sleep_sensor = None
-                sleep_sensor_refresh = None
-                physio_runtime = None
-                try:
-                    from server.autonomy.dream.physio.estimator import (
-                        HeartRateSleepEstimator,
-                    )
-                    from server.autonomy.dream.physio.runtime import PhysioRuntime
-                    from server.autonomy.dream.physio.store import PhysioSignalStore
-                    from server.autonomy.dream.sleep_sensor import (
-                        SleepSensor,
-                        wire_sleep_sensor,
-                    )
-
-                    physio_store = PhysioSignalStore()
-                    # 保存模块级引用供关闭路径 flush_physio_store() 落盘（L-P1 接线）
-                    _physio_store_ref = physio_store
-                    physio_estimator = HeartRateSleepEstimator(
-                        config=dream_config.physio, store=physio_store
-                    )
-                    sleep_sensor = SleepSensor()
-                    # 初始接线：S7 时间先验 + S9 心率（估计器窗口有真实样本时刷新）
-                    wire_sleep_sensor(
-                        sensor=sleep_sensor,
-                        circadian=circadian,
-                        estimator=physio_estimator,
-                    )
-
-                    def _refresh_sleep_sensor(_now: Optional[datetime] = None) -> None:
-                        """每轮刷新 SleepSensor：S9 心率置信度 + S7 时间先验（异常隔离）。"""
-                        _now = _now or datetime.now()
-                        if physio_estimator is not None:
-                            try:
-                                est = physio_estimator.get_state()
-                                if est.get("window_size", 0) > 0:
-                                    sleep_sensor.set_hr_confidence(
-                                        est.get("hr_sleep_confidence", 0.0)
-                                    )
-                            except Exception as e:
-                                logger.warning("心率置信度刷新失败（S9 降级）: %s", e)
-                        if circadian is not None:
-                            try:
-                                sleep_sensor.set_time_prior(_now, circadian)
-                            except Exception as e:
-                                logger.warning("时间先验刷新失败（S7 降级）: %s", e)
-
-                    sleep_sensor_refresh = _refresh_sleep_sensor
-                    physio_runtime = PhysioRuntime(
-                        estimator=physio_estimator,
-                        store=physio_store,
-                        sleep_sensor=sleep_sensor,
-                        dream_config=dream_config,
-                    )
-                    logger.info(
-                        "CX-O-Dream 生理信号组件已装配（physio.enabled=%s）",
-                        dream_config.physio.enabled,
-                    )
-                except Exception as e:
-                    logger.exception(
-                        "CX-O-Dream 生理信号组件装配失败，已隔离（梦境引擎保持纯时间窗口）: %s",
-                        e,
-                    )
-                    sleep_sensor = None
-                    sleep_sensor_refresh = None
-                    physio_runtime = None
-
-                # ---- 休眠前 LLM 确认仲裁器（入睡意图二次仲裁），异常隔离不影响睡眠体系 ----
-                # 注入 services.llm_client（chat(...) 返回带 .content 的对象）；未装配时
-                # approve_sleep 按 fail-open 放行。config 读 DreamConfig.sleep_confirmation。
-                confirmation_arbiter = None
-                try:
-                    from server.autonomy.dream.confirmation import (
-                        SleepConfirmationArbiter,
-                    )
-
-                    confirmation_arbiter = SleepConfirmationArbiter(
-                        llm_client=getattr(services, "llm_client", None) or None,
-                        config=dream_config.sleep_confirmation,
-                    )
-                    logger.info(
-                        "休眠前确认仲裁器已装配（enabled=%s, model=%s）",
-                        dream_config.sleep_confirmation.enabled,
-                        dream_config.sleep_confirmation.model,
-                    )
-                except Exception as e:
-                    logger.warning(
-                        "休眠前确认仲裁器装配失败，已隔离（approve_sleep 将 fail-open）: %s",
-                        e,
-                    )
-                    confirmation_arbiter = None
-
-                # ---- 入睡首步自动摘要（休眠确认通过后第一步固化；装配失败不影响主链路） ----
-                auto_summarizer = None
-                try:
-                    from server.autonomy.dream.summarizer import (
-                        SleepAutoSummarizer,
-                    )
-
-                    auto_summarizer = SleepAutoSummarizer(
-                        context_manager=getattr(services, "context_manager", None) or None,
-                        memory_manager=memory_manager,
-                        llm_client=getattr(services, "llm_client", None) or None,
-                        config=dream_config,
-                    )
-                    logger.info("入睡首步自动摘要组件已装配")
-                except Exception as e:
-                    logger.warning(
-                        "入睡首步自动摘要装配失败，已隔离（入睡直接进，零回归）: %s",
-                        e,
-                    )
-                    auto_summarizer = None
-
-                dream_engine = DreamEngine(
-                    collector=DreamMaterialCollector(
-                        memory_manager=memory_manager,
-                        graph_repo=getattr(services, "graph_repo", None),
-                        config=dream_config,
-                    ),
-                    generator=DreamGenerator(
-                        model_router=model_router, config=dream_config
-                    ),
-                    dream_filter=DreamFilter(),
-                    buffer=dream_buffer,
-                    consolidator=DreamConsolidator(
-                        buffer=dream_buffer,
-                        memory_manager=memory_manager,
-                        config=dream_config,
-                        ws_sender=_build_dream_ws_sender(ws_manager),
-                    ),
-                    purge_job=DreamPurgeJob(
-                        memory_manager=memory_manager,
-                        buffer=dream_buffer,
-                        config=dream_config,
-                        ws_manager=ws_manager,
-                    ),
-                    config=dream_config,
-                    ws_manager=ws_manager,
-                    sleep_sensor=sleep_sensor,
-                    sleep_sensor_refresh=sleep_sensor_refresh,
-                    sleep_confirm_arbiter=confirmation_arbiter,
-                    auto_summarizer=auto_summarizer,
+                # 装配 physio 组件并挂载到 services.physio_runtime；任何 physio 异常被
+                # 捕获隔离，不影响 autonomy 装配。
+                from server.autonomy.dream.physio.estimator import (
+                    HeartRateSleepEstimator,
                 )
-                _dream_engine = dream_engine
+                from server.autonomy.dream.physio.runtime import PhysioRuntime
+                from server.autonomy.dream.physio.store import PhysioSignalStore
+                from server.autonomy.dream.sleep_sensor import (
+                    SleepSensor,
+                    wire_sleep_sensor,
+                )
+
+                physio_store = PhysioSignalStore()
+                # 保存模块级引用供关闭路径 flush_physio_store() 落盘（L-P1 接线）
+                _physio_store_ref = physio_store
+                physio_estimator = HeartRateSleepEstimator(
+                    config=dream_config.physio, store=physio_store
+                )
+                sleep_sensor = SleepSensor()
+                # 初始接线：S7 时间先验 + S9 心率（估计器窗口有真实样本时刷新）
+                wire_sleep_sensor(
+                    sensor=sleep_sensor,
+                    circadian=circadian,
+                    estimator=physio_estimator,
+                )
+
+                def _refresh_sleep_sensor(_now: Optional[datetime] = None) -> None:
+                    """每轮刷新 SleepSensor：S9 心率置信度 + S7 时间先验（异常隔离）。"""
+                    _now = _now or datetime.now()
+                    if physio_estimator is not None:
+                        try:
+                            est = physio_estimator.get_state()
+                            if est.get("window_size", 0) > 0:
+                                sleep_sensor.set_hr_confidence(
+                                    est.get("hr_sleep_confidence", 0.0)
+                                )
+                        except Exception as e:
+                            logger.warning("心率置信度刷新失败（S9 降级）: %s", e)
+                    if circadian is not None:
+                        try:
+                            sleep_sensor.set_time_prior(_now, circadian)
+                        except Exception as e:
+                            logger.warning("时间先验刷新失败（S7 降级）: %s", e)
+
+                sleep_sensor_refresh = _refresh_sleep_sensor
+                physio_runtime = PhysioRuntime(
+                    estimator=physio_estimator,
+                    store=physio_store,
+                    sleep_sensor=sleep_sensor,
+                    dream_config=dream_config,
+                )
                 logger.info(
-                    "CX-O-Dream 梦境引擎组件已装配（enabled=True，将并入 builtin 工具直注）"
+                    "CX-O-Dream 生理信号组件已装配（physio.enabled=%s）",
+                    dream_config.physio.enabled,
                 )
             except Exception as e:
                 logger.exception(
-                    "CX-O-Dream 梦境引擎装配失败，已隔离（不影响 autonomy 装配）: %s", e
+                    "CX-O-Dream 生理信号组件装配失败，已隔离（不影响 autonomy 装配）: %s",
+                    e,
                 )
-                dream_engine = None
-                _dream_engine = None
+                sleep_sensor = None
+                sleep_sensor_refresh = None
+                physio_runtime = None
 
         engine = AutonomyEngine(
             manager=manager,
@@ -1271,9 +1153,8 @@ async def setup_autonomy(services: Any, store_path: str = "") -> Optional[Autono
         # 注意：本方法开头已完成历史 embedded 插件残留清理（先清理后直注，避免
         # disconnect 按名误删本批 builtin 注册）。
         handlers = get_handlers()
+        # 旧 DreamEngine 已下线：DREAM_TOOL_SPECS 仅保留历史定义，不再注入 builtin。
         tool_specs: List[Dict[str, Any]] = list(TOOL_SPECS)
-        if _dream_engine is not None:
-            tool_specs += DREAM_TOOL_SPECS
         _register_builtin_tools(services, tool_specs, handlers)
         _register_builtin_skills(services, SKILL_SPECS)
         manager.enable()
@@ -1282,14 +1163,9 @@ async def setup_autonomy(services: Any, store_path: str = "") -> Optional[Autono
         manager.engine = engine  # 运行时附加，便于停止（不改 manager.py）
         services.autonomy_manager = manager
         services.autonomy_engine = engine
-        # Dream 引擎启动与挂载（dream.enabled 时；start() 为同步创建后台昼夜循环任务）
-        if dream_engine is not None:
-            dream_engine.start()
-            services.dream_engine = dream_engine
-            logger.info("CX-O-Dream 梦境引擎已直注为 builtin 工具能力并启动后台循环")
         # Physio 生理信号运行时容器挂载（供 /api/physio/* 路由注入；未装配时 None 降级）
         services.physio_runtime = physio_runtime
-        # 休眠前确认仲裁器 + sleep_sensor 挂载到 services（供聊天唤醒检测等消费）
+        # 休眠前确认仲裁器保留 None 兼容既有消费方；sleep_sensor 供聊天唤醒检测等消费
         services.confirmation_arbiter = confirmation_arbiter
         if physio_runtime is not None and getattr(physio_runtime, "sleep_sensor", None) is not None:
             services.sleep_sensor = physio_runtime.sleep_sensor
@@ -1303,7 +1179,7 @@ async def setup_autonomy(services: Any, store_path: str = "") -> Optional[Autono
         # 装配中途异常：先尽力停止已启动的后台引擎（防泄漏），再记日志返回 None。
         # 清理本身用 try/except 包裹，避免二次异常遮蔽原始异常。
         try:
-            await _safe_stop_after_assembly_error(dream_engine, engine)
+            await _safe_stop_after_assembly_error(None, engine)
         except Exception:
             logger.exception("装配异常后的引擎清理失败")
         logger.exception("CX-O-Autonomy 装配失败，已隔离（不影响主服务启动）: %s", e)

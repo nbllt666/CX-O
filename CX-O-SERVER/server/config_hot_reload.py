@@ -36,6 +36,9 @@ REQUIRES_RESTART: Dict[str, bool] = {
     # 端点自身的引擎 start/stop 与 manager 同步逻辑承担（互不影响）。
     "autonomy": True,
     "dream": True,
+    # DreamTalk 双 LLM 梦境：服务持有 store / LLM 适配器，均在启动装配期构建，
+    # 配置变更需重启才能生效。
+    "dreamtalk": True,
     # 管理面白名单扩展（spec enhance-admin-telemetry 三）：executor 线程池/信号量
     # 在进程装配期构建（io_pool_size 等），保守登记需重启；limits 节整节保守登记
     # （其中 context/memory 子字段经管理面 config.update 修改后 build_messages

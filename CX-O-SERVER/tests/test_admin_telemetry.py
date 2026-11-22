@@ -66,7 +66,7 @@ def _fake_services(**overrides):
         tts_service=Box(_tts_limit=4, _tts_sem=asyncio.Semaphore(4)),
         admin_auth=None,
         autonomy_manager=None,
-        dream_engine=None,
+        dreamtalk_service=None,
         tuner=None,
         meeting_coordinator=None,
         cxfc_manager=None,
@@ -216,14 +216,14 @@ class TestCollectEngines:
 
     def test_dream_probe(self):
         dream = Box(get_status=lambda: {"status": "idle", "enabled": True, "stats": {}})
-        out = telemetry_mod.collect_engines(_fake_services(dream_engine=dream))
+        out = telemetry_mod.collect_engines(_fake_services(dreamtalk_service=dream))
         assert out["dream"]["available"] is True
         assert out["dream"]["enabled"] is True
         assert out["dream"]["running"] is True
 
     def test_dream_disabled_status(self):
         dream = Box(get_status=lambda: {"status": "disabled", "enabled": False})
-        out = telemetry_mod.collect_engines(_fake_services(dream_engine=dream))
+        out = telemetry_mod.collect_engines(_fake_services(dreamtalk_service=dream))
         assert out["dream"]["running"] is False
 
     def test_dream_exception_degrades_not_500(self):
@@ -231,7 +231,7 @@ class TestCollectEngines:
             raise RuntimeError("dream exploded")
 
         dream = Box(get_status=_boom)
-        out = telemetry_mod.collect_engines(_fake_services(dream_engine=dream))
+        out = telemetry_mod.collect_engines(_fake_services(dreamtalk_service=dream))
         assert out["dream"]["available"] is False
         assert "dream exploded" in out["dream"]["error"]
 

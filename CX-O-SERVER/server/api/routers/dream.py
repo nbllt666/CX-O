@@ -1,42 +1,31 @@
-"""CX-O-Dream 梦境引擎 REST 端点（前端 DreamPage 管理页依赖）。
+"""CX-O 梦境旧配置入口（前端 DreamPage 旧口径兼容）。
 
-- GET    /dream/status       状态（未装配/未启用返回 {"status": "disabled"}，不抛错）
-- POST   /dream/trigger      手动触发一轮梦境会话
-- GET    /dream/list         分页列出缓冲候选（按 state 过滤）
-- POST   /dream/{id}/confirm 确认 → 固化（红线 R5 前置：写主库）
-- POST   /dream/{id}/reject  否定 → 清除（不写主库，保留 30 天审计）
-- DELETE /dream/session/{session_id}  按会话回滚（红线 R5）
-- POST   /dream/purge        手动触发清除任务
-- GET/PUT /dream/config      读取 / 深度合并更新配置（非法字段 422）
+旧候选生成链路的 6 个端点（`trigger` / `list` / `confirm` / `reject` /
+`session purge` / `purge`）已随 `sync-cxd-dreamtalk` 下线，梦境交互统一走
+`/api/dreamtalk/*`。本模块仅保留：
+
+- GET /dream/status   状态（`DreamEngine` 不再装配，恒返回 {"status": "disabled"}）
+- GET /dream/config   读取 UnifiedConfig.dream（旧 `dream` 配置节）
+- PUT /dream/config   深度合并更新并落盘（非法字段 422）
 
 依赖注入对齐 autonomy.py / cxfc.py 模式：模块级 `_engine` 全局 + `set_dream_engine`
-注入函数，由 server/main.py 装配成功后注入。engine 为 None（未装配/未启用）时所有
-引擎端点以 disabled 口径响应（不抛 500）。
+注入函数。保留 `_engine` / `_engine_ready()` 是为了让 `GET /dream/status` 在
+历史装配路径下仍能返回 disabled 口径（不抛 500）。
 
-子组件访问口径：真实 DreamEngine 的子组件为私有成员 `_buffer` / `_consolidator` /
-`_purge_job`（冻结契约 public/interface_stub/dream.pyi 只声明 config 与
-run_session/get_status/start/stop，不承诺公有子组件），本路由与
-server/autonomy/main.py、server/handlers/dream.py 统一按私有名访问；改为公有名
-需先经契约变更流程（s0601）。
-
-配置读写走 UnifiedConfig settings 单例
-（Task 6.2 迁移：GET/PUT /dream/config 直读直写 settings.config.dream 并落盘
-config.json），不依赖引擎实例，始终可用。
+配置读写走 UnifiedConfig settings 单例（GET/PUT /dream/config 直读直写
+settings.config.dream 并落盘 config.json），不依赖引擎实例，始终可用。
 """
 import asyncio
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
-from server.api.routers._pagination import clamp_pagination
 from server.api.routers.admin import verify_admin_api_key
 from server.autonomy.dream.config import (
     CONFIG_WRITE_LOCK,
     DreamConfig,
-    load_config,
-    save_config,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,12 +44,6 @@ def set_dream_engine(engine):
     """设置 DreamEngine 实例。"""
     global _engine
     _engine = engine
-
-
-class RejectRequest(BaseModel):
-    """否定请求体：{"reason": str}。"""
-
-    reason: str = ""
 
 
 def _engine_ready() -> bool:
@@ -82,112 +65,6 @@ def get_status():
     if not _engine_ready():
         return {"status": "disabled"}
     return engine.get_status()
-
-
-@router.post("/dream/trigger")
-async def trigger(agent_id: str = "default", _: bool = Depends(verify_admin_api_key)):
-    """手动触发一轮梦境会话（采集 → 生成 → D7 过滤 → 缓冲；写路径，补挂管理员鉴权，对齐 autonomy.py）。
-
-    未启用时返回 {"status": "disabled"}（HTTP 200），不抛错。
-    """
-    engine = _engine
-    if not _engine_ready():
-        return {"status": "disabled"}
-    return await engine.run_session(agent_id=agent_id)
-
-
-@router.get("/dream/list")
-def list_candidates(
-    agent_id: str = "default",
-    state: Optional[str] = None,
-    limit: int = 50,
-    offset: int = 0,
-):
-    """分页列出缓冲候选（按 agent / decision(state) 过滤）。
-
-    未启用时返回空列表 {"items": [], "total": 0}。
-    """
-    # T-07: 分页钳制统一走 _pagination.clamp_pagination
-    limit, offset = clamp_pagination(limit, offset)
-    engine = _engine
-    if not _engine_ready():
-        return {"items": [], "total": 0}
-    items = engine._buffer.list(
-        agent_id=agent_id, decision=state, limit=limit, offset=offset
-    )
-    total = engine._buffer.count(agent_id=agent_id, decision=state)
-    return {"items": items, "total": total}
-
-
-@router.post("/dream/{buffer_id}/confirm")
-def confirm(
-    buffer_id: int,
-    agent_id: str = "default",
-    _: bool = Depends(verify_admin_api_key),
-):
-    """确认一条梦境候选 → 固化为主库梦境记忆（红线 R5 前置；写路径，补挂管理员鉴权）。
-
-    候选不存在或已决策（rejected/approved）返回 404。
-    """
-    engine = _engine
-    if not _engine_ready():
-        raise HTTPException(status_code=404, detail="梦境引擎未启用")
-    memory_id = engine._consolidator.consolidate(buffer_id, agent_id=agent_id)
-    if memory_id is None:
-        raise HTTPException(status_code=404, detail=f"候选 {buffer_id} 不存在或已决策")
-    return {"memory_id": memory_id}
-
-
-@router.post("/dream/{buffer_id}/reject")
-def reject(
-    buffer_id: int,
-    body: Optional[RejectRequest] = None,
-    agent_id: str = "default",
-    _: bool = Depends(verify_admin_api_key),
-):
-    """否定一条梦境候选 → 缓冲置 rejected（保留 30 天审计），不写主库（写路径，补挂管理员鉴权）。
-
-    候选不存在或已否定返回 404。reason 可选（请求体 {"reason": str}）。
-    """
-    engine = _engine
-    if not _engine_ready():
-        raise HTTPException(status_code=404, detail="梦境引擎未启用")
-    reason = body.reason if body is not None else ""
-    ok = engine._consolidator.reject(buffer_id, agent_id=agent_id, reason=reason)
-    if not ok:
-        raise HTTPException(status_code=404, detail=f"候选 {buffer_id} 不存在或已否定")
-    return {"status": "ok", "buffer_id": buffer_id}
-
-
-@router.delete("/dream/session/{session_id}")
-def purge_session(
-    session_id: str,
-    agent_id: str = "default",
-    _: bool = Depends(verify_admin_api_key),
-):
-    """按会话回滚：软删该会话全部 type='dream' 记忆（红线 R5；写路径，补挂管理员鉴权）。
-
-    返回 {"purged": n}。
-    """
-    engine = _engine
-    if not _engine_ready():
-        raise HTTPException(status_code=404, detail="梦境引擎未启用")
-    purged = engine._consolidator.memory_manager.purge_dream_session(
-        session_id, agent_id=agent_id
-    )
-    return {"purged": purged}
-
-
-@router.post("/dream/purge")
-async def purge(agent_id: str = "default", _: bool = Depends(verify_admin_api_key)):
-    """手动触发清除任务（超 TTL 未确认 / 低重要性 / 缓冲过期；写路径，补挂管理员鉴权）。
-
-    返回 {"purged_memories": n, "purged_buffer": n}。
-    """
-    engine = _engine
-    if not _engine_ready():
-        raise HTTPException(status_code=404, detail="梦境引擎未启用")
-    return await engine._purge_job.run(agent_id=agent_id)
 
 
 @router.get("/dream/config")

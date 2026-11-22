@@ -6,7 +6,7 @@ limit = max(1, min(int(limit), 200))、offset = max(0, int(offset))）：
 - MemorySearchRequest（Pydantic 模型字段边界约束 ge/le）
 - admin.admin_audit
 - autonomy.list_audit
-- dream.list_candidates
+- dreamtalk.list_sessions
 - decision.get_rejected_content
 
 断言口径：limit=10**9 时下游收到 200（上限行为）；offset=-5 不抛错且钳为 0。
@@ -23,7 +23,7 @@ from starlette.requests import Request
 from server.api.routers import admin as admin_router
 from server.api.routers import autonomy as autonomy_router
 from server.api.routers import decision as decision_router
-from server.api.routers import dream as dream_router
+from server.api.routers import dreamtalk as dreamtalk_router
 from server.api.routers import memory as memory_router
 from server.api.routers.memory import MemorySearchRequest
 
@@ -161,33 +161,23 @@ def test_autonomy_list_audit_clamps_limit_and_offset(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# dream.py
+# dreamtalk.py（旧 dream.list_candidates 随候选链路下线，钳制覆盖迁移至此）
 # ---------------------------------------------------------------------------
 
-def test_dream_list_candidates_clamps_limit_and_offset(monkeypatch):
-    """list_candidates：buffer.list 收到钳制后的 (200, 0)，offset=-5 不抛错。"""
+def test_dreamtalk_list_sessions_clamps_limit(monkeypatch):
+    """list_sessions：下游 service 收到钳制后的 limit=200。"""
     calls = []
 
-    class FakeBuffer:
-        def list(self, **kwargs):
-            calls.append(kwargs)
+    class FakeService:
+        async def list_sessions(self, agent_id="default", limit=20):
+            calls.append((agent_id, limit))
             return []
 
-        def count(self, **kwargs):
-            return 0
+    monkeypatch.setattr(dreamtalk_router, "_service", FakeService())
 
-    fake_engine = SimpleNamespace(
-        config=SimpleNamespace(enabled=True), _buffer=FakeBuffer()
-    )
-    monkeypatch.setattr(dream_router, "_engine", fake_engine)
-
-    result = dream_router.list_candidates(
-        agent_id="default", state=None, limit=10**9, offset=-5
-    )
-    assert result == {"items": [], "total": 0}
-    assert calls == [
-        {"agent_id": "default", "decision": None, "limit": 200, "offset": 0}
-    ]
+    result = asyncio.run(dreamtalk_router.list_sessions(agent_id="default", limit=10**9))
+    assert result == {"items": []}
+    assert calls == [("default", 200)]
 
 
 # ---------------------------------------------------------------------------

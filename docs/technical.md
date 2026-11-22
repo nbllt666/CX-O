@@ -26,7 +26,7 @@
 - [18. 主动视觉与电脑控制](#18-主动视觉与电脑控制)
 - [19. 自我进化服务（CXO-Tuner）](#19-自我进化服务cxo-tuner)
 - [20. CX-O-Autonomy 自主系统](#20-cx-o-autonomy-自主系统)
-- [21. 梦境引擎（Dream）](#21-梦境引擎dream)
+- [21. 梦境对话（DreamTalk）](#21-梦境对话dreamtalk)
 - [22. 生理信号接入（Physio）](#22-生理信号接入physio)
 - [23. 管理面（CX-A）与哨兵集群（多机互备）](#23-管理面cx-a与哨兵集群多机互备)
 - [附录：目录速览](#附录目录速览)
@@ -657,7 +657,7 @@ T(t) = 1 / (1 + (Δt/T₅₀)^k)      # T₅₀=30, k=2
 | `/audio-workstation` | 录音作曲（五线谱 / 作曲 / SVC / VoxCPM / 数据集） |
 | `/settings` | 设置 |
 | `/memory-agent`、`/vector` | 记忆 Agent / 向量数据 |
-| `/dream` | 梦境日志（含生理信号区块，见 §21/§22） |
+| `/dream` | 梦话（DreamTalk 双 LLM 梦境对话 + 旧版生理信号折叠区，见 §21/§22） |
 | `/autonomy` | Agent 生活（自主生命动机/行为日志，见 §20） |
 | `/meeting` | 多 Agent 圆桌会议 |
 | `/tuner` | 进化实验室（连接 CXO-Tuner，见 §19） |
@@ -956,67 +956,74 @@ docker compose --profile tuner up
   控制区（未启用 → 启用；非 running → 恢复；自动启动开关）、行为回放（审计列表分页加载）。
   前端降级口径：后端离线全页错误态；未启用展示"未启用"徽章；config/audit 独立容错。
 
-> 自主生命的「睡眠窗口」由梦境引擎承接（§21），其入睡 / 唤醒依据来自生理信号接入（§22）。
+> 自主生命的睡眠态对话由 DreamTalk 承接（§21），其入睡 / 唤醒依据来自生理信号接入（§22）。
 
 ---
 
-## 21. 梦境引擎（Dream）
+## 21. 梦境对话（DreamTalk）
 
-> 位于 `server/autonomy/dream/`（engine / collector / generator / filter / buffer / consolidator /
-> purge / config），梦境引擎是 CX-O-Autonomy「自主生命」的睡眠态能力：Agent 在睡眠窗口内把
-> 日内经历经「采集 → 生成 → 过滤 → 整合 → 清理」管线固化为梦境记忆，用户可经前端梦境日志
-> 查看、确认或拒绝。以 embedded cxo-autonomy 插件装配（`dream.enabled=false` 默认，未启用
-> 零装配零影响）。
+> 位于 `server/autonomy/dreamtalk/`（core / ports / adapters / service），是「潜意识导演 + 梦者」
+> 双 LLM 实时共演的会话式梦境：`memory` 记忆梦 / `wild` 天马行空 / `dreamless` 一夜无梦三模式，
+> 用户可随时以醒者身份插话，醒来只向清醒侧交付摘要（`DreamRecall`）。
+> 旧 `server/autonomy/dream/` 候选生成引擎已停止装配，仅保留 `collector`（素材采集）与
+> `physio`（见 §22）；旧候选端点 `trigger/list/confirm/reject/session purge/purge` 已下线。
 
 ### 21.1 架构与组件
 
 | 组件 | 模块 | 职责 |
 |------|------|------|
-| 引擎 | `engine/` | 梦境引擎主流程（DreamEngine） |
-| 采集 | `collector/` | 收集日内经历 / 记忆素材 |
-| 生成 | `generator/` | LLM 生成梦境内容 |
-| 过滤 | `filter/` | 梦境内容过滤（安全红线） |
-| 缓冲 | `buffer/` | 梦境生成 / 呈现缓冲 |
-| 整合 | `consolidator/` | 梦境记忆整合沉淀 |
-| 清理 | `purge/` | 过期梦境清理（PurgeJob） |
-| 配置 | `config` | `server/autonomy/data/dream_config.json` |
+| 领域模型 | `core/models.py` | `DreamSession` / `Turn` / `DreamRecall` / `DreamContext` / `MemoryMaterial` |
+| 领域异常 | `core/errors.py` | `DreamTalkError` + 404/409/422/500 语义 |
+| 模式决策 | `core/modes.py` | 自动模式权重与四条偏置规则 |
+| 内容闸门 | `core/filter.py` | 事实性断言确定性校验 |
+| 角色提示词 | `core/personas.py` | 梦者 / 潜意识导演（memory / wild 两套） |
+| 对话编排 | `core/dialogue.py` | 双 LLM 共演、纠正重写、轮数上限、醒来摘要 |
+| 端口 | `ports.py` | LLM / MemorySource / SessionStore / RandomSource / Clock / EventSink |
+| 门面 | `service.py` | `DreamTalkService`（入睡/插话/继续/醒来/recall/列表/状态） |
+| 适配器 | `adapters/` | `CXOModelRouterAdapter` / `CXOMemorySource` / `SQLiteSessionStore` / `WSEventSink` |
+| 配置 | `server/config.py` | `UnifiedConfig.dreamtalk`（16 键，与 `public/config_template/dreamtalk_config.json` 同步） |
 
-装配：`server/autonomy/main.py` `setup_autonomy()`——`dream.enabled` 时追加
-`dream_get_status` / `dream_trigger` / `dream_list` 工具 + `"dream"` 能力（见 §10.1）。
+装配：`server/main.py` 的 `_init_dreamtalk()` 在 `dreamtalk.enabled=true` 时构造服务，
+注入 `services.dreamtalk_service` 与 `server/api/routers/dreamtalk.py`；任何异常隔离，
+API 返回 503。telemetry 的 `dream` 指标改读 `dreamtalk_service.get_status()`。
 
-### 21.2 记忆侧集成
+### 21.2 记忆与上下文隔离
 
-- `_DreamMixin` 为 `MemoryManager` 第 10 个 Mixin（`server/core/memory/mixins/dream_mixin.py`），
-  提供梦境记忆 CRUD + 会话回滚。
-- 新增 `decay_type='dream'`：pending / surfaced λ=0.8、confirmed λ=0.25；`type='dream'`
-  记忆枚举（见 §5.1 memories 表 schema 注释）。
-- `MemoryRouter` 默认排除梦境记忆，仅 `dream_recall` / 触发词放行 confirmed 梦境。
-- `D7_DREAM_FILTER` 登记进 `DecisionCore.DECISION_POINTS`（仅枚举登记，不参与决策路由）。
+- `memory` 模式素材由 `CXOMemorySource` 包装既有 `DreamMaterialCollector`，在 `start_session`
+  内只读采集一次（近 7 天边缘记忆 + 图谱孤立实体 + 最近日记情绪）；回合期间不再访问记忆库/图谱。
+- `POST /sessions` 只接受 `mode`（`extra="forbid"`），不接受任何手工素材字段。
+- 梦内上下文只含本次素材快照 + 本会话回合 + 模式；`recall` 只返回摘要字段，不含 turns；
+  连续两场会话不自动继承。
+- 醒者消息作为梦内新回合进入，不携带梦外历史。
 
 ### 21.3 REST 与 WS
 
-- **REST** `/api/dream/*`：`status` / `trigger` / `list` / `confirm` / `reject` /
-  session 回滚 / `purge` / `config`。
-- **WS** `DreamActions`：`dream.session_started` / `dream.session_completed` / `dream.surface` /
-  `dream.confirm` / `dream.reject` / `dream.purged`。
+- **REST** `/api/dreamtalk/*`（10 方法 / 7 路径）：`health`、`sessions`（POST/GET）、
+  `sessions/{id}`、`sessions/{id}/message`、`sessions/{id}/wake`、`sessions/{id}/recall`、
+  `recall`、`config`（GET/PUT）。写端点要求 `x-api-key`。
+- **兼容保留**：`GET /api/dream/status`（恒 `disabled`）、`GET/PUT /api/dream/config`
+  （旧 `dream` 配置节，仍服务生理/睡眠参数）。
+- **WS**：`dream.session_started` / `dream.turn_added` / `dream.session_completed`。
 
 ### 21.4 前端
 
-- 管理窗路由 `/dream` → DreamPage「梦境日志」（含生理信号区块，见 §22）；
-  聊天页展示 `dream.surface` 气泡。
+- 管理窗路由 `/dream` → `DreamPage`「梦话」：入睡/共演/插话/醒来/无梦/历史档案/设置，
+  并保留「旧版生理信号」折叠区（见 §22）。
 
-### 21.5 安全红线
+### 21.5 安全与边界
 
-1. `is_ground_truth` 恒为 `false`（梦境非真实经历，不污染事实记忆）。
-2. `permanent=FALSE` 断言（梦境禁止永久化）。
-3. `dream_session_id` 强制（每次梦境会话唯一标识）。
-4. `decay_type='dream'` + PurgeJob（按梦境衰减策略清理过期梦境）。
-5. `purge_dream_session` 会话回滚（清理动作可回退）。
+1. DreamTalk 回合不写入主记忆库；清醒侧只消费 `DreamRecall`。
+2. 素材只来自 CX-O 记忆系统快照；API 不提供手工素材入口。
+3. 会话按 `agent_id` 隔离；`sessions` 表含 `agent_id` 列。
+4. `dreamless` 零 LLM 调用；单回合 LLM 失败降级离线文本，不中断整场梦。
+5. 重复 wake / 结束后插话返回 409；会话不存在返回 404。
 
 ### 21.6 配置
 
-- `dream.enabled=false` 默认（`server/autonomy/data/dream_config.json`）；未启用时跳过
-  工具 / 能力装配与 REST / WS 挂载，对主系统零影响。
+- `dreamtalk.enabled=true` 默认；`max_rounds` / `context_turns` / 四档温度 / `mode_weights` /
+  `db_dir` / `db_filename` / `recall_limit` 等 16 键。
+- `config_hot_reload.REQUIRES_RESTART["dreamtalk"]=True`（服务持有 store 与 LLM 适配器，
+  装配期构建）；管理面白名单与数值区间见 `server/core/admin/control_plane.py`。
 
 ---
 

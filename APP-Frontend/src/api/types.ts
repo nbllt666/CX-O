@@ -336,118 +336,95 @@ export interface AutonomyConfig {
   store_path: string;
 }
 
-// ── CX-O-Dream 梦境引擎类型（对齐 server/autonomy/dream/ 契约） ──
+// ── CX-O DreamTalk 双 LLM 梦境类型（对齐 dreamtalk.schema.json 与 /api/dreamtalk/*） ──
 
-/** 梦境引擎状态快照（对齐 dream_status 契约） */
-export type DreamStatus = DreamStatusDisabled | DreamStatusActive;
+/** 入睡模式：auto 由后端按权重与偏置规则判定，其余为显式模式 */
+export type DreamTalkMode = 'auto' | 'memory' | 'wild' | 'dreamless';
 
-/** 未启用/未装配：后端返回 {"status": "disabled"}（HTTP 200，不抛错） */
-export interface DreamStatusDisabled {
-  status: 'disabled';
+/** 实际生效模式（auto 判定后不会保留 auto） */
+export type DreamTalkResolvedMode = Exclude<DreamTalkMode, 'auto'>;
+
+/** 会话状态：active=梦境进行中 / ended=已醒来或已判定无梦 */
+export type DreamTalkSessionStatus = 'active' | 'ended';
+
+/** 回合说话人：director=潜意识导演 / dreamer=梦者 / awakened=醒者 */
+export type DreamTalkSpeaker = 'director' | 'dreamer' | 'awakened';
+
+/** 情绪残留：效价（-1~1）与唤醒度（0~1） */
+export interface DreamTalkEmotionResidue {
+  valence: number;
+  arousal: number;
 }
 
-/** 已启用：含运行态/启用标记/上次会话/会话统计 */
-export interface DreamStatusActive {
-  status: 'idle' | 'dreaming' | 'purge_scheduled';
-  enabled: boolean;
-  last_session_at?: string | null;
-  stats?: DreamStats;
-}
-
-/** 梦境会话统计（engine._stats：sessions/generated/approved/rejected/purges） */
-export interface DreamStats {
-  sessions: number;
-  generated: number;
-  approved: number;
-  rejected: number;
-  purges: number;
-}
-
-/** 梦境缓冲候选（对齐 dream_buffer 行，固化前只进缓冲不写主库） */
-export interface DreamBufferEntry {
-  id: number;
-  dream_session_id: string;
-  candidate_content: string;
-  lucidity_score: number;
-  decision: 'pending' | 'approved' | 'rejected';
-  associated_entities?: string[] | null;
-  associated_memories?: string[] | null;
+/** 梦境回合（dreamtalk_turn） */
+export interface DreamTalkTurn {
+  id: string;
+  session_id: string;
+  seq: number;
+  speaker: DreamTalkSpeaker;
+  content: string;
+  flagged: boolean;
   created_at: string;
-  expires_at: string;
-  decision_reason?: string | null;
-  emotion_shift?: Record<string, unknown> | null;
-  agent_id?: string;
 }
 
-/** 梦境候选列表分页响应：{"items": [...], "total": int} */
-export interface DreamListResult {
-  items: DreamBufferEntry[];
-  total: number;
+/** 梦境会话（dreamtalk_session；不含记忆素材内部字段） */
+export interface DreamTalkSession {
+  id: string;
+  agent_id: string;
+  created_at: string;
+  mode: DreamTalkResolvedMode;
+  mode_reason: string;
+  status: DreamTalkSessionStatus;
+  title: string;
+  summary: string;
+  emotion_residue: DreamTalkEmotionResidue;
+  ended_at: string | null;
+  turn_count: number;
 }
 
-/** 梦境会话触发结果（POST /api/dream/trigger；未启用返回 {"status": "disabled"}） */
-export type DreamTriggerResult =
-  | { status: 'disabled' }
-  | { generated: number; approved: number; rejected: number };
-
-/** 梦境确认结果（POST /api/dream/{id}/confirm → 固化主库） */
-export interface DreamConfirmResult {
-  memory_id: number;
+/** 清醒侧醒来摘要（dreamtalk_recall；不含回合，梦的原文仅在档案中） */
+export interface DreamTalkRecall {
+  session_id: string;
+  created_at: string;
+  mode: DreamTalkResolvedMode;
+  title: string;
+  summary: string;
+  emotion_residue: DreamTalkEmotionResidue;
 }
 
-/** 梦境否定结果（POST /api/dream/{id}/reject → 缓冲置 rejected，不写主库） */
-export interface DreamRejectResult {
-  status: string;
-  buffer_id: number;
+/** 会话详情视图：会话 + 可见回合 + 已生成时的醒来摘要 */
+export interface DreamTalkSessionView {
+  session: DreamTalkSession;
+  turns: DreamTalkTurn[];
+  recall: DreamTalkRecall | null;
 }
 
-/** 按会话回滚结果（DELETE /api/dream/session/{session_id}，红线 R5） */
-export interface DreamPurgeSessionResult {
-  purged: number;
-}
-
-/** 手动清除任务结果（POST /api/dream/purge） */
-export interface DreamPurgeResult {
-  purged_memories: number;
-  purged_buffer: number;
-}
-
-/** 梦境引擎配置（对齐 DreamConfig / dream_config.schema.json；schedule 复用 ScheduleConfig） */
-export interface DreamConfig {
+/** DreamTalk 配置（16 键，对齐 public/config_template/dreamtalk_config.json） */
+export interface DreamTalkConfig {
   enabled: boolean;
   model: string;
-  dream_temperature: number;
-  candidates_per_session: number;
-  material_window_days: number;
-  max_material_items: number;
-  min_lucidity: number;
-  dream_ttl_hours: number;
-  purge_threshold: number;
-  confirmed_importance: number;
-  surface_on_wake: boolean;
-  surface_probability: number;
-  max_surface_per_day: number;
-  schedule: {
-    wake_time: string;
-    sleep_time: string;
-    golden_start: string;
-    golden_end: string;
-    diary_time: string;
-    quiet_windows: string[];
-  };
-  /** 情绪触发子节（后端 GET 对旧配置自动补默认值；PUT 携带该子节做深度合并校验） */
-  trigger: {
-    /** 情绪闸门开关 */
-    emotion_enabled: boolean;
-    /** 情绪阈值 [0,1] */
-    emotion_threshold: number;
-    /** 回看窗口（小时），>= 1 */
-    emotion_window_hours: number;
-    /** 最少事件数，>= 1 */
-    emotion_min_events: number;
-    /** 触发概率 [0,1] */
-    probability: number;
-  };
+  dreamer_model: string;
+  director_model: string;
+  max_rounds: number;
+  context_turns: number;
+  mode_weights: string;
+  director_temperature: number;
+  dreamer_temperature: number;
+  wild_director_temperature: number;
+  wild_dreamer_temperature: number;
+  db_dir: string;
+  db_filename: string;
+  recall_limit: number;
+  summary_title_max_chars: number;
+  summary_max_chars: number;
+}
+
+/** /api/dreamtalk/health 响应 */
+export interface DreamTalkStatus {
+  status: string;
+  enabled: boolean;
+  contract_version: string;
+  sessions: number;
 }
 
 // ── CX-O-Dream 生理信号（physio）类型（对齐 server/autonomy/dream/physio/ 契约） ──

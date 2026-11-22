@@ -1,32 +1,46 @@
+/**
+ * DreamPage 交互测试（DreamTalk 改造版）。
+ *
+ * agents / dream / physio 三个域客户端整体打桩，覆盖：
+ * - 入睡面板（模式选择 + 记忆素材自动采集提示）
+ * - 创建会话后回合流渲染
+ * - 醒者插话与「继续做梦」（空内容）
+ * - 醒来视图只展示摘要，「查看梦境档案」显式切换原文
+ * - 无梦视图不展示继续/插话输入
+ * - 历史会话列表与「只看梦醒摘要」切换
+ * - 设置保存调用 updateConfig
+ * - 「旧版生理信号」折叠区保留且可保存
+ */
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+
 import DreamPage from './DreamPage';
 import i18n from '../../i18n';
+import { agentsApi } from '@/api/clients/agents';
 import { dreamApi } from '@/api/clients/dream';
 import { physioApi } from '@/api/clients/physio';
 import type {
-  DreamConfig,
-  DreamStatusActive,
+  DreamTalkConfig,
+  DreamTalkRecall,
+  DreamTalkSession,
+  DreamTalkSessionView,
   PhysioConfig,
-  PhysioStatus,
-  PhysioStatusActive,
 } from '@/api/types';
 
-/**
- * DreamPage 生理信号区块测试（spec Task 6）：
- * - dreamApi / physioApi 整体打桩，避免真实网络；
- * - window.ble 按测试可控注入/移除，覆盖：未启用、不可用（非 Electron）、
- *   未配对徽章、扫描→连接（持久化指纹）、配置保存、一键清除基线、后端离线全页错误态。
- */
+vi.mock('@/api/clients/agents', () => ({
+  agentsApi: { getAgents: vi.fn() },
+}));
+
 vi.mock('@/api/clients/dream', () => ({
   dreamApi: {
-    getStatus: vi.fn(),
-    getList: vi.fn(),
-    trigger: vi.fn(),
-    confirm: vi.fn(),
-    reject: vi.fn(),
-    purgeSession: vi.fn(),
-    purge: vi.fn(),
+    getHealth: vi.fn(),
+    startSession: vi.fn(),
+    listSessions: vi.fn(),
+    getSession: vi.fn(),
+    sendMessage: vi.fn(),
+    wake: vi.fn(),
+    getRecall: vi.fn(),
+    listRecalls: vi.fn(),
     getConfig: vi.fn(),
     updateConfig: vi.fn(),
   },
@@ -46,349 +60,391 @@ vi.mock('@/api/clients/physio', () => ({
 
 const mockedDream = vi.mocked(dreamApi);
 const mockedPhysio = vi.mocked(physioApi);
+const mockedAgents = vi.mocked(agentsApi);
 
-const DREAM_STATUS_IDLE: DreamStatusActive = {
-  status: 'idle',
+const CONFIG: DreamTalkConfig = {
   enabled: true,
-  last_session_at: null,
-  stats: { sessions: 0, generated: 0, approved: 0, rejected: 0, purges: 0 },
+  model: 'dream',
+  dreamer_model: '',
+  director_model: '',
+  max_rounds: 8,
+  context_turns: 16,
+  mode_weights: 'memory=0.5,wild=0.3,dreamless=0.2',
+  director_temperature: 0.85,
+  dreamer_temperature: 0.9,
+  wild_director_temperature: 1.0,
+  wild_dreamer_temperature: 1.1,
+  db_dir: 'data',
+  db_filename: 'dreamtalk.db',
+  recall_limit: 20,
+  summary_title_max_chars: 12,
+  summary_max_chars: 120,
 };
 
-const DREAM_CONFIG: DreamConfig = {
-  enabled: true,
-  model: 'test-model',
-  dream_temperature: 0.9,
-  candidates_per_session: 3,
-  material_window_days: 7,
-  max_material_items: 5,
-  min_lucidity: 0.6,
-  dream_ttl_hours: 24,
-  purge_threshold: 0.5,
-  confirmed_importance: 0.7,
-  surface_on_wake: true,
-  surface_probability: 0.3,
-  max_surface_per_day: 5,
-  schedule: {
-    wake_time: '08:00',
-    sleep_time: '02:00',
-    golden_start: '19:00',
-    golden_end: '23:00',
-    diary_time: '02:00',
-    quiet_windows: [],
-  },
-  trigger: {
-    emotion_enabled: false,
-    emotion_threshold: 0.7,
-    emotion_window_hours: 24,
-    emotion_min_events: 1,
-    probability: 1.0,
-  },
-};
-
-const PHYSIO_STATUS_ACTIVE: PhysioStatusActive = {
-  status: 'active',
-  enabled: true,
-  collector: { backend: 'noble', device_fingerprint: 'fp-real-1', device_name_hint: 'Mi' },
-  estimator: { base_hr: 70, hr_sleep_confidence: 0.8, window_size: 10 },
-};
-
-const PHYSIO_STATUS_DISABLED: PhysioStatus = { status: 'disabled' };
-
-const PHYSIO_CONFIG_ENABLED: PhysioConfig = {
-  enabled: true,
-  backend: 'noble',
-  device_name_hint: 'Mi',
-  device_fingerprint: 'fp-real-1',
-  scan_timeout_sec: 15,
+const PHYSIO_CONFIG: PhysioConfig = {
+  enabled: false,
+  backend: 'ble',
+  device_name_hint: '',
+  device_fingerprint: null,
+  scan_timeout_sec: 10,
   reconnect_interval_sec: 30,
-  base_drop_ratio: 0.88,
-  base_drop_confirm_min: 5,
-  hr_stability_threshold: 6,
+  base_drop_ratio: 0.1,
+  base_drop_confirm_min: 2,
+  hr_stability_threshold: 5,
   base_hr_learning: true,
   store_raw_hr: false,
 };
 
-const PHYSIO_CONFIG_DISABLED: PhysioConfig = { ...PHYSIO_CONFIG_ENABLED, enabled: false };
+const ACTIVE_VIEW: DreamTalkSessionView = {
+  session: {
+    id: 's1',
+    agent_id: 'default',
+    created_at: '2026-11-22T00:00:00Z',
+    mode: 'memory',
+    mode_reason: '今日有 3 条边缘记忆',
+    status: 'active',
+    title: '',
+    summary: '',
+    emotion_residue: { valence: 0, arousal: 0 },
+    ended_at: null,
+    turn_count: 2,
+  },
+  turns: [
+    {
+      id: 't1',
+      session_id: 's1',
+      seq: 1,
+      speaker: 'director',
+      content: '门在呼吸',
+      flagged: false,
+      created_at: '2026-11-22T00:00:01Z',
+    },
+    {
+      id: 't2',
+      session_id: 's1',
+      seq: 2,
+      speaker: 'dreamer',
+      content: '我走了进去',
+      flagged: false,
+      created_at: '2026-11-22T00:00:02Z',
+    },
+  ],
+  recall: null,
+};
 
-/** window.ble 打桩（Task 5 暴露的 contextBridge API 面） */
-function createBleMock() {
-  return {
-    scan: vi.fn(),
-    connect: vi.fn(),
-    disconnect: vi.fn(),
-    getStatus: vi.fn(),
-    onNotify: vi.fn(() => () => {}),
-    onStatus: vi.fn(() => () => {}),
-  };
-}
+/** 插话后：醒者 → 导演 → 梦者 */
+const INTERJECTED_VIEW: DreamTalkSessionView = {
+  session: { ...ACTIVE_VIEW.session, turn_count: 5 },
+  turns: [
+    ...ACTIVE_VIEW.turns,
+    {
+      id: 't3',
+      session_id: 's1',
+      seq: 3,
+      speaker: 'awakened',
+      content: '我伸手推开那扇门',
+      flagged: false,
+      created_at: '2026-11-22T00:00:03Z',
+    },
+    {
+      id: 't4',
+      session_id: 's1',
+      seq: 4,
+      speaker: 'director',
+      content: '门后是一段缓慢的潮声',
+      flagged: false,
+      created_at: '2026-11-22T00:00:04Z',
+    },
+  ],
+  recall: null,
+};
 
-function installBleMock() {
-  const ble = createBleMock();
-  Object.defineProperty(window, 'ble', { value: ble, configurable: true, writable: true });
-  return ble;
-}
+const ENDED_VIEW: DreamTalkSessionView = {
+  session: {
+    ...ACTIVE_VIEW.session,
+    status: 'ended',
+    title: '门后的潮汐',
+    summary: '你在门后发现一片缓慢退去的海。',
+    emotion_residue: { valence: 0.4, arousal: 0.2 },
+    ended_at: '2026-11-22T00:10:00Z',
+  },
+  turns: ACTIVE_VIEW.turns,
+  recall: {
+    session_id: 's1',
+    created_at: '2026-11-22T00:00:00Z',
+    mode: 'memory',
+    title: '门后的潮汐',
+    summary: '你在门后发现一片缓慢退去的海。',
+    emotion_residue: { valence: 0.4, arousal: 0.2 },
+  },
+};
 
-function removeBleMock() {
-  // jsdom 下 window.ble 默认不存在 → 模拟非 Electron 浏览器模式
-  delete (window as { ble?: unknown }).ble;
-}
+const DREAMLESS_VIEW: DreamTalkSessionView = {
+  session: {
+    id: 's2',
+    agent_id: 'default',
+    created_at: '2026-11-22T01:00:00Z',
+    mode: 'dreamless',
+    mode_reason: '无记忆素材且天马行空权重为 0',
+    status: 'ended',
+    title: '今夜无梦',
+    summary: '今夜没有留下梦。',
+    emotion_residue: { valence: 0, arousal: 0 },
+    ended_at: '2026-11-22T01:00:01Z',
+    turn_count: 0,
+  },
+  turns: [],
+  recall: null,
+};
 
-function mockDreamActive() {
-  mockedDream.getStatus.mockResolvedValue(DREAM_STATUS_IDLE);
-  mockedDream.getConfig.mockResolvedValue(DREAM_CONFIG);
-  mockedDream.getList.mockResolvedValue({ items: [], total: 0 });
-}
+const SESSION_SUMMARY: DreamTalkSession = {
+  id: 's1',
+  agent_id: 'default',
+  created_at: '2026-11-22T00:00:00Z',
+  mode: 'memory',
+  mode_reason: '今日有 3 条边缘记忆',
+  status: 'ended',
+  title: '门后的潮汐',
+  summary: '你在门后发现一片缓慢退去的海。',
+  emotion_residue: { valence: 0.4, arousal: 0.2 },
+  ended_at: '2026-11-22T00:10:00Z',
+  turn_count: 2,
+};
 
-function mockPhysioActive() {
-  mockedPhysio.getStatus.mockResolvedValue(PHYSIO_STATUS_ACTIVE);
-  mockedPhysio.getConfig.mockResolvedValue(PHYSIO_CONFIG_ENABLED);
-  mockedPhysio.getDevices.mockResolvedValue({ devices: [] });
-}
+const RECALL_ITEM: DreamTalkRecall = {
+  session_id: 's1',
+  created_at: '2026-11-22T00:00:00Z',
+  mode: 'memory',
+  title: '退潮的海',
+  summary: '潮水退去后只剩潮湿的沙。',
+  emotion_residue: { valence: 0.2, arousal: 0.1 },
+};
 
-function mockPhysioDisabled() {
-  mockedPhysio.getStatus.mockResolvedValue(PHYSIO_STATUS_DISABLED);
-  mockedPhysio.getConfig.mockResolvedValue(PHYSIO_CONFIG_DISABLED);
-  mockedPhysio.getDevices.mockResolvedValue({ devices: [] });
-}
+beforeAll(async () => {
+  await i18n.changeLanguage('zh-CN');
+});
 
-describe('DreamPage 生理信号区块', () => {
-  beforeAll(async () => {
-    await i18n.changeLanguage('zh-CN');
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+/** 默认桩：健康、空历史、配置与生理信号均可用 */
+function prepareMocks() {
+  mockedAgents.getAgents.mockResolvedValue([]);
+  mockedDream.getHealth.mockResolvedValue({
+    status: 'ok',
+    enabled: true,
+    contract_version: '1.0',
+    sessions: 0,
   });
+  mockedDream.listSessions.mockResolvedValue([]);
+  mockedDream.listRecalls.mockResolvedValue([]);
+  mockedDream.getConfig.mockResolvedValue(CONFIG);
+  mockedPhysio.getStatus.mockResolvedValue({ status: 'disabled' });
+  mockedPhysio.getConfig.mockResolvedValue(PHYSIO_CONFIG);
+  mockedPhysio.updateConfig.mockResolvedValue({ ...PHYSIO_CONFIG, enabled: true });
+}
 
-  afterEach(() => {
-    cleanup();
-    vi.clearAllMocks();
-    removeBleMock();
-  });
-
-  it('physio 未启用时显示「生理信号未启用」引导与未启用徽章', async () => {
-    mockDreamActive();
-    mockPhysioDisabled();
+describe('DreamPage 入睡与共演', () => {
+  it('入睡面板展示记忆自动采集提示，并可按选择模式创建会话', async () => {
+    prepareMocks();
+    mockedDream.startSession.mockResolvedValue(ACTIVE_VIEW);
 
     render(<DreamPage />);
 
-    expect(await screen.findByText('生理信号未启用')).toBeInTheDocument();
-    // 生理信号区块徽章 = 未启用
-    expect(screen.getByText('生理信号')).toBeInTheDocument();
-  });
-
-  it('window.ble 缺失（非 Electron）时显示「不可用」提示，配置编辑仍可用', async () => {
-    mockDreamActive();
-    mockPhysioActive();
-    removeBleMock();
-
-    render(<DreamPage />);
-
+    // 记忆素材提示与四个模式选项
     expect(
-      await screen.findByText(/当前环境不支持手环采集/),
+      await screen.findByText(/记忆素材由 CX-O 记忆系统自动采集/),
     ).toBeInTheDocument();
-    // 配置编辑仍可用
-    expect(screen.getByRole('button', { name: '保存配置' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '一键清除基线' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '自动' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '记忆梦' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '天马行空' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '一夜无梦' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '天马行空' }));
+    fireEvent.click(screen.getByRole('button', { name: '入睡' }));
+
+    await waitFor(() =>
+      expect(mockedDream.startSession).toHaveBeenCalledWith('wild', 'default'),
+    );
   });
 
-  it('physio 启用 + 手环未连接时徽章为「未配对」', async () => {
-    mockDreamActive();
-    mockPhysioActive();
-    const ble = installBleMock();
-    ble.getStatus.mockResolvedValue({ status: 'idle', fingerprint: null, deviceName: null });
+  it('创建会话后开局即渲染回合流（导演 + 梦者）', async () => {
+    prepareMocks();
+    mockedDream.startSession.mockResolvedValue(ACTIVE_VIEW);
 
     render(<DreamPage />);
 
-    expect(await screen.findByText('设备配对')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '扫描设备' })).toBeInTheDocument();
-    // 未配对徽章
-    expect(screen.getAllByText('未配对').length).toBeGreaterThan(0);
-  });
+    fireEvent.click(await screen.findByRole('button', { name: '入睡' }));
 
-  it('扫描 → 选择连接 → 持久化设备指纹并刷新', async () => {
-    mockDreamActive();
-    mockPhysioActive();
-    const ble = installBleMock();
-    ble.getStatus.mockResolvedValue({ status: 'idle', fingerprint: null, deviceName: null });
-    ble.scan.mockResolvedValue({
-      ok: true,
-      status: 'idle',
-      devices: [
-        {
-          deviceId: 'dev-1',
-          name: 'Mi Band 8',
-          address: 'AA:BB:CC:DD',
-          fingerprint: 'fp-real-1',
-          rssi: -55,
-          serviceUuids: ['180d'],
-          hasHeartRate: true,
-        },
-      ],
-    });
-    ble.connect.mockResolvedValue({ ok: true, status: 'connected' });
-    mockedPhysio.updateConfig.mockResolvedValue(PHYSIO_CONFIG_ENABLED);
-
-    render(<DreamPage />);
-    expect(await screen.findByRole('button', { name: '扫描设备' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '扫描设备' }));
-    expect(await screen.findByText('Mi Band 8')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '连接' }));
-    await waitFor(() => {
-      expect(ble.connect).toHaveBeenCalledWith('dev-1');
-      // 连接后持久化配对：device_fingerprint 写入配置
-      expect(mockedPhysio.updateConfig).toHaveBeenCalledWith(
-        expect.objectContaining({ device_fingerprint: 'fp-real-1' }),
-      );
-    });
-  });
-
-  it('保存 physio 配置调 updateConfig 后刷新状态', async () => {
-    mockDreamActive();
-    mockPhysioActive();
-    installBleMock();
-    mockedPhysio.updateConfig.mockResolvedValue({
-      ...PHYSIO_CONFIG_ENABLED,
-      base_drop_ratio: 0.85,
-    });
-
-    render(<DreamPage />);
-    expect(await screen.findByRole('button', { name: '保存配置' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '保存配置' }));
-    await waitFor(() => {
-      expect(mockedPhysio.updateConfig).toHaveBeenCalled();
-    });
-    expect(await screen.findByText('配置已保存')).toBeInTheDocument();
-  });
-
-  it('一键清除基线需确认后调用 clear', async () => {
-    mockDreamActive();
-    mockPhysioActive();
-    installBleMock();
-    mockedPhysio.clear.mockResolvedValue({ ok: true, cleared: true });
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
-
-    render(<DreamPage />);
-    expect(await screen.findByRole('button', { name: '一键清除基线' })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '一键清除基线' }));
-    await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalled();
-      expect(mockedPhysio.clear).toHaveBeenCalled();
-    });
-    confirmSpy.mockRestore();
-  });
-
-  it('后端离线（physio getStatus 返回 null）→ 全页错误态 + 重试', async () => {
-    mockDreamActive();
-    mockedPhysio.getStatus.mockResolvedValue(null);
-    mockedPhysio.getConfig.mockResolvedValue(null);
-    mockedPhysio.getDevices.mockResolvedValue(null);
-
-    render(<DreamPage />);
-
-    expect(
-      await screen.findByText('加载失败，请检查后端连接后重试'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('门在呼吸')).toBeInTheDocument());
+    expect(screen.getByText('我走了进去')).toBeInTheDocument();
+    expect(screen.getByText('潜意识')).toBeInTheDocument();
+    expect(screen.getByText('梦者')).toBeInTheDocument();
+    expect(screen.getByText(/今日有 3 条边缘记忆/)).toBeInTheDocument();
   });
 });
 
-/** 按测试 id 取 trigger 数字/开关输入框 */
-function getTriggerInput(testId: string): HTMLInputElement {
-  return screen.getByTestId(testId) as HTMLInputElement;
-}
+describe('DreamPage 插话与继续做梦', () => {
+  it('醒者插话后调用 sendMessage 并渲染新回合', async () => {
+    prepareMocks();
+    mockedDream.startSession.mockResolvedValue(ACTIVE_VIEW);
+    mockedDream.sendMessage.mockResolvedValue(INTERJECTED_VIEW);
 
-describe('DreamPage 情绪触发（trigger）配置', () => {
-  beforeAll(async () => {
-    await i18n.changeLanguage('zh-CN');
+    render(<DreamPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '入睡' }));
+    await waitFor(() => expect(screen.getByText('门在呼吸')).toBeInTheDocument());
+
+    const input = screen.getByPlaceholderText('以醒者身份说一句话（留空则继续做梦）');
+    fireEvent.change(input, { target: { value: '我伸手推开那扇门' } });
+    fireEvent.click(screen.getByRole('button', { name: '插话' }));
+
+    await waitFor(() =>
+      expect(mockedDream.sendMessage).toHaveBeenCalledWith(
+        's1',
+        '我伸手推开那扇门',
+        'default',
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByText('我伸手推开那扇门')).toBeInTheDocument(),
+    );
+    expect(screen.getByText('门后是一段缓慢的潮声')).toBeInTheDocument();
   });
 
-  afterEach(() => {
-    cleanup();
-    vi.clearAllMocks();
-    removeBleMock();
-  });
+  it('「继续做梦」以空内容推进一轮', async () => {
+    prepareMocks();
+    mockedDream.startSession.mockResolvedValue(ACTIVE_VIEW);
+    mockedDream.sendMessage.mockResolvedValue(INTERJECTED_VIEW);
 
-  it('配置加载后渲染 trigger 字段（mock 返回值回显）', async () => {
-    mockDreamActive();
-    mockPhysioDisabled();
+    render(<DreamPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '入睡' }));
+    await waitFor(() => expect(screen.getByText('门在呼吸')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '继续做梦' }));
+
+    await waitFor(() =>
+      expect(mockedDream.sendMessage).toHaveBeenCalledWith('s1', '', 'default'),
+    );
+  });
+});
+
+describe('DreamPage 醒来视图', () => {
+  it('醒来默认只展示摘要与情绪残留，档案需显式切换', async () => {
+    prepareMocks();
+    mockedDream.startSession.mockResolvedValue(ACTIVE_VIEW);
+    mockedDream.wake.mockResolvedValue(ENDED_VIEW);
+
+    render(<DreamPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '入睡' }));
+    await waitFor(() => expect(screen.getByText('门在呼吸')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: '醒来' }));
+
+    await waitFor(() => expect(screen.getByText('梦醒')).toBeInTheDocument());
+    expect(screen.getByText('门后的潮汐')).toBeInTheDocument();
+    expect(screen.getByText('你在门后发现一片缓慢退去的海。')).toBeInTheDocument();
+    expect(screen.getByText('情绪效价')).toBeInTheDocument();
+    expect(screen.getByText('唤醒度')).toBeInTheDocument();
+    // 梦境原文默认不展示
+    expect(screen.queryByText('门在呼吸')).not.toBeInTheDocument();
+
+    // 显式打开档案后展示原文
+    fireEvent.click(screen.getByRole('button', { name: '查看梦境档案' }));
+    await waitFor(() => expect(screen.getByText('门在呼吸')).toBeInTheDocument());
+
+    // 收起档案后再次隐藏
+    fireEvent.click(screen.getByRole('button', { name: '收起梦境档案' }));
+    await waitFor(() => expect(screen.queryByText('门在呼吸')).not.toBeInTheDocument());
+  });
+});
+
+describe('DreamPage 无梦视图', () => {
+  it('展示今夜无梦与判定原因，不提供继续/插话输入', async () => {
+    prepareMocks();
+    mockedDream.startSession.mockResolvedValue(DREAMLESS_VIEW);
+
+    render(<DreamPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '入睡' }));
+
+    await waitFor(() => expect(screen.getByText('今夜无梦')).toBeInTheDocument());
+    expect(screen.getByText(/无记忆素材且天马行空权重为 0/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '继续做梦' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText('以醒者身份说一句话（留空则继续做梦）'),
+    ).not.toBeInTheDocument();
+
+    // 「再来一晚」回到入睡面板
+    fireEvent.click(screen.getByRole('button', { name: '再来一晚' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '入睡' })).toBeInTheDocument(),
+    );
+  });
+});
+
+describe('DreamPage 历史侧栏', () => {
+  it('会话列表与「只看梦醒摘要」切换，并可按摘要打开档案', async () => {
+    prepareMocks();
+    mockedDream.listSessions.mockResolvedValue([SESSION_SUMMARY]);
+    mockedDream.listRecalls.mockResolvedValue([RECALL_ITEM]);
+    mockedDream.getSession.mockResolvedValue(ENDED_VIEW);
 
     render(<DreamPage />);
 
-    expect(await screen.findByTestId('dream-config-trigger-emotion-enabled')).toBeInTheDocument();
-    expect(getTriggerInput('dream-config-trigger-emotion-enabled').checked).toBe(false);
-    expect(getTriggerInput('dream-config-trigger-emotion-threshold').value).toBe('0.7');
-    expect(getTriggerInput('dream-config-trigger-emotion-window-hours').value).toBe('24');
-    expect(getTriggerInput('dream-config-trigger-emotion-min-events').value).toBe('1');
-    expect(getTriggerInput('dream-config-trigger-probability').value).toBe('1');
-    // 分组标题渲染
-    expect(screen.getByText('情绪触发条件')).toBeInTheDocument();
-  });
+    // 会话列表（标题 + 状态）
+    expect(await screen.findByText('门后的潮汐')).toBeInTheDocument();
+    expect(screen.getByText('已结束')).toBeInTheDocument();
 
-  it('修改 trigger 字段后保存 → updateConfig 载荷包含更新后的 trigger 子节', async () => {
-    mockDreamActive();
-    mockPhysioDisabled();
-    mockedDream.updateConfig.mockResolvedValue(DREAM_CONFIG);
+    // 切换为只看梦醒摘要
+    fireEvent.click(screen.getByRole('button', { name: '只看梦醒摘要' }));
+    expect(await screen.findByText('退潮的海')).toBeInTheDocument();
+
+    // 点击摘要项打开梦境档案
+    fireEvent.click(screen.getByText('退潮的海'));
+    await waitFor(() =>
+      expect(mockedDream.getSession).toHaveBeenCalledWith('s1', 'default'),
+    );
+    await waitFor(() => expect(screen.getByText('梦醒')).toBeInTheDocument());
+  });
+});
+
+describe('DreamPage 设置与生理信号', () => {
+  it('修改设置后保存调用 updateConfig', async () => {
+    prepareMocks();
+    mockedDream.updateConfig.mockResolvedValue({ ...CONFIG, max_rounds: 12 });
 
     render(<DreamPage />);
-    expect(await screen.findByTestId('dream-config-trigger-emotion-enabled')).toBeInTheDocument();
 
-    fireEvent.click(getTriggerInput('dream-config-trigger-emotion-enabled'));
-    fireEvent.change(getTriggerInput('dream-config-trigger-emotion-threshold'), {
-      target: { value: '0.85' },
-    });
-    fireEvent.change(getTriggerInput('dream-config-trigger-probability'), {
-      target: { value: '0.5' },
-    });
+    const numberInputs = await screen.findAllByRole('spinbutton');
+    // 第一个即 max_rounds
+    fireEvent.change(numberInputs[0], { target: { value: '12' } });
 
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const saveButtons = screen.getAllByRole('button', { name: '保存' });
+    fireEvent.click(saveButtons[0]);
 
-    await waitFor(() => {
+    await waitFor(() =>
       expect(mockedDream.updateConfig).toHaveBeenCalledWith(
-        expect.objectContaining({
-          trigger: expect.objectContaining({
-            emotion_enabled: true,
-            emotion_threshold: 0.85,
-            emotion_window_hours: 24,
-            emotion_min_events: 1,
-            probability: 0.5,
-          }),
-        }),
-      );
-    });
+        expect.objectContaining({ max_rounds: 12 }),
+      ),
+    );
+    expect(await screen.findByText('已保存')).toBeInTheDocument();
   });
 
-  it('旧响应无 trigger 子节时字段显示契约默认值且保存不崩溃', async () => {
-    mockedDream.getStatus.mockResolvedValue(DREAM_STATUS_IDLE);
-    mockedDream.getConfig.mockResolvedValue({
-      ...DREAM_CONFIG,
-      trigger: undefined,
-    } as unknown as DreamConfig);
-    mockedDream.getList.mockResolvedValue({ items: [], total: 0 });
-    mockedDream.updateConfig.mockResolvedValue(DREAM_CONFIG);
-    mockPhysioDisabled();
+  it('保留「旧版生理信号」折叠区并可保存启用状态', async () => {
+    prepareMocks();
 
     render(<DreamPage />);
 
-    expect(await screen.findByTestId('dream-config-trigger-emotion-enabled')).toBeInTheDocument();
-    expect(getTriggerInput('dream-config-trigger-emotion-enabled').checked).toBe(false);
-    expect(getTriggerInput('dream-config-trigger-emotion-threshold').value).toBe('0.7');
-    expect(getTriggerInput('dream-config-trigger-emotion-window-hours').value).toBe('24');
-    expect(getTriggerInput('dream-config-trigger-emotion-min-events').value).toBe('1');
-    expect(getTriggerInput('dream-config-trigger-probability').value).toBe('1');
+    expect(await screen.findByText('旧版生理信号')).toBeInTheDocument();
+    await waitFor(() => expect(mockedPhysio.getStatus).toHaveBeenCalled());
 
-    // 保存不崩溃，载荷携带回退后的默认 trigger 子节
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => {
-      expect(mockedDream.updateConfig).toHaveBeenCalledWith(
-        expect.objectContaining({
-          trigger: expect.objectContaining({
-            emotion_enabled: false,
-            emotion_threshold: 0.7,
-            probability: 1,
-          }),
-        }),
-      );
-    });
+    fireEvent.click(screen.getByRole('checkbox'));
+    const saveButtons = screen.getAllByRole('button', { name: '保存' });
+    fireEvent.click(saveButtons[saveButtons.length - 1]);
+
+    await waitFor(() =>
+      expect(mockedPhysio.updateConfig).toHaveBeenCalledWith({ enabled: true }),
+    );
   });
 });

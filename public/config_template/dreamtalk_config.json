@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cxo.local/config_template/dreamtalk_config.json",
+  "title": "CX-O DreamTalk Config",
+  "description": "CX-O DreamTalk 双 LLM 梦境配置契约（rules-3 §三）。定义 dreamtalk 段的全部配置参数、默认值与自动补齐规则（auto_fill）：配置加载时按 server.config 的 dreamtalk 段 → 本契约 default → 代码兜底 顺序补齐缺失字段。相对路径（db_dir）在 CX-O 中解析到 CX-O-SERVER 根目录。禁止业务代码硬编码这些配置参数。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "type": "boolean",
+      "default": true,
+      "description": "DreamTalk 总开关。false 时所有 /api/dreamtalk/* 端点返回 503 + DREAMTALK_SERVICE_UNAVAILABLE，应用仍可启动。"
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "default": "dream",
+      "description": "两个角色共用的默认模型槽位（沿用 models.dream），可被 dreamer_model / director_model 覆盖。"
+    },
+    "dreamer_model": {
+      "type": "string",
+      "default": "",
+      "description": "梦者角色模型覆盖；空串表示跟随 model。"
+    },
+    "director_model": {
+      "type": "string",
+      "default": "",
+      "description": "潜意识导演角色模型覆盖；空串表示跟随 model。"
+    },
+    "max_rounds": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 8,
+      "description": "单场梦的最大轮数（每轮固定导演 + 梦者两个回合），达到后自动结束并生成摘要。"
+    },
+    "context_turns": {
+      "type": "integer",
+      "minimum": 2,
+      "default": 16,
+      "description": "发送给 LLM 的最近回合数上限（仅本会话回合，不含梦外历史）。"
+    },
+    "mode_weights": {
+      "type": "string",
+      "default": "memory=0.5,wild=0.3,dreamless=0.2",
+      "description": "自动模式的模式权重（memory=,wild=,dreamless= 逗号分隔），使用前归一化。"
+    },
+    "director_temperature": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "default": 0.85,
+      "description": "记忆梦模式下潜意识导演的采样温度。"
+    },
+    "dreamer_temperature": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "default": 0.9,
+      "description": "记忆梦模式下梦者的采样温度。"
+    },
+    "wild_director_temperature": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "default": 1.0,
+      "description": "天马行空模式下潜意识导演的采样温度。"
+    },
+    "wild_dreamer_temperature": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2,
+      "default": 1.1,
+      "description": "天马行空模式下梦者的采样温度。"
+    },
+    "db_dir": {
+      "type": "string",
+      "minLength": 1,
+      "default": "data",
+      "description": "SQLite 数据库目录（相对 CX-O-SERVER 项目根或绝对路径）。默认 'data'。"
+    },
+    "db_filename": {
+      "type": "string",
+      "minLength": 1,
+      "default": "dreamtalk.db",
+      "description": "数据库文件名。最终路径为 {db_dir}/{db_filename}，默认 data/dreamtalk.db。"
+    },
+    "recall_limit": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 20,
+      "description": "会话列表与摘要列表的默认返回上限。"
+    },
+    "summary_title_max_chars": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 12,
+      "description": "醒来摘要标题最大字符数，默认 12。"
+    },
+    "summary_max_chars": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 120,
+      "description": "醒来摘要余韵最大字符数，默认 120。"
+    }
+  }
+}

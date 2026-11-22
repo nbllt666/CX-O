@@ -74,17 +74,15 @@ _lifespan_background_tasks: set[asyncio.Task] = set()
 async def _shutdown_dream_autonomy(services: Any, logger_: Any) -> None:
     """dream/autonomy 生命周期补全关闭清单（Task 6.4，供 lifespan shutdown 复用）。
 
-    顺序：autonomy engine stop → dream engine stop → flush_physio_store()（引擎
-    全停后强制落盘生理存储节流窗口内的脏数据）。每个清理项独立经 shutdown_service
-    try-except 隔离，单项失败不影响其余清理。引擎引用取自 services 装配返回值
-    （未装配/未启用时为 None，跳过）。模块级函数便于单测注入 fake 断言调用。
+    顺序：autonomy engine stop → flush_physio_store()（引擎全停后强制落盘生理存储
+    节流窗口内的脏数据）。旧 DreamEngine 已随 sync-cxd-dreamtalk 下线，不再有
+    梦境引擎关闭钩子。每个清理项独立经 shutdown_service try-except 隔离，单项失败
+    不影响其余清理。引擎引用取自 services 装配返回值（未装配/未启用时为 None，跳过）。
+    模块级函数便于单测注入 fake 断言调用。
     """
     autonomy_engine = getattr(services, "autonomy_engine", None)
     if autonomy_engine is not None:
         await shutdown_service("自主系统引擎", autonomy_engine.stop, logger_=logger_)
-    dream_engine = getattr(services, "dream_engine", None)
-    if dream_engine is not None:
-        await shutdown_service("梦境引擎", dream_engine.stop, logger_=logger_)
 
     async def _flush_physio():
         from server.autonomy.main import flush_physio_store
@@ -92,6 +90,30 @@ async def _shutdown_dream_autonomy(services: Any, logger_: Any) -> None:
         flush_physio_store()
 
     await shutdown_service("生理信号存储flush", _flush_physio, logger_=logger_)
+
+
+def _parse_mode_weights(raw: str) -> Any:
+    """解析 DreamTalk 自动模式权重字符串（memory=0.5,wild=0.3,dreamless=0.2）。
+
+    非法片段/缺失键/非数值一律回退默认 ``ModeWeights()``；解析成功时经
+    ``sanitized()`` 负值归零，避免脏配置阻断启动。
+    """
+    from server.autonomy.dreamtalk.core.modes import ModeWeights
+
+    try:
+        parsed: dict[str, float] = {}
+        for item in str(raw or "").split(","):
+            if "=" not in item:
+                continue
+            key, value = item.split("=", 1)
+            key = key.strip()
+            if key in ("memory", "wild", "dreamless"):
+                parsed[key] = float(value)
+        if len(parsed) == 3:
+            return ModeWeights(**parsed).sanitized()
+    except (TypeError, ValueError):
+        pass
+    return ModeWeights()
 
 
 @asynccontextmanager
@@ -630,10 +652,88 @@ async def lifespan(app: FastAPI):
     autonomy_router.set_autonomy_manager(services.autonomy_manager)
     autonomy_router.set_audit_store(_get_autonomy_audit_store())
 
-    # CX-O-Dream 梦境引擎 REST 端点依赖模块级 _engine 单例；未装配（dream.enabled=False
-    # 或 autonomy 未启用）时为 None，路由侧按 disabled 口径自动降级。
-    from server.api.routers import dream as dream_router
-    dream_router.set_dream_engine(getattr(services, "dream_engine", None))
+    # ---- CX-O-DreamTalk 双 LLM 梦境装配（dreamtalk.enabled=false 零侵入）----
+    # 旧 DreamEngine 候选链路已下线；本装配只创建 DreamTalkService 门面（端口注入），
+    # enabled=False 返回 None（/api/dreamtalk/* 除 health 外 503）。整体异常隔离，
+    # 仅告警，不阻断主服务启动。
+    async def _init_dreamtalk():
+        cfg = get_settings().config.dreamtalk
+        if not cfg.enabled:
+            lifespan_logger.info("DreamTalk 未启用（dreamtalk.enabled=False），跳过装配")
+            return None
+        try:
+            from pathlib import Path
+
+            from server.autonomy.dream.collector import DreamMaterialCollector
+            from server.autonomy.dream.config import DreamConfig
+            from server.autonomy.dreamtalk.adapters import (
+                CXOMemorySource,
+                CXOModelRouterAdapter,
+                SQLiteSessionStore,
+                WSEventSink,
+            )
+            from server.autonomy.dreamtalk.core.dialogue import DialogueConfig
+            from server.autonomy.dreamtalk.service import DreamTalkService
+            from server.core.websocket.manager import get_websocket_manager
+
+            # 旧 DreamConfig 仅用于素材采集窗口等参数：过滤到其已知字段后校验，
+            # 避免 UnifiedConfig.dream 领先字段触发 extra="forbid"。
+            legacy_fields = DreamConfig.model_fields.keys()
+            legacy = DreamConfig.model_validate(
+                {
+                    key: value
+                    for key, value in get_settings().config.dream.model_dump().items()
+                    if key in legacy_fields
+                }
+            )
+            base_dir = Path(__file__).resolve().parent.parent  # CX-O-SERVER
+            db_path = base_dir / cfg.db_dir / cfg.db_filename
+
+            service = DreamTalkService(
+                dreamer=CXOModelRouterAdapter(
+                    services.model_router, cfg.dreamer_model or cfg.model
+                ),
+                director=CXOModelRouterAdapter(
+                    services.model_router, cfg.director_model or cfg.model
+                ),
+                store=SQLiteSessionStore(db_path),
+                memory_source=CXOMemorySource(
+                    DreamMaterialCollector(
+                        memory_manager=services.memory_manager,
+                        graph_repo=getattr(services, "graph_repo", None),
+                        config=legacy,
+                    )
+                ),
+                events=WSEventSink(get_websocket_manager()),
+                dialogue_config=DialogueConfig(
+                    max_rounds=cfg.max_rounds,
+                    context_turns=cfg.context_turns,
+                    director_temperature=cfg.director_temperature,
+                    dreamer_temperature=cfg.dreamer_temperature,
+                    wild_director_temperature=cfg.wild_director_temperature,
+                    wild_dreamer_temperature=cfg.wild_dreamer_temperature,
+                    summary_title_max_chars=cfg.summary_title_max_chars,
+                    summary_max_chars=cfg.summary_max_chars,
+                ),
+                mode_weights=_parse_mode_weights(cfg.mode_weights),
+                enabled=cfg.enabled,
+            )
+            services.dreamtalk_service = service
+            from server.api.routers import dreamtalk as dreamtalk_router
+
+            dreamtalk_router.set_dreamtalk_service(service)
+            lifespan_logger.info(
+                "DreamTalk 梦境服务已装配（db=%s, model=%s）", db_path, cfg.model
+            )
+            return service
+        except Exception as _e:
+            # 装配失败不阻塞启动；/api/dreamtalk/* 按 503 语义降级
+            lifespan_logger.warning(f"DreamTalk 装配失败，已隔离（API 返回 503）: {_e}")
+            return None
+
+    services.dreamtalk_service = await init_service(
+        "梦境对话", _init_dreamtalk, logger_=lifespan_logger
+    )
 
     # CX-O-Dream 生理信号 REST 端点依赖模块级 _runtime 单例；未装配（physio_runtime
     # 未由装配流程注入）时为 None，路由侧按 disabled 口径自动降级（Task 4 装配 runtime）。

@@ -27,6 +27,7 @@ from server.api.routers import (
     chat,
     decision,
     dream,
+    dreamtalk,
     face,
     physio,
     config,
@@ -116,6 +117,8 @@ def register_api_routes(app: FastAPI):
     app.include_router(autonomy.router, prefix="/api")
     # CX-O-Dream 梦境引擎 REST 端点（前端 DreamPage 管理页依赖），仅挂 /api 前缀
     app.include_router(dream.router, prefix="/api")
+    # DreamTalk 会话式梦境 REST 端点（前端 DreamPage 梦境对话依赖），仅挂 /api 前缀
+    app.include_router(dreamtalk.router, prefix="/api")
     # CX-O-Dream 生理信号 REST 端点（前端 DreamPage 生理信号区块依赖），仅挂 /api 前缀
     app.include_router(physio.router, prefix="/api")
     app.include_router(discovery.router, prefix="/api")

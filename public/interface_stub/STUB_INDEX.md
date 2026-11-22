@@ -90,3 +90,13 @@
 - **测试套件**：未闭合，Task A2 将生成 6 份 Mock 后由 Task D5 补 E2E
 - **signature_match 校验**：CX-O-SERVER 实现模块（B1/B2/B3/B4）必须严格匹配存根签名
 - **CX-O 扩展验证**：`_vllm_native_worker` 在 provider=vllm 与 provider!=vllm 两种场景下行为需通过单测
+
+## DreamTalk 存根清单（spec `sync-cxd-dreamtalk`）
+
+> 双 LLM 梦境（潜意识导演 × 梦者）的应用门面契约。替代旧候选生成链路，但**不改动**旧 `dream.pyi` 文件本身。
+
+| 存根文件 | 源真理 | 对应 schema | 状态 |
+|---------|--------|------------|------|
+| `dreamtalk_service.pyi` | `CX-O-SERVER/server/autonomy/dreamtalk/service.py`（门面）+ `server/autonomy/dreamtalk/core/models.py`（DreamSession / Turn / DreamRecall / MemoryMaterial）+ `server/autonomy/dreamtalk/core/errors.py`（6 异常类） | `public/schema/dreamtalk.schema.json` + `public/config_template/dreamtalk_config.json` | ✅ 契约冻结（spec `sync-cxd-dreamtalk` Task 1；真实实现随 Task 2-4 落地） |
+
+> 旧 `dream.pyi` 状态变更说明（`sync-cxd-dreamtalk`）：旧候选生成端点（trigger / list / confirm / reject / purge）随 spec 下线后，`dream.pyi` **已停止被 API 消费**，仅保留为历史契约留档；`GET /api/dream/status` 与 `GET/PUT /api/dream/config` 继续按旧契约工作（status 恒 `disabled`）。新的梦境交互全部通过 `dreamtalk_service.pyi` 契约。

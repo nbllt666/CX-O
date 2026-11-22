@@ -115,6 +115,16 @@ ADMIN_CONFIG_UPDATE_WHITELIST: Dict[str, Set[str]] = {
         "sleep_confirmation.timeout_sec", "sleep_confirmation.prompt_template",
         "sleep_confirmation.cooldown_seconds",
     },
+    # dreamtalk：DreamTalk 双 LLM 梦境 16 个顶层字段（DreamTalkSection 全量键）；
+    # enabled 布尔、mode_weights / db_dir / db_filename 字符串，均不参与数值区间。
+    "dreamtalk": {
+        "enabled", "model", "dreamer_model", "director_model",
+        "max_rounds", "context_turns", "mode_weights",
+        "director_temperature", "dreamer_temperature",
+        "wild_director_temperature", "wild_dreamer_temperature",
+        "db_dir", "db_filename", "recall_limit",
+        "summary_title_max_chars", "summary_max_chars",
+    },
 }
 # 兼容旧名：扁平 frozenset 视图（"节.子路径" 展平），既有引用语义零变更
 _CONFIG_UPDATE_WHITELIST = frozenset(
@@ -167,6 +177,16 @@ _CONFIG_NUMERIC_BOUNDS: Dict[Tuple[str, str], Tuple[float, float]] = {
     ("dream.trigger", "emotion_threshold"): (0.0, 1.0),
     ("dream.trigger", "probability"): (0.0, 1.0),
     ("dream.physio", "base_drop_ratio"): (0.0, 1.0),
+    # dreamtalk：轮数 / 上下文 / 温度 / recall 与摘要长度上下界
+    ("dreamtalk", "max_rounds"): (1, 50),
+    ("dreamtalk", "context_turns"): (2, 100),
+    ("dreamtalk", "director_temperature"): (0, 2),
+    ("dreamtalk", "dreamer_temperature"): (0, 2),
+    ("dreamtalk", "wild_director_temperature"): (0, 2),
+    ("dreamtalk", "wild_dreamer_temperature"): (0, 2),
+    ("dreamtalk", "recall_limit"): (1, 100),
+    ("dreamtalk", "summary_title_max_chars"): (1, 200),
+    ("dreamtalk", "summary_max_chars"): (1, 1000),
     # autonomy：比例型标量（0~1）
 }
 # 日志级别枚举（对齐 spec：PUT /admin/logging/level 校验口径，大小写不敏感）

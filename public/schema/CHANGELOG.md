@@ -2,6 +2,33 @@
 
 > 遵循 AC 范式 v6 rules-3 §六 契约版本化规则。所有契约变更必须记录版本号、变更内容、变更原因、影响范围。
 
+## [1.17.0] - 2026-11-22
+
+### 变更内容
+
+- **数据契约新增（MINOR）**：新增 `schema/dreamtalk.schema.json`（@version 1.0.0，draft-07，`$id: https://cxo.local/schema/dreamtalk.schema.json`）
+  - 5 个辅助 definitions：`mode`（memory / wild / dreamless）/ `status`（active / ended）/ `speaker`（director / dreamer / awakened）/ `emotion_residue`（valence -1~1 + arousal 0~1，二字段必填）/ `error_codes`（8 个 `DREAMTALK_*` 错误码）
+  - 3 类实体：`dreamtalk_session` / `dreamtalk_turn` / `dreamtalk_recall`，顶层 `oneOf` 三选一；摘要标题 maxLength 12、余韵 maxLength 120
+- **接口契约新增（MINOR）**：新增 `interface_stub/dreamtalk_service.pyi`
+  - `DreamTalkService` 9 个公开方法（`start_session` / `interject` / `advance` / `wake` / `get_session` / `list_sessions` / `get_recall` / `list_recalls` / `get_status`），`CONTRACT_VERSION = "1.0"`
+  - 6 个端口协议：`LLMClient` / `MemorySource` / `SessionStore` / `RandomSource` / `Clock` / `EventSink`（`SessionStore` 含 `get_turns` / `last_mode` 以支撑回合读取与自动模式衰减）
+  - 6 个异常类：`DreamTalkError`（400）基类 + `SessionNotFound`（404）/ `SessionEnded`（409）/ `NoMemoryMaterial`（422）/ `InvalidMode`（422）/ `StoreError`（500，CX-O 扩展）
+- **配置契约新增（MINOR）**：新增 `config_template/dreamtalk_config.json`（16 个配置键，每个 property 带 default，`additionalProperties: false`；`model` 默认 `dream`，`db_filename` 默认 `dreamtalk.db`）
+- **预生成 Mock 新增**：新增 `pre_generated_mock/mock_dreamtalk_service.py`（`MockDreamTalkService`，9 个公开方法，与 `.pyi` 同名同参，覆盖 memory / wild / dreamless 三模式）
+- **测试套件新增**：`CX-O-SERVER/tests/test_dreamtalk_contract.py`（三层契约 + Mock 静态面；`--full` 模式在真实实现就位后校验签名与异常映射，未就位时明确 SKIP）
+
+### 变更原因
+
+- spec `sync-cxd-dreamtalk` 实施：把上游 DreamTalk 双 LLM 梦境能力回装到 CX-O，先按 s0201/s0202 冻结三层契约与稳定 Mock，使后端内核、API 路由与前端可在实现落地前并行开发（rules-3 §四/§五）。
+- 人类显式授权（批准 spec `sync-cxd-dreamtalk`）：`public/` 仅新建上述 4 个文件 + 追加本 CHANGELOG 条目与 `interface_stub/STUB_INDEX.md` 索引段，不修改任何既有契约正文（`dream_config.schema.json` / `dream_status.schema.json` / `interface_stub/dream.pyi` 均未改动）。
+
+### 影响范围
+
+- **MINOR（纯新增契约）**：不阻断既有模块；4 个文件独立于现有 schema / .pyi / config / 预生成 Mock。
+- `public/pre_generated_mock/__init__.py` 未修改；消费方直接按模块路径导入 `mock_dreamtalk_service.py`。
+- 旧梦境契约保留：`GET /api/dream/status` 与 `GET/PUT /api/dream/config` 仍按旧契约工作；`dream.pyi` 不再被 API 消费，仅作历史契约留档。
+- 版本序列：`1.16.0` → `1.17.0`（MINOR）。后续 `DreamTalkService` 真实实现落地时按 `.pyi` 签名对齐，不改既有契约。
+
 ## [1.16.0] - 2026-11-21
 
 ### 变更内容

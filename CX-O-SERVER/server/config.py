@@ -1416,6 +1416,34 @@ class KnowledgeConfig(BaseModel):
     preview_chars: int = 500
 
 
+class DreamTalkSection(BaseModel):
+    """DreamTalk 双 LLM 梦境配置节（dreamtalk，16 键）。
+
+    默认值必须与 public/config_template/dreamtalk_config.json 配置契约逐键一致。
+    此处内联声明默认值，不在本模块顶层 import server.autonomy.dreamtalk.*
+    （避免与业务包形成循环导入）。
+    """
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    enabled: bool = True
+    model: str = Field(default="dream", min_length=1)
+    dreamer_model: str = ""
+    director_model: str = ""
+    max_rounds: int = Field(default=8, ge=1, le=50)
+    context_turns: int = Field(default=16, ge=2, le=100)
+    mode_weights: str = "memory=0.5,wild=0.3,dreamless=0.2"
+    director_temperature: float = Field(default=0.85, ge=0.0, le=2.0)
+    dreamer_temperature: float = Field(default=0.9, ge=0.0, le=2.0)
+    wild_director_temperature: float = Field(default=1.0, ge=0.0, le=2.0)
+    wild_dreamer_temperature: float = Field(default=1.1, ge=0.0, le=2.0)
+    db_dir: str = Field(default="data", min_length=1)
+    db_filename: str = Field(default="dreamtalk.db", min_length=1)
+    recall_limit: int = Field(default=20, ge=1, le=100)
+    summary_title_max_chars: int = Field(default=12, ge=1, le=200)
+    summary_max_chars: int = Field(default=120, ge=1, le=1000)
+
+
 class UnifiedConfig(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
@@ -1459,6 +1487,8 @@ class UnifiedConfig(BaseModel):
     dream: DreamSection = Field(default_factory=DreamSection)
     # 模块11 独立知识库（39 键与 public/config_template/knowledge_config.json 契约同步）
     knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
+    # DreamTalk 双 LLM 梦境（16 键与 public/config_template/dreamtalk_config.json 契约同步）
+    dreamtalk: DreamTalkSection = Field(default_factory=DreamTalkSection)
 
 
 def atomic_write_json(path: str, data: Dict[str, Any]) -> None:

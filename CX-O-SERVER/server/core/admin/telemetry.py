@@ -267,7 +267,7 @@ def collect_connections(services: Any) -> Dict[str, Any]:
 # 引擎名 → services 属性名映射（control_plane 各 target 的 services 取用口径一致）
 _ENGINE_SERVICE_ATTRS = {
     "autonomy": ("autonomy_manager",),
-    "dream": ("dream_engine",),
+    "dream": ("dreamtalk_service",),
     "tuner": ("tuner",),
     "meeting": ("meeting_coordinator",),
     "cxfc": ("cxfc_manager",),
@@ -308,13 +308,13 @@ def _probe_autonomy(svc: Any) -> Dict[str, Any]:
 
 
 def _probe_dream(svc: Any) -> Dict[str, Any]:
-    """dream：get_status() 返回 {status, enabled, ...}；status=disabled 视为未运行。"""
+    """dream：DreamTalkService.get_status() 返回 {status, enabled, ...}；disabled 视为未运行。"""
     getter = getattr(svc, "get_status", None)
     if not callable(getter):
-        raise AttributeError("dream_engine.get_status 不可用")
+        raise AttributeError("dreamtalk_service.get_status 不可用")
     st = getter()
     if not isinstance(st, dict):
-        raise TypeError("dream_engine.get_status 返回非 dict")
+        raise TypeError("dreamtalk_service.get_status 返回非 dict")
     status = st.get("status")
     enabled = st.get("enabled")
     return {

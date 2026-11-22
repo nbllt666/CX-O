@@ -34,6 +34,10 @@ class ServiceState:
         # confirmation_arbiter 为休眠前 LLM 确认仲裁器（未装配时 None 降级）
         self.physio_runtime: Optional[Any] = None
         self.confirmation_arbiter: Optional[Any] = None
+        # DreamTalk 双 LLM 梦境门面（未启用/装配失败为 None → API 503）
+        self.dreamtalk_service: Optional[Any] = None
+        # 旧 DreamEngine 槽位（候选链路已下线，恒为 None，保留兼容既有读取方）
+        self.dream_engine: Optional[Any] = None
         # CX-A 管理面 + 哨兵集群（默认 disabled=False，装配后注入）
         self.admin_manager: Optional[Any] = None
         self.admin_auth: Optional[Any] = None
