@@ -1,0 +1,58 @@
+{
+  "profile": "voice",
+  "turns": [
+    {
+      "i": 0,
+      "partials": 7,
+      "has_tts": true,
+      "tts_bytes": 506235,
+      "final_text": "你最近在忙什么呀",
+      "partial_ms": 547.5,
+      "prefill_ms": 547.9,
+      "tts_ms_from_speech": 1467.5,
+      "tts_ms_from_end": -1241.8,
+      "speech_ms": 2709.2
+    },
+    {
+      "i": 1,
+      "partials": 11,
+      "has_tts": true,
+      "tts_bytes": 902199,
+      "final_text": "终于跑通了",
+      "partial_ms": 1614.9,
+      "prefill_ms": 1615.2,
+      "tts_ms_from_speech": 5329.4,
+      "tts_ms_from_end": 514.3,
+      "speech_ms": 4815.2
+    }
+  ],
+  "started_at": 1795866185.0117197,
+  "agent_id": "agent-6dfebb19",
+  "text_stream": [
+    {
+      "ttft_ms": 0,
+      "total_ms": 145.0,
+      "reply": ""
+    },
+    {
+      "ttft_ms": 0,
+      "total_ms": 148.4,
+      "reply": ""
+    },
+    {
+      "ttft_ms": 0,
+      "total_ms": 102.1,
+      "reply": ""
+    },
+    {
+      "ttft_ms": 0,
+      "total_ms": 102.0,
+      "reply": ""
+    },
+    {
+      "ttft_ms": 0,
+      "total_ms": 106.1,
+      "reply": ""
+    }
+  ]
+}

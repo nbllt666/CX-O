@@ -12,13 +12,16 @@ vLLM，也不访问网络或真实模型服务。
     6. 管线实例化失败 → failed + KNOWLEDGE_PARSE_FAILED；
     7. preprocess 抛异常 → failed + KNOWLEDGE_PARSE_FAILED；
     8. 文件不存在 → failed + KNOWLEDGE_PARSE_FAILED；
-    9. 真实懒加载路径（sys.modules 注入假模块）可被调用。
+    9. 真实懒加载路径（sys.modules 注入假模块）可被调用；
+   10. 共享管线单例：连续两次解析复用同一实例且不新增线程；
+   11. 共享管线单例：config 变化时重建并先释放旧实例。
 
 运行方式：
     python -m pytest tests/test_knowledge_image_parser.py -q
 """
 
 import sys
+import threading
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -296,3 +299,96 @@ def test_parse_image_lazy_import_from_multimodal_package(tmp_path, monkeypatch):
     assert result.parse_status == "parsed"
     assert "OCR 文本" in result.text_content
     assert "照片描述" in result.text_content
+
+
+# --------------------------------------------------------------------------- #
+# 共享管线单例（防 PaddleOCR / 线程随帧数泄漏）
+# --------------------------------------------------------------------------- #
+
+
+def _reset_shared_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """清空模块级共享管线缓存（保证用例间互不影响）。"""
+    monkeypatch.setattr(image_parser, "_SHARED_PIPELINE", None)
+    monkeypatch.setattr(image_parser, "_SHARED_PIPELINE_KEY", None)
+
+
+def test_parse_image_reuses_same_pipeline_and_threads(tmp_path, monkeypatch):
+    """连续两次解析入口 → 同一管线实例（is 相同）、仅构造一次、线程数不增长。"""
+    _reset_shared_pipeline(monkeypatch)
+    first = _write_image(tmp_path, "first.png")
+    second = _write_image(tmp_path, "second.png")
+    instances: list = []
+
+    class ThreadedPipeline:
+        """模拟真实管线：构造即建线程池，preprocess 在线程池中执行。"""
+
+        def __init__(self, config=None):
+            from concurrent.futures import ThreadPoolExecutor
+
+            self._executor = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="test-multimodal-worker"
+            )
+            self.shutdown_calls = 0
+            instances.append(self)
+
+        def preprocess(self, source_type, source_ref):
+            return self._executor.submit(
+                lambda: _artifact(text_content="OCR 文本", vision_description="描述")
+            ).result(timeout=10)
+
+        def _shutdown_executor(self):
+            self.shutdown_calls += 1
+            self._executor.shutdown(wait=False, cancel_futures=True)
+
+    monkeypatch.setattr(image_parser, "_load_pipeline_class", lambda: ThreadedPipeline)
+
+    try:
+        first_result = image_parser.parse_image(str(first), "first.png", "image/png")
+        threads_after_first = threading.active_count()
+        second_result = image_parser.parse_image(str(second), "second.png", "image/png")
+
+        assert first_result.parse_status == "parsed"
+        assert second_result.parse_status == "parsed"
+        # 只构造一次（两次解析共用）
+        assert len(instances) == 1
+        # 两次调用拿到同一实例
+        assert image_parser.get_shared_pipeline() is instances[0]
+        assert image_parser.get_shared_pipeline() is image_parser.get_shared_pipeline()
+        # 第二次解析不新增线程
+        assert threading.active_count() == threads_after_first
+        assert instances[0].shutdown_calls == 0
+    finally:
+        image_parser._shutdown_pipeline(instances[0] if instances else None)
+
+
+def test_parse_image_rebuilds_pipeline_on_config_change(tmp_path, monkeypatch):
+    """config 变化 → 重建共享管线，且重建前先释放旧实例。"""
+    _reset_shared_pipeline(monkeypatch)
+    path = _write_image(tmp_path)
+    instances: list = []
+
+    class ConfigAwarePipeline:
+        def __init__(self, config=None):
+            self.config = config
+            self.shutdown_calls = 0
+            instances.append(self)
+
+        def preprocess(self, source_type, source_ref):
+            return _artifact(text_content="OCR 文本")
+
+        def _shutdown_executor(self):
+            self.shutdown_calls += 1
+
+    monkeypatch.setattr(
+        image_parser, "_load_pipeline_class", lambda: ConfigAwarePipeline
+    )
+
+    image_parser.parse_image(str(path), "a.png", "image/png", {"ocr_language": "ch"})
+    image_parser.parse_image(str(path), "a.png", "image/png", {"ocr_language": "ch"})
+    assert len(instances) == 1
+    assert instances[0].shutdown_calls == 0
+
+    image_parser.parse_image(str(path), "a.png", "image/png", {"ocr_language": "en"})
+    assert len(instances) == 2
+    assert instances[0].shutdown_calls == 1
+    assert instances[1].config == {"ocr_language": "en"}

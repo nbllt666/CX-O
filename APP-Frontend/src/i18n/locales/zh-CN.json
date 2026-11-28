@@ -968,6 +968,9 @@
       "clientId": "客户端 ID",
       "disconnectClient": "断开客户端",
       "disconnectClientFailed": "断开失败",
+      "disconnectConfirmTitle": "断开直播客户端？",
+      "disconnectConfirmDesc": "操作对象：直播客户端 {{clientId}}。后果：与后端的直播连接立即中断，弹幕与推流需客户端重新连接后才能恢复。",
+      "disconnectConfirm": "确认断开",
       "pushInfoTitle": "推流信息",
       "pushServer": "推流服务器地址",
       "pushServerHint": "供 OBS 自定义推流使用；真实推流启停由编码器/后端完成",
@@ -1263,7 +1266,10 @@
     "title": "桌宠窗",
     "subtitle": "Live2D / VRM 形象将挂载于此",
     "avatar": {
-      "disabled": "未启用头像，请到管理界面设置页选择 Live2D / VRM 形象"
+      "disabled": "未启用头像，请到管理界面设置页选择 Live2D / VRM 形象",
+      "notConfigured": "未配置头像模型，请到管理界面设置页选择形象",
+      "fileNotFound": "头像模型文件不存在，请检查形象设置中的模型路径",
+      "loadFailed": "头像加载失败，请稍后重试或更换形象"
     },
     "chat": {
       "placeholder": "发送消息...",
@@ -1380,6 +1386,9 @@
       "disconnected": "未连接",
       "disconnect": "断开连接",
       "disconnectFailed": "断开失败，请重试",
+      "disconnectConfirmTitle": "断开直播客户端？",
+      "disconnectConfirmDesc": "操作对象：直播客户端 {{clientId}}。后果：与后端的直播连接立即中断，弹幕与推流需客户端重新连接后才能恢复。",
+      "disconnectConfirm": "确认断开",
       "checkFailed": "状态查询失败"
     },
     "backend": {
@@ -1411,6 +1420,9 @@
       "inputPlaceholder": "输入管理密钥（已保存值不回显）",
       "save": "保存",
       "clear": "清除",
+      "clearConfirmTitle": "清除管理密钥？",
+      "clearConfirmDesc": "操作对象：本机保存的管理密钥。后果：管理面与记忆端点立即恢复未授权状态，需重新录入密钥才能访问。",
+      "clearConfirm": "确认清除",
       "hint": "密钥仅保存在本地浏览器存储（与后端 ADMIN_API_KEY 对齐）。未配置时记忆端点与 WebSocket 连接会被拒绝；保存后 HTTP 请求自动携带 x-api-key，WebSocket 自动追加 token"
     },
     "audio": {
@@ -1544,6 +1556,9 @@
       "delete": "删除",
       "deleting": "删除中...",
       "deleteFailed": "删除适配器失败",
+      "deleteConfirmTitle": "删除该适配器？",
+      "deleteConfirmDesc": "操作对象：适配器 {{name}}。后果：服务器上的 LoRA 权重将被永久删除，已应用的偏移同步失效且不可恢复。",
+      "deleteConfirm": "确认删除",
       "trainingTime": "训练时间",
       "sceneBase": "基础",
       "sceneStreaming": "直播",
@@ -1566,6 +1581,12 @@
       "start": "启动服务",
       "stop": "停止",
       "restart": "重启",
+      "restartConfirmTitle": "重启后端服务？",
+      "restartConfirmDesc": "操作对象：本机后端服务（端口 {{port}}）。后果：正在进行的对话、语音与训练任务会中断，直播客户端需重新连接，服务约数秒后恢复。",
+      "restartConfirm": "确认重启",
+      "stopConfirmTitle": "停止后端服务？",
+      "stopConfirmDesc": "操作对象：本机后端服务（端口 {{port}}）。后果：管理界面与桌宠的 AI 能力全部不可用，必须手动重新启动才能恢复。",
+      "stopConfirm": "确认停止",
       "logs": "服务日志",
       "noLogs": "暂无日志",
       "loadLogsFailed": "加载日志失败，请检查后端服务"

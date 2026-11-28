@@ -93,6 +93,11 @@ export type VRMRuntimeState = {
   bangBones: THREE.Object3D[];
   /** 刘海 rotation.x 钳制上限（弧度），默认 0（完全锁死） */
   bangXClamp?: number;
+  /**
+   * 销毁标记（destroyRuntime 幂等守卫）：首次销毁置 true，重复调用直接返回。
+   * 避免 React StrictMode 双调用 / 卸载竞态下对已释放的渲染器二次 dispose。
+   */
+  disposed?: boolean;
   cameraTweak?: {
     offsetX: number;
     offsetY: number;
@@ -445,6 +450,7 @@ export function createVRMRuntime(
     boneHoldTimers: new Map(),
     bangBones,
     cameraTweak,
+    disposed: false,
   };
 
   fitVRMModel(runtime);
@@ -461,6 +467,7 @@ export function startRuntimeLoop(
 ): void {
   // 幂等守卫：重入时先取消旧 RAF 循环再启动，避免双循环并行
   //（destroy 只取消最后一条 animationFrameId，旧循环会泄漏并持续渲染）
+  if (runtime.disposed) return;
   if (runtime.animationFrameId !== 0) {
     cancelAnimationFrame(runtime.animationFrameId);
     runtime.animationFrameId = 0;
@@ -469,6 +476,8 @@ export function startRuntimeLoop(
   let frameCount = 0;
 
   const animate = () => {
+    // 销毁后不续帧：防止 destroy 与在途 RAF 竞态复活渲染循环（对已丢失上下文重复 render）
+    if (runtime.disposed) return;
     clock.update();
     const rawDt = clock.getDelta();
     const dt = Math.min(rawDt, 0.1);
@@ -737,29 +746,185 @@ export function updateStageTransform(runtime: VRMRuntimeState, transform: StageT
   fitVRMModel(runtime, transform);
 }
 
-export function destroyRuntime(runtime: VRMRuntimeState): void {
-  cancelAnimationFrame(runtime.animationFrameId);
-  runtime.scene.remove(runtime.vrm.scene);
+/**
+ * 材质贴图槽位白名单：覆盖 three 内置材质（Standard/Physical/Phong…）与
+ * three-vrm MToon 的贴图字段。仅作显式覆盖，另有自有属性 + uniforms 通用兜底。
+ */
+const MATERIAL_TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'bumpMap',
+  'displacementMap',
+  'emissiveMap',
+  'specularMap',
+  'specularIntensityMap',
+  'specularColorMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+  'lightMap',
+  'alphaMap',
+  'envMap',
+  'clearcoatMap',
+  'clearcoatNormalMap',
+  'clearcoatRoughnessMap',
+  'iridescenceMap',
+  'iridescenceThicknessMap',
+  'sheenColorMap',
+  'sheenRoughnessMap',
+  'transmissionMap',
+  'thicknessMap',
+  'anisotropyMap',
+  'gradientMap',
+  // three-vrm MToon 专属贴图槽位
+  'shadeMultiplyTexture',
+  'shadingShiftTexture',
+  'matcapTexture',
+  'rimMultiplyTexture',
+  'outlineWidthMultiplyTexture',
+  'uvAnimationMaskTexture',
+];
 
-  const vrmWithDispose = runtime.vrm as unknown as { dispose?: () => void };
-  if (typeof vrmWithDispose.dispose === 'function') {
-    vrmWithDispose.dispose();
-  } else {
-    runtime.vrm.scene.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
-      const mat = mesh.material;
-      if (mat) {
-        if (Array.isArray(mat)) {
-          mat.forEach((m) => m.dispose());
-        } else {
-          mat.dispose();
-        }
-      }
-    });
+/** 鸭子类型判定贴图（跨模块实例 three 时 instanceof 不可靠，对齐 three-vrm 判定口径） */
+function isTextureLike(value: unknown): value is THREE.Texture {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as { isTexture?: boolean }).isTexture === true
+  );
+}
+
+/** dispose 单张贴图（去重：同一贴图可能被多材质/多槽位共享） */
+function disposeTexture(texture: THREE.Texture, seen: Set<THREE.Texture>): void {
+  if (seen.has(texture)) return;
+  seen.add(texture);
+  texture.dispose();
+}
+
+/** dispose 单个材质的贴图 + 材质本体 */
+function disposeMaterialResources(
+  material: THREE.Material,
+  textureSeen: Set<THREE.Texture>,
+): void {
+  const record = material as unknown as Record<string, unknown>;
+
+  for (const slot of MATERIAL_TEXTURE_SLOTS) {
+    const value = record[slot];
+    if (isTextureLike(value)) disposeTexture(value, textureSeen);
   }
 
-  runtime.renderer.dispose();
+  // 兜底：自定义材质可能把贴图挂在任意自有属性上
+  for (const value of Object.values(record)) {
+    if (isTextureLike(value)) disposeTexture(value, textureSeen);
+  }
+
+  // ShaderMaterial（three-vrm MToonMaterial 属于此类）：贴图持有在 uniforms[name].value
+  const uniforms = (material as THREE.ShaderMaterial).uniforms;
+  if (uniforms) {
+    for (const uniform of Object.values(uniforms)) {
+      const value = (uniform as { value?: unknown } | null | undefined)?.value;
+      if (isTextureLike(value)) {
+        disposeTexture(value, textureSeen);
+      } else if (Array.isArray(value)) {
+        for (const item of value) {
+          if (isTextureLike(item)) disposeTexture(item, textureSeen);
+        }
+      }
+    }
+  }
+
+  material.dispose();
+}
+
+/**
+ * 递归释放对象树持有的 GPU 资源：
+ * 几何 / 骨骼（boneTexture）/ 材质及其贴图（含多材质数组与 uniforms）/ 光源阴影贴图。
+ * three-vrm 的 VRM 没有 dispose()，释放只能由场景遍历承担。
+ */
+function disposeObjectResources(root: THREE.Object3D): void {
+  const textures = new Set<THREE.Texture>();
+  const geometries = new Set<THREE.BufferGeometry>();
+  const skeletons = new Set<THREE.Skeleton>();
+  const materials = new Set<THREE.Material>();
+
+  root.traverse((object) => {
+    const geometry = (object as { geometry?: THREE.BufferGeometry }).geometry;
+    if (geometry && !geometries.has(geometry)) {
+      geometries.add(geometry);
+      geometry.dispose();
+    }
+
+    const skeleton = (object as { skeleton?: THREE.Skeleton }).skeleton;
+    if (skeleton && !skeletons.has(skeleton)) {
+      skeletons.add(skeleton);
+      skeleton.dispose();
+    }
+
+    const material = (object as { material?: THREE.Material | THREE.Material[] }).material;
+    const materialList = Array.isArray(material) ? material : material ? [material] : [];
+    for (const item of materialList) {
+      if (!materials.has(item)) {
+        materials.add(item);
+        disposeMaterialResources(item, textures);
+      }
+    }
+
+    const shadowMap = (object as { shadow?: { map?: THREE.Texture | null } }).shadow?.map;
+    if (shadowMap) disposeTexture(shadowMap, textures);
+  });
+}
+
+/**
+ * 销毁运行时并释放全部 GPU/CPU 资源。幂等：重复调用直接返回。
+ *
+ * 释放顺序（渲染器必须在场景资源之后释放，贴图 dispose 需要活着的上下文登记）：
+ * 1. RAF 循环取消  2. 场景几何/骨骼/材质/贴图  3. 渲染器 + WebGL 上下文  4. 画布绘制缓冲
+ * 5. 动画/口型/缓存等 CPU 状态
+ */
+export function destroyRuntime(runtime: VRMRuntimeState): void {
+  // 幂等守卫：重复 destroy（StrictMode 双调用 / 卸载竞态）直接返回
+  if (runtime.disposed) return;
+  runtime.disposed = true;
+
+  // 1. 停止渲染循环
+  if (runtime.animationFrameId !== 0) {
+    cancelAnimationFrame(runtime.animationFrameId);
+    runtime.animationFrameId = 0;
+  }
+
+  // 2. 释放场景树 GPU 资源（此时 vrm.scene 仍挂在 scene 下，一次遍历覆盖全部子树）
+  disposeObjectResources(runtime.scene);
+
+  // 3. 解绑场景引用；VRM 目前无公开 dispose()，存在则调用（未来版本可能新增）
+  runtime.scene.remove(runtime.vrm.scene);
+  const vrmWithDispose = runtime.vrm as unknown as { dispose?: () => void };
+  if (typeof vrmWithDispose.dispose === 'function') {
+    try {
+      vrmWithDispose.dispose();
+    } catch {
+      // VRM.dispose 非公开契约，失败不阻断后续清理
+    }
+  }
+
+  // 4. 释放渲染器与 WebGL 上下文：
+  //    dispose() 会移除 three 挂在画布上的 webglcontextlost / restored / creationerror 监听，
+  //    并按序释放程序、渲染列表、渲染状态、属性缓存；forceContextLoss() 释放 GPU 上下文，
+  //    避免反复切换模型时 WebGL 上下文累积被浏览器丢弃最旧上下文（黑屏）。
+  try {
+    runtime.renderer.dispose();
+    runtime.renderer.forceContextLoss();
+  } catch {
+    // 上下文已被浏览器回收时 forceContextLoss 可能抛错，不阻断后续清理
+  }
+
+  // 5. 释放画布绘制缓冲。注意：forceContextLoss 后该画布不能再承载新的 WebGL 上下文，
+  //    调用方需为新 runtime 提供全新 canvas（见 VRMViewer 按 runtime 创建画布）。
+  const canvas = runtime.canvas;
+  if (canvas && typeof canvas === 'object') {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+
   runtime.animation.reset();
   runtime.lipSync.reset();
   runtime.trackedBlendShapeNames.clear();
@@ -774,6 +939,7 @@ export function destroyRuntime(runtime: VRMRuntimeState): void {
   runtime.boneCurrentRotations.clear();
   runtime.boneTargetRotations.clear();
   runtime.bonePidControllers.clear();
+  runtime.bangBones.length = 0;
   runtime.activeExpressionMix = [];
   runtime.parameterOverrides = [];
 }

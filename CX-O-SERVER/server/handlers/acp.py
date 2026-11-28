@@ -119,6 +119,6 @@ def register_acp_handlers(manager: "WebSocketManager"):
                 message=str(e)
             ))
 
-    manager.register_handler(ACPActions.CONNECT, handle_acp_connect)
-    manager.register_handler(ACPActions.DISCONNECT, handle_acp_disconnect)
-    manager.register_handler(ACPActions.CONNECTIONS, handle_acp_connections)
+    manager.register_action_handler(ACPActions.CONNECT, handle_acp_connect)
+    manager.register_action_handler(ACPActions.DISCONNECT, handle_acp_disconnect)
+    manager.register_action_handler(ACPActions.CONNECTIONS, handle_acp_connections)

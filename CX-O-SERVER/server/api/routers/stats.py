@@ -1,4 +1,5 @@
 """系统统计端点——运行状态与指标查询接口。"""
+import sqlite3
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,6 +11,29 @@ from server.core.utils import run_io
 
 router = APIRouter()
 logger = get_contextual_logger(__name__)
+
+
+def _count_messages() -> int:
+    """统计会话库中的消息总数（仪表盘"消息总数"卡片）。
+
+    消息存放在独立 sessions.db，与 memories.db 不是同一连接，故单独只读打开；
+    库不存在或表缺失时返回 0，不影响其他统计。
+    """
+    conn = None
+    try:
+        from server.config import get_settings
+
+        db_path = get_settings().config.database.sessions_db
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+        return int(conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0])
+    except Exception:  # noqa: BLE001 —— 统计失败不影响主接口
+        return 0
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _collect_system_stats(memory_mgr) -> dict:
@@ -40,11 +64,14 @@ def _collect_system_stats(memory_mgr) -> dict:
         except Exception:
             archived_memories = 0
 
+        total_messages = _count_messages()
+
         return {
             "total_memories": total_memories,
             "total_sessions": total_sessions,
             "total_agents": total_agents,
             "archived_memories": archived_memories,
+            "total_messages": total_messages,
         }
     finally:
         if conn is not None:

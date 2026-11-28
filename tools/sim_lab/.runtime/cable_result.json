@@ -1,0 +1,12 @@
+{
+  "capture_device": "CABLE Output (VB-Audio Virtual Cable)",
+  "render_cable_present": true,
+  "render_devices_matched": [
+    "VB-Audio Virtual Cable",
+    "VB-Audio Virtual Cable"
+  ],
+  "capture_exit": 0,
+  "captured_seconds": 1.99,
+  "peak_amplitude": 1,
+  "capture_ok": true
+}

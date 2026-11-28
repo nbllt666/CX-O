@@ -191,6 +191,7 @@ class ModelRouter:
                 model=config.model,
                 temperature=config.temperature,
                 max_tokens=config.max_tokens,
+                context_window=getattr(config, "context_window", 32768),
                 top_p=getattr(config, "top_p", None),
             )
         elif provider == "trtllm":

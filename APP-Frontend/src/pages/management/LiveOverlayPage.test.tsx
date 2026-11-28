@@ -12,6 +12,14 @@ import type { LiveDanmakuData } from '@/hooks/useLiveWebSocket';
 const liveWs = vi.hoisted(() => ({
   onDanmaku: undefined as ((d: LiveDanmakuData) => void) | undefined,
   onStreamContent: undefined as ((c: string) => void) | undefined,
+  options: undefined as Record<string, unknown> | undefined,
+}));
+
+// B1-4：捕获 PetAvatar 入参（校验口型 ref 已注入）
+const avatarProps = vi.hoisted(() => ({
+  current: undefined as
+    | { volumeRef?: { current: number }; vowelWeightsRef?: { current: unknown } }
+    | undefined,
 }));
 
 vi.mock('@/hooks/useLiveWebSocket', () => ({
@@ -21,6 +29,7 @@ vi.mock('@/hooks/useLiveWebSocket', () => ({
   }) => {
     liveWs.onDanmaku = options.onDanmaku;
     liveWs.onStreamContent = options.onStreamContent;
+    liveWs.options = options as Record<string, unknown>;
     return {
       isConnected: true,
       connectionCount: 1,
@@ -32,9 +41,19 @@ vi.mock('@/hooks/useLiveWebSocket', () => ({
   },
 }));
 
-vi.mock('@/components/pet/PetAvatar', () => ({
-  PetAvatar: () => <div data-testid="pet-avatar" />,
-}));
+vi.mock('@/components/pet/PetAvatar', async () => {
+  const React = await import('react');
+  return {
+    // B1-4：捕获口型 ref 入参（形象源/分屏页必须注入 volumeRef / vowelWeightsRef）
+    PetAvatar: React.forwardRef(function PetAvatarMock(
+      props: { volumeRef?: { current: number }; vowelWeightsRef?: { current: unknown } },
+      _ref: unknown,
+    ) {
+      avatarProps.current = props;
+      return <div data-testid="pet-avatar" />;
+    }),
+  };
+});
 
 describe('LiveOverlayPage 直播分屏页（管理窗预览）', () => {
   beforeAll(async () => {
@@ -58,6 +77,8 @@ describe('LiveOverlayPage 直播分屏页（管理窗预览）', () => {
     vi.unstubAllGlobals();
     liveWs.onDanmaku = undefined;
     liveWs.onStreamContent = undefined;
+    liveWs.options = undefined;
+    avatarProps.current = undefined;
   });
 
   it('渲染头像区/弹幕区/音频区/字幕分屏布局与控制条', () => {
@@ -78,6 +99,18 @@ describe('LiveOverlayPage 直播分屏页（管理窗预览）', () => {
     const toggle = screen.getByText('预览背景');
     act(() => toggle.click());
     expect(screen.getByText('透明背景')).toBeInTheDocument();
+  });
+
+  it('头像区注入口型 ref 并订阅播报时间线（B1-4）', () => {
+    render(<LiveOverlayPage />);
+
+    expect(avatarProps.current?.volumeRef).toBeDefined();
+    expect(avatarProps.current?.vowelWeightsRef).toBeDefined();
+    expect(avatarProps.current?.volumeRef?.current).toBe(0);
+    expect(liveWs.options?.onTTSSync).toBeTypeOf('function');
+    expect(liveWs.options?.onTTSTick).toBeTypeOf('function');
+    expect(liveWs.options?.onTTSEnd).toBeTypeOf('function');
+    expect(liveWs.options?.onDisconnect).toBeTypeOf('function');
   });
 
   it('弹幕与字幕事件驱动渲染', () => {

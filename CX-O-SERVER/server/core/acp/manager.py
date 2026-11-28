@@ -2,6 +2,8 @@
 import asyncio
 import json
 import os
+import shutil
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -29,6 +31,52 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_THIS_DIR)))
 
 # ACP 自动回复专用提示词已收敛至 server/prompt_builder.py（ACP_REPLY_HINT_PROMPT，
 # 单入口约束见 AGENTS.md §4.9）。本文件不再重复定义。
+
+
+def _atomic_write_yaml(path: Path, payload: Dict) -> None:
+    """将 payload 以 YAML 原子写入 path（tmp → flush+fsync → os.replace）。
+
+    与仓库既有原子写基线（server/autonomy/_atomic_io.py::atomic_write_json、
+    server/config.py::atomic_write_json）保持一致：同目录 mkstemp 生成临时文件，
+    dump 后 flush + os.fsync，再 os.replace 原子替换目标；任一步失败仅清理临时
+    文件，目标文件保持旧内容完整。写盘中途崩溃不再留下截断的 YAML。
+
+    Args:
+        path: 目标文件路径。
+        payload: 待序列化的映射（顶层结构保持 agents/connections/groups 不变）。
+    """
+    import yaml
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    # mkstemp 生成的文件默认 0600；原文件存在时沿用其权限位（Windows 上为尽力而为）
+    try:
+        original_mode = (os.stat(target).st_mode & 0o777) if target.exists() else None
+    except OSError:
+        original_mode = None
+
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            yaml.dump(payload, f, allow_unicode=True)
+            f.flush()
+            os.fsync(f.fileno())
+        if original_mode is not None:
+            try:
+                os.chmod(tmp_path, original_mode)
+            except OSError:
+                pass
+        os.replace(str(tmp_path), str(target))
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 class ACPAgentInfo(BaseModel):
@@ -206,6 +254,11 @@ class ACPManager:
 
         # per-agent 资源文件清理互斥锁（cleanup_agent_resources 使用）
         self._resource_lock = asyncio.Lock()
+
+        # 坏档保护闸门：加载失败（坏档已隔离）时置位，禁止后续写盘用空集合覆盖原文件；
+        # 仅在人工确认修复后经 clear_load_failure() 解除。
+        self._load_failed = False
+        self._corrupt_files: List[str] = []
 
         self._load_data()
 
@@ -421,42 +474,142 @@ class ACPManager:
         except Exception as e:
             logger.warning(f"注册本地 Agent 失败: {e}")
 
-    def _load_data(self):
+    @property
+    def load_failed(self) -> bool:
+        """是否有数据文件加载失败且坏档尚未确认修复（True 时写盘被闸门拒绝）。"""
+        return self._load_failed
+
+    def clear_load_failure(self) -> None:
+        """人工确认坏档已处理（恢复或弃用）后，解除写盘闸门。
+
+        在调用本方法前 `_save_data` 会持续拒绝写盘，避免以加载失败后的空集合
+        覆盖原始数据文件。解除后下一次落盘才会重建数据文件。
+        """
+        if self._load_failed:
+            logger.warning(
+                f"ACP_LOAD_FAILURE_CLEARED: 已确认坏档处理完毕，恢复写盘；此前隔离的原始文件: {self._corrupt_files}"
+            )
+        self._load_failed = False
+
+    def _quarantine_corrupt_file(self, path: Path, label: str, error: Exception) -> None:
+        """隔离损坏的数据文件并置位写盘闸门。
+
+        优先重命名为 `{name}.corrupt.{YYYYmmdd_HHMMSS}`（保留原始字节，随时可恢复）；
+        重命名失败则退化为复制备份。无论隔离是否成功都置 `_load_failed = True`，
+        保证后续 `_save_data` 拒绝写盘，不会用空集合覆盖原始数据。
+
+        Args:
+            path: 损坏的数据文件路径。
+            label: 分区标签（AGENTS / CONNECTIONS / GROUPS），用于日志与定位。
+            error: 触发隔离的原始异常。
+        """
+        self._load_failed = True
+        self._corrupt_files.append(str(path))
+        backup = path.with_name(f"{path.name}.corrupt.{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+
+        try:
+            os.replace(str(path), str(backup))
+        except OSError as e:
+            logger.error(f"ACP_{label}_CORRUPT: 隔离 {path} 失败({e!r})，改复制备份")
+        else:
+            logger.error(
+                f"ACP_{label}_CORRUPT: {path} 解析失败({error!r})，已隔离为 {backup}；"
+                "在人工确认修复并调用 clear_load_failure() 前禁止写盘"
+            )
+            return
+
+        try:
+            shutil.copyfile(str(path), str(backup))
+        except Exception as e:
+            logger.error(f"ACP_{label}_CORRUPT: 备份 {path} 失败({e!r})，原始数据仍在原位")
+        else:
+            logger.error(
+                f"ACP_{label}_CORRUPT: {path} 解析失败({error!r})，已复制备份到 {backup}；"
+                "在人工确认修复并调用 clear_load_failure() 前禁止写盘"
+            )
+
+    def _load_yaml_section(
+        self,
+        path: Path,
+        key: str,
+        label: str,
+        model_cls,
+        target: Dict,
+    ) -> None:
+        """加载单个 YAML 分区到 target 字典（缺失/空/非 dict 均不抛异常）。
+
+        - 文件不存在 → 跳过；
+        - `yaml.safe_load` 返回 None（空文件/仅注释）→ 视为合法空集合，不隔离；
+        - 解析异常、顶层非 dict、集合字段非 list、条目非 dict 或模型构造失败 →
+          隔离坏档并置位写盘闸门（见 _quarantine_corrupt_file）。
+
+        Args:
+            path: YAML 文件路径。
+            key: 顶层集合键（agents / connections / groups）。
+            label: 分区标签，用于日志与坏档定位。
+            model_cls: 条目对应的 pydantic 模型类。
+            target: 加载结果写入的字典（id → 模型实例）。
+        """
         import yaml
 
-        agents_file = self.data_dir / "agents.yaml"
-        connections_file = self.data_dir / "connections.yaml"
-        groups_file = self.data_dir / "groups.yaml"
+        if not path.exists():
+            return
 
-        if agents_file.exists():
-            try:
-                with open(agents_file, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
-                    for agent_data in data.get("agents", []):
-                        agent = ACPAgentInfo(**agent_data)
-                        self.agents[agent.id] = agent
-            except Exception as e:
-                logger.warning(f"加载Agents失败: {e}")
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = yaml.safe_load(f)
+        except Exception as e:
+            self._quarantine_corrupt_file(path, label, e)
+            return
 
-        if connections_file.exists():
-            try:
-                with open(connections_file, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
-                    for conn_data in data.get("connections", []):
-                        conn = ACPConnectionInfo(**conn_data)
-                        self.connections[conn.id] = conn
-            except Exception as e:
-                logger.warning(f"加载Connections失败: {e}")
+        if data is None:
+            return
 
-        if groups_file.exists():
-            try:
-                with open(groups_file, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
-                    for group_data in data.get("groups", []):
-                        group = ACPGroupInfo(**group_data)
-                        self.groups[group.id] = group
-            except Exception as e:
-                logger.warning(f"加载Groups失败: {e}")
+        if not isinstance(data, dict):
+            self._quarantine_corrupt_file(
+                path, label, TypeError(f"顶层应为 dict，实际为 {type(data).__name__}")
+            )
+            return
+
+        raw_items = data.get(key) or []
+        if not isinstance(raw_items, list):
+            self._quarantine_corrupt_file(
+                path, label, TypeError(f"字段 {key} 应为 list，实际为 {type(raw_items).__name__}")
+            )
+            return
+
+        parsed: Dict[str, object] = {}
+        try:
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    raise TypeError(f"{key} 条目应为 dict，实际为 {type(item).__name__}")
+                obj = model_cls(**item)
+                parsed[obj.id] = obj
+        except Exception as e:
+            self._quarantine_corrupt_file(path, label, e)
+            return
+
+        target.update(parsed)
+
+    def _load_data(self):
+        """从 YAML 加载 agents / connections / groups。
+
+        任一分区加载失败即隔离坏档并置位 `_load_failed`，此后写盘被拒绝，
+        直到人工恢复数据并调用 clear_load_failure()。
+        """
+        self._load_yaml_section(
+            self.data_dir / "agents.yaml", "agents", "AGENTS", ACPAgentInfo, self.agents
+        )
+        self._load_yaml_section(
+            self.data_dir / "connections.yaml",
+            "connections",
+            "CONNECTIONS",
+            ACPConnectionInfo,
+            self.connections,
+        )
+        self._load_yaml_section(
+            self.data_dir / "groups.yaml", "groups", "GROUPS", ACPGroupInfo, self.groups
+        )
 
         logger.info(
             f"ACP数据加载完成: agents={len(self.agents)}, connections={len(self.connections)}, groups={len(self.groups)}"
@@ -467,33 +620,35 @@ class ACPManager:
 
         排除本地动态注册的 agent（source in LOCAL_AGENT_SOURCES），
         它们由 _register_local_cxhms_agents 动态注册，不持久化。
+
+        两道保护：
+        1. 坏档闸门：`_load_failed` 为 True 时直接拒绝写盘（logger.error），
+           避免以加载失败后的空集合覆盖原始数据文件；
+        2. 原子写：三份 YAML 均经 _atomic_write_yaml（tmp + fsync + os.replace），
+           写盘中断不会留下截断坏档。
         """
-        import yaml
+        if self._load_failed:
+            logger.error(
+                "ACP_SAVE_BLOCKED: 数据文件加载失败且坏档尚未确认修复，已拒绝写盘以避免空数据覆盖"
+                f"原始文件；隔离备份: {self._corrupt_files}；确认修复后调用 clear_load_failure() 恢复"
+            )
+            return
 
         agents_file = self.data_dir / "agents.yaml"
         connections_file = self.data_dir / "connections.yaml"
         groups_file = self.data_dir / "groups.yaml"
 
-        with open(agents_file, "w", encoding="utf-8") as f:
-            # 排除本地动态注册的 agent（不持久化）
-            external_agents = [
-                a.to_dict()
-                for a in self.agents.values()
-                if a.metadata.get("source") not in self.LOCAL_AGENT_SOURCES
-            ]
-            yaml.dump({"agents": external_agents}, f, allow_unicode=True)
-
-        with open(connections_file, "w", encoding="utf-8") as f:
-            yaml.dump(
-                {"connections": [c.to_dict() for c in self.connections.values()]},
-                f,
-                allow_unicode=True,
-            )
-
-        with open(groups_file, "w", encoding="utf-8") as f:
-            yaml.dump(
-                {"groups": [g.to_dict() for g in self.groups.values()]}, f, allow_unicode=True
-            )
+        # 排除本地动态注册的 agent（不持久化）
+        external_agents = [
+            a.to_dict()
+            for a in self.agents.values()
+            if a.metadata.get("source") not in self.LOCAL_AGENT_SOURCES
+        ]
+        _atomic_write_yaml(agents_file, {"agents": external_agents})
+        _atomic_write_yaml(
+            connections_file, {"connections": [c.to_dict() for c in self.connections.values()]}
+        )
+        _atomic_write_yaml(groups_file, {"groups": [g.to_dict() for g in self.groups.values()]})
 
         logger.info("ACP数据已保存")
 

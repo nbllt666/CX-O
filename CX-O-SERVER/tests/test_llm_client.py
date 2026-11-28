@@ -357,6 +357,26 @@ class TestVLLMClient:
         c = VLLMClient(max_tokens=2048)
         assert c.max_tokens == 2048
 
+    def test_constructor_follows_larger_context_window(self):
+        """配置更大上下文窗口时，max_tokens 上限跟随放宽（不再锁死 32768）。"""
+        c = VLLMClient(max_tokens=131072, context_window=131072)
+        assert c.context_window == 131072
+        assert c.max_tokens == 131072
+
+    def test_constructor_raises_context_window_below_floor(self):
+        """低于 32k 的上下文被抬升到工作下限，不按小窗口降级。"""
+        c = VLLMClient(max_tokens=8192, context_window=8192)
+        assert c.context_window == 32768
+        assert c.max_tokens == 8192
+
+    def test_constructor_parses_string_context_window(self):
+        c = VLLMClient(context_window="65536")
+        assert c.context_window == 65536
+
+    def test_constructor_invalid_context_window_falls_back(self):
+        c = VLLMClient(context_window="not-a-number")
+        assert c.context_window == 32768
+
     def _mock_shared_client(self, monkeypatch, status=200, payload=None):
         mock_response = MagicMock()
         mock_response.status_code = status
@@ -398,6 +418,23 @@ class TestVLLMClient:
         await c.chat([{"role": "user", "content": "hi"}], max_tokens=0)
         _, kwargs = shared.post.call_args
         assert kwargs["json"]["max_tokens"] == 32768
+
+    @pytest.mark.asyncio
+    async def test_chat_uses_configured_context_window(self, monkeypatch):
+        """请求体 max_tokens 跟随配置的上下文窗口，而不是固定 32768。"""
+        c = VLLMClient(context_window=131072)
+        shared, _ = self._mock_shared_client(monkeypatch)
+        await c.chat([{"role": "user", "content": "hi"}], max_tokens=131072)
+        _, kwargs = shared.post.call_args
+        assert kwargs["json"]["max_tokens"] == 131072
+
+    @pytest.mark.asyncio
+    async def test_chat_zero_max_tokens_uses_context_window(self, monkeypatch):
+        c = VLLMClient(context_window=65536)
+        shared, _ = self._mock_shared_client(monkeypatch)
+        await c.chat([{"role": "user", "content": "hi"}], max_tokens=0)
+        _, kwargs = shared.post.call_args
+        assert kwargs["json"]["max_tokens"] == 65536
 
     @pytest.mark.asyncio
     async def test_chat_http_error(self, monkeypatch):

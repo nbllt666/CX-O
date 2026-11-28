@@ -91,6 +91,14 @@ class GraphStoreBase(ABC):
         pass
 
     @abstractmethod
+    def find_entity(self, name: str, entity_type: str, library: GraphLibrary) -> Entity | None:
+        pass
+
+    @abstractmethod
+    def find_entities_by_memory_id(self, memory_id: str, library: GraphLibrary) -> list[Entity]:
+        pass
+
+    @abstractmethod
     def find_related_entities(
         self, entity_id: str, relation_type: str | None, library: GraphLibrary, depth: int = 1
     ) -> list[Entity]:
@@ -244,6 +252,46 @@ class SQLiteGraphStore(GraphStoreBase):
         if node is None:
             return None
         return self._entity_from_node(node, library)
+
+    def find_entity(self, name: str, entity_type: str, library: GraphLibrary) -> Entity | None:
+        """按「实体名 + 实体类型 + 图库」精确查实体，未命中返回 None。
+
+        节点 type 形如 ``"{library}_{entity_type}"``，此处用 type 等值条件命中
+        idx_nodes_type 索引后再按 properties.name 过滤，避免逐条名称 LIKE 或全表扫描。
+        agent 隔离由 per-agent 数据库文件承担，故不再附加 agent_id 条件（与
+        NodeManager.create 写入 nodes.agent_id 的既有约定保持兼容）。
+        """
+        if not name:
+            return None
+        node_type = self._node_type(library, entity_type)
+        row = self._db.db.execute_one(
+            "SELECT * FROM nodes WHERE type = ? AND json_extract(properties, '$.name') = ? LIMIT 1",
+            (node_type, name),
+        )
+        if row is None:
+            return None
+        from server.core.graph.models import GraphNode
+
+        return self._entity_from_node(GraphNode.from_dict(dict(row)), library)
+
+    def find_entities_by_memory_id(self, memory_id: str, library: GraphLibrary) -> list[Entity]:
+        """按 properties.memory_ids 反查引用该记忆的实体（删除联动用）。
+
+        json_each 展开 memory_ids 数组并在本库类型前缀内过滤——属"库内范围扫描"，
+        不跨库全表扫描；删除是低频操作，可接受。memory_id 为空时直接返回空列表。
+        """
+        if memory_id is None or memory_id == "":
+            return []
+        rows = self._db.db.execute(
+            "SELECT n.* FROM nodes n, json_each(n.properties, '$.memory_ids') AS j "
+            "WHERE j.value = ? AND n.type LIKE ?",
+            (str(memory_id), f"{library.value}_%"),
+        )
+        from server.core.graph.models import GraphNode
+
+        return [
+            self._entity_from_node(GraphNode.from_dict(dict(row)), library) for row in rows
+        ]
 
     def find_related_entities(
         self, entity_id: str, relation_type: str | None, library: GraphLibrary, depth: int = 1

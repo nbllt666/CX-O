@@ -9,7 +9,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 
@@ -414,6 +414,11 @@ class OllamaClient(LLMClient):
             return None
 
 
+# 模型上下文窗口下限：低于该值不视为可正常工作配置，统一抬升到 32768。
+# 与 vLLM 的 --max-model-len 对齐；接入更大上下文的模型时由 context_window 配置放宽。
+MIN_CONTEXT_WINDOW = 32768
+
+
 class VLLMClient(LLMClient):
     """VLLM 客户端：通过 vLLM 的 OpenAI 兼容接口实现聊天、流式聊天与嵌入。"""
 
@@ -423,13 +428,17 @@ class VLLMClient(LLMClient):
         model: str = "llama3.2",
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        context_window: int = MIN_CONTEXT_WINDOW,
         dimension: int = 768,
         lora_request: Optional[Dict] = None,
         top_p: Optional[float] = None,
     ):
-        """初始化 VLLM 客户端，并对 max_tokens 做防御性上限钳制。
+        """初始化 VLLM 客户端，并按模型上下文窗口钳制 max_tokens。
 
         Args:
+            context_window: 模型上下文窗口（对应 vLLM 的 --max-model-len）。
+                低于 MIN_CONTEXT_WINDOW 时抬升到 32768 并告警——32k 是本服务
+                允许正常工作的最低上下文；更大窗口则真实跟随配置。
             lora_request: 可选 vLLM /v1/chat/completions 的 lora_request 结构
                 （如 {"model": "adapter", "lora_weight": 1.0}）。为 None 或空时
                 恒不附加 lora_request 字段 → 向后兼容。
@@ -440,12 +449,27 @@ class VLLMClient(LLMClient):
         # 核采样参数：None 表示不启用，请求体中不注入
         self.top_p = top_p
         self.lora_request = lora_request or None
-        # 防御性 clamp：max_tokens 不能超过 vLLM 模型的 max_model_len（默认 32768）。
-        # 配置中若误设 131072 等超大值，vLLM 会返回 400 Bad Request，
-        # stream_chat 静默吞掉错误导致 TTS 发空结束标记、用户听不到回复。
-        # 32768 是 gemma4-e4b 等模型的常见上限，留余量给 input prompt。
-        self.max_tokens = min(int(max_tokens), 32768)
+        self.context_window = self._normalize_context_window(context_window)
+        # 防御性 clamp：max_tokens 不得超过模型上下文窗口，否则 vLLM 返回 400
+        # （max_tokens > max_model_len），stream_chat 的 400 会让 TTS 发空结束标记。
+        # 0 保留"不限制"语义，请求时回退到 context_window（vLLM 拒绝 max_tokens=0）。
+        self.max_tokens = min(int(max_tokens), self.context_window)
         self.dimension = dimension
+
+    @staticmethod
+    def _normalize_context_window(value: Any) -> int:
+        """解析上下文窗口配置；非法或低于下限时抬升到 MIN_CONTEXT_WINDOW。"""
+        try:
+            window = int(value)
+        except (TypeError, ValueError):
+            logger.warning(f"context_window 配置非法({value!r})，回退到 {MIN_CONTEXT_WINDOW}")
+            return MIN_CONTEXT_WINDOW
+        if window < MIN_CONTEXT_WINDOW:
+            logger.warning(
+                f"context_window={window} 低于正常工作下限 {MIN_CONTEXT_WINDOW}，已抬升到下限"
+            )
+            return MIN_CONTEXT_WINDOW
+        return window
 
     def _validate_messages(self, messages: List[Dict]) -> None:
         """验证消息格式"""
@@ -481,13 +505,13 @@ class VLLMClient(LLMClient):
             # （Windows 上首次构造耗 8s，会让 WS 端到端延迟从 ~10ms 飙到 ~8500ms）
             client = get_shared_http_client()
             # 防御性 clamp max_tokens：调用方可能传入配置中的大值（如 131072），
-            # 超过 vLLM 模型 max_model_len（32768）会触发 400 Bad Request；
-            # 配置约定 0 表示"不限制"，此时回退到模型上限（vLLM 拒绝 max_tokens=0）
+            # 超过模型上下文窗口会触发 400 Bad Request；
+            # 配置约定 0 表示"不限制"，此时回退到窗口上限（vLLM 拒绝 max_tokens=0）
             effective_max_tokens = min(
-                int(kwargs.get("max_tokens", self.max_tokens)), 32768
+                int(kwargs.get("max_tokens", self.max_tokens)), self.context_window
             )
             if effective_max_tokens <= 0:
-                effective_max_tokens = 32768
+                effective_max_tokens = self.context_window
             # 组装请求体；仅当配置了 lora_request 才附加该字段（向后兼容）
             payload = {
                 "model": self.model,
@@ -583,14 +607,14 @@ class VLLMClient(LLMClient):
         """流式聊天：逐块产出内容或工具调用，并记录首 token 延迟。"""
         try:
             # 防御性 clamp max_tokens：调用方可能传入配置中的大值（如 131072），
-            # 超过 vLLM 模型 max_model_len（32768）会触发 400 Bad Request，
+            # 超过模型上下文窗口会触发 400 Bad Request，
             # 此前 stream_chat 静默吞掉 400 导致 TTS 发空结束标记、用户听不到回复；
-            # 配置约定 0 表示"不限制"，此时回退到模型上限（vLLM 拒绝 max_tokens=0）
+            # 配置约定 0 表示"不限制"，此时回退到窗口上限（vLLM 拒绝 max_tokens=0）
             effective_max_tokens = min(
-                int(kwargs.get("max_tokens", self.max_tokens)), 32768
+                int(kwargs.get("max_tokens", self.max_tokens)), self.context_window
             )
             if effective_max_tokens <= 0:
-                effective_max_tokens = 32768
+                effective_max_tokens = self.context_window
             request_body = {
                 "model": self.model,
                 "messages": messages,
@@ -1048,14 +1072,17 @@ class LLMFactory:
         # 参数或不同凭据的实例不得互串缓存；api_key 参与键但不写日志（避免凭据泄露）
         temperature = kwargs.get("temperature", 0.7)
         max_tokens = kwargs.get("max_tokens", 4096)
+        # 上下文窗口参与键：同一模型配置不同窗口时不得互串缓存
+        context_window = kwargs.get("context_window", MIN_CONTEXT_WINDOW)
         api_key = kwargs.get("api_key") or ""
-        key = "{}:{}:{}:{}:{}:{}:{}".format(
+        key = "{}:{}:{}:{}:{}:{}:{}:{}".format(
             provider,
             kwargs.get("model", "default"),
             kwargs.get("host", "") or "",
             lora_key,
             temperature,
             max_tokens,
+            context_window,
             api_key,
         )
 

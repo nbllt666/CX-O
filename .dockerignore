@@ -1,0 +1,46 @@
+# Docker 构建上下文排除（排除大体积/敏感目录，仅影响从仓库根目录发起的构建）
+.git
+.gitignore
+*.log
+*.pyc
+__pycache__/
+models/
+# 内置便携 Python 运行时（~1.5GB，仅本机运行用，绝不进构建上下文）
+py311/
+config/
+data/
+logs/
+workspace/
+.trae/
+.uploads/
+.pytest_cache/
+node_modules/
+dist/
+build/
+release/
+.cache/
+CX-O-SERVER/
+CX-O-VoiceWorkStation/
+APP-Frontend/
+CX-O-Frontend/
+CXHMS/
+DiffSinger/
+LLM_Live2D-master/
+so-vits-svc-4.1-Stable/
+VoxCPM-main/
+weaviate-embeddings/
+vllm-speedtest/
+plugins/
+modules/
+tests/
+temp_wheels/
+# 历史脚本/报告/调试残留归档目录
+.archive/
+# 仅保留 cosyvoice-official，排除其他第三方大目录
+third_party/index-tts-official/
+third_party/index-tts-vllm/
+third_party/orpheus-tts/
+third_party/ELP-Orpheus/
+third_party/F5-TTS/
+third_party/vllm/
+third_party/wheels/

@@ -76,7 +76,11 @@ export const VRMViewer = forwardRef<VRMViewerHandle, VRMViewerProps>(function VR
   ref,
 ) {
   const { t } = useTranslation();
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  // 画布宿主：每次创建 runtime 时在宿主内新建 <canvas>。
+  // 原因：destroyRuntime 会 forceContextLoss，丢失上下文的画布无法再承载新的 WebGL 上下文，
+  // 复用同一画布重建渲染器会得到永久丢失的上下文（黑屏），故画布生命周期与 runtime 一致。
+  const canvasHostRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const runtimeRef = useRef<VRMRuntimeState | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -139,13 +143,25 @@ export const VRMViewer = forwardRef<VRMViewerHandle, VRMViewerProps>(function VR
     setIsLoading(true);
     setLoadError(null);
 
+    /**
+     * 等待画布宿主完成布局，然后为其新建一张画布并返回。
+     * 不复用旧画布：上一轮 runtime 销毁时已 forceContextLoss，旧画布的 WebGL 上下文
+     * 永久丢失，无法承载新渲染器。
+     */
     const waitForCanvas = (): Promise<HTMLCanvasElement> =>
       new Promise((resolve) => {
+        const createCanvas = (host: HTMLElement | null): HTMLCanvasElement => {
+          const canvas = document.createElement('canvas');
+          canvas.className = 'block h-full w-full';
+          host?.replaceChildren(canvas);
+          canvasRef.current = canvas;
+          return canvas;
+        };
         let n = 0;
         const check = () => {
-          const c = canvasRef.current;
-          if (c && c.clientWidth > 0 && c.clientHeight > 0) resolve(c);
-          else if (++n >= 200) resolve(c || document.createElement('canvas'));
+          const host = canvasHostRef.current;
+          if (host && host.clientWidth > 0 && host.clientHeight > 0) resolve(createCanvas(host));
+          else if (++n >= 200) resolve(createCanvas(host));
           else requestAnimationFrame(check);
         };
         check();
@@ -345,6 +361,9 @@ export const VRMViewer = forwardRef<VRMViewerHandle, VRMViewerProps>(function VR
         }
         runtimeRef.current = null;
       }
+      // 画布随 runtime 一同作废（上下文已丢失），从 DOM 摘除并断开引用
+      canvasRef.current?.remove();
+      canvasRef.current = null;
     };
     // driver 变更（头像类型切换）需要重建运行时绑定
   }, [modelPath, avatar, driver]);
@@ -392,7 +411,7 @@ export const VRMViewer = forwardRef<VRMViewerHandle, VRMViewerProps>(function VR
     [],
   );
 
-  // 尺寸自适应
+  // 尺寸自适应（观察画布宿主：画布随 runtime 重建，宿主常驻）
   useEffect(() => {
     const handler = () => {
       const canvas = canvasRef.current;
@@ -401,9 +420,10 @@ export const VRMViewer = forwardRef<VRMViewerHandle, VRMViewerProps>(function VR
     };
     window.addEventListener('resize', handler);
     let observer: ResizeObserver | null = null;
-    if (canvasRef.current?.parentElement && typeof ResizeObserver !== 'undefined') {
+    const host = canvasHostRef.current;
+    if (host && typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(() => handler());
-      observer.observe(canvasRef.current.parentElement);
+      observer.observe(host);
     }
     return () => {
       window.removeEventListener('resize', handler);
@@ -443,8 +463,8 @@ export const VRMViewer = forwardRef<VRMViewerHandle, VRMViewerProps>(function VR
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
         </div>
       )}
-      <canvas
-        ref={canvasRef}
+      <div
+        ref={canvasHostRef}
         className="block h-full w-full"
         style={{ opacity: isLoading ? 0 : 1 }}
       />

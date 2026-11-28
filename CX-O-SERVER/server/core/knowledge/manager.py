@@ -7,8 +7,12 @@
 
 隔离规则（spec「独立存储与 Per-Agent 隔离」）：
 - default：`data/knowledge.db`、`data/knowledge_files/default/`、`CXOKnowledge`
-- 其他：`data/knowledge_{safe}.db`、`data/knowledge_files/{safe}/`、`CXOKnowledge_{safe}`
-- `agent_id` 原始值入数据列；文件名/目录/collection 只使用清洗值。
+- 其他：`data/knowledge_{slug}.db`、`data/knowledge_files/{slug}/`、`CXOKnowledge_{slug}`
+  其中 ``slug = {可读前缀}_{sha1(agent_id)[:8]}``（碰撞安全；旧规则会把
+  ``a-b`` 与 ``a_b``、中文名「张三」「李四」塌缩成同一后缀，导致串库）
+- `agent_id` 原始值入数据列；文件名/目录/collection 只使用 slug
+- 存量兼容：新落点不存在而旧规则落点（db 文件或文件目录）存在时沿用旧 slug，
+  只读复用、不迁移、不重命名、不删除既有数据
 
 default 保护：`KnowledgeRegistry.close_agent` / `close_all` 不得删除主 collection。
 
@@ -19,7 +23,6 @@ default 保护：`KnowledgeRegistry.close_agent` / `close_all` 不得删除主 c
 import asyncio
 import hashlib
 import os
-import re
 import threading
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -42,31 +45,35 @@ from server.core.knowledge.parsers.router import parse
 from server.core.knowledge.store import KnowledgeStore
 from server.core.knowledge.vector_index import KnowledgeVectorIndex
 from server.core.logging_config import get_contextual_logger
+from server.core.utils import agent_storage_slug, legacy_agent_slug
 
 logger = get_contextual_logger(__name__)
 
-_AGENT_ID_RE = re.compile(r"[^a-zA-Z0-9_]")
 _MAX_TITLE_CHARS = 40
 _COPY_CHUNK_BYTES = 1024 * 1024
 DEFAULT_AGENT_ID = "default"
 
 
 def safe_agent_id(agent_id: Any) -> str:
-    """清洗 agent_id 为可安全用于文件名/目录/collection 的片段。
+    """生成 agent 的落点后缀（文件名/目录/collection 共用，碰撞安全）。
 
     - `default` / 空值返回 `default`；
-    - 非字母数字下划线替换为 `_`；
-    - 清洗后不以字母或下划线开头时补 `agent_` 前缀。
+    - 其他返回 ``{可读前缀}_{sha1(agent_id)[:8]}``：同一 agent_id 恒定得到同一
+      后缀，不同 agent_id 极难碰撞（旧规则会把 ``a-b``/``a_b`` 与中文名
+      塌缩成同一后缀，造成不同 agent 互相看到对方数据）。
     """
     raw = str(agent_id or "").strip()
     if not raw or raw == DEFAULT_AGENT_ID:
         return DEFAULT_AGENT_ID
-    cleaned = _AGENT_ID_RE.sub("_", raw)
-    if not cleaned:
+    return agent_storage_slug(raw) or DEFAULT_AGENT_ID
+
+
+def legacy_safe_agent_id(agent_id: Any) -> str:
+    """旧版（v1）落点后缀规则，仅用于存量落点回退（不参与新写入命名）。"""
+    raw = str(agent_id or "").strip()
+    if not raw or raw == DEFAULT_AGENT_ID:
         return DEFAULT_AGENT_ID
-    if not (cleaned[0].isalpha() or cleaned[0] == "_"):
-        cleaned = f"agent_{cleaned}"
-    return cleaned
+    return legacy_agent_slug(raw)
 
 
 def is_default_agent(agent_id: Any) -> bool:
@@ -102,13 +109,13 @@ class KnowledgeManager:
 
         db_dir = resolve_project_path(str(self.config["db_dir"]))
         prefix = str(self.config["db_filename_prefix"])
-        db_name = f"{prefix}.db" if self.is_default else f"{prefix}_{self._safe_agent_id}.db"
+        files_dir = resolve_project_path(str(self.config["files_dir"]))
+        # db 文件 / 文件目录 / collection 命名共用同一后缀；存量旧落点存在时沿用旧名
+        self._storage_slug = self._resolve_storage_slug(db_dir, prefix, files_dir)
+        db_name = f"{prefix}.db" if self.is_default else f"{prefix}_{self._storage_slug}.db"
         self.db_path = os.path.join(db_dir, db_name)
 
-        self.files_root = os.path.join(
-            resolve_project_path(str(self.config["files_dir"])),
-            DEFAULT_AGENT_ID if self.is_default else self._safe_agent_id,
-        )
+        self.files_root = os.path.join(files_dir, self._storage_slug)
         os.makedirs(self.files_root, exist_ok=True)
 
         self.store = KnowledgeStore(self.db_path)
@@ -124,6 +131,39 @@ class KnowledgeManager:
     # ------------------------------------------------------------------ #
     # 内部辅助
     # ------------------------------------------------------------------ #
+    def _resolve_storage_slug(self, db_dir: str, prefix: str, files_dir: str) -> str:
+        """解析 per-agent 落点后缀（新规则优先，必要时回退旧规则落点）。
+
+        回退条件：旧规则落点（db 文件或文件目录）已存在，且新规则落点的两者都
+        不存在。命中时写一条 INFO 说明沿用旧落点；不做迁移、不重命名、不删除。
+
+        Args:
+            db_dir: 知识库 db 所在目录（绝对路径）
+            prefix: db 文件名前缀
+            files_dir: 知识库文件目录根（绝对路径）
+
+        Returns:
+            落点后缀；default 返回 ``default``
+        """
+        if self.is_default:
+            return DEFAULT_AGENT_ID
+
+        legacy = legacy_safe_agent_id(self.agent_id)
+        if legacy == DEFAULT_AGENT_ID or legacy == self._safe_agent_id:
+            return self._safe_agent_id
+
+        def _land_exists(slug: str) -> bool:
+            db_file = os.path.join(db_dir, f"{prefix}_{slug}.db")
+            return os.path.exists(db_file) or os.path.isdir(os.path.join(files_dir, slug))
+
+        if _land_exists(legacy) and not _land_exists(self._safe_agent_id):
+            logger.info(
+                f"Agent '{self.agent_id}' 沿用旧知识库落点 '{legacy}'"
+                f"（新规则落点 '{self._safe_agent_id}' 尚不存在，为保证既有数据可见不做迁移）"
+            )
+            return legacy
+        return self._safe_agent_id
+
     def _ensure_enabled(self) -> None:
         """知识库总开关关闭时统一抛 503。"""
         if not self.config.get("enabled", True):

@@ -1,8 +1,11 @@
 """CX-O 模块11 独立知识库 per-agent 向量索引（Task 3）。
 
 职责：
-- 按 agent 隔离 Weaviate collection（``{collection_prefix}_{safe_agent_id}``，
-  ``default`` 使用 ``{collection_prefix}`` 本名，不加后缀）；
+- 按 agent 隔离 Weaviate collection（``{collection_prefix}_{slug}``，其中
+  ``slug = {可读前缀}_{sha1(agent_id)[:8]}``，``default`` 使用
+  ``{collection_prefix}`` 本名不加后缀）；
+- 存量兼容：新 collection 不存在而旧规则 collection 存在时沿用旧名（只读复用，
+  不迁移、不删除）；旧规则会把 ``a-b``/``a_b``、中文名塌缩成同一后缀造成串库；
 - 提供 ``upsert / search / delete / delete_agent_collection`` 等公开操作；
 - embedding 适配：优先批量 ``get_embeddings``，不存在时逐条 ``get_embedding``；
   单条失败跳过并记录 warning，**不写零向量**；
@@ -23,11 +26,16 @@
 
 import inspect
 import os
-import re
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 from server.core.logging_config import get_contextual_logger
+from server.core.utils import (
+    DEFAULT_AGENT_ID,
+    agent_storage_slug,
+    legacy_agent_slug,
+    resolve_agent_slug,
+)
 
 logger = get_contextual_logger(__name__)
 
@@ -50,8 +58,6 @@ _DEFAULT_WEAVIATE_GRPC_PORT = 50061
 _DEFAULT_WEAVIATE_EMBEDDED = False
 _DEFAULT_TOP_K_DEFAULT = 8
 _DEFAULT_TOP_K_MAX = 50
-
-_SAFE_ID_RE = re.compile(r"[^a-zA-Z0-9_]")
 
 
 def _as_dict(value: Any) -> dict:
@@ -233,50 +239,66 @@ class KnowledgeVectorIndex:
         # 懒连接状态：构造阶段不建连
         self._client = None
         self._connect_failed = False
+        # collection 名解析缓存（同一 agent 恒定落到同一 collection）
+        self._collection_name_cache: dict[str, str] = {}
 
     # ------------------------------------------------------------------ #
     # 命名与配置
     # ------------------------------------------------------------------ #
 
     def _safe_agent_id(self, agent_id: Any) -> str:
-        """清洗 agent_id 为可用于 collection 名的安全片段。
+        """生成 collection 名用的落点后缀（碰撞安全）。
 
         - ``default`` / 空值返回 ``""``（表示不加后缀）；
-        - 非字母数字下划线字符替换为 ``_``；
-        - 清洗后不以字母或下划线开头时补 ``agent_`` 前缀。
+        - 其他返回 ``{可读前缀}_{sha1(agent_id)[:8]}``：同一 agent_id 恒定得到
+          同一后缀，不同 agent_id 极难碰撞（旧规则会把 ``a-b``/``a_b`` 与
+          中文名塌缩成同一后缀）。
 
         Args:
             agent_id: 原始 agent 标识
 
         Returns:
-            安全片段；``default`` 返回空字符串
+            稳定后缀；``default`` / 空值返回空字符串
         """
         if agent_id is None:
             return ""
-        raw = str(agent_id).strip()
-        if not raw or raw == "default":
-            return ""
-        safe = _SAFE_ID_RE.sub("_", raw)
-        if safe == "":
-            return ""
-        if not (safe[0].isalpha() or safe[0] == "_"):
-            safe = f"agent_{safe}"
-        return safe
+        return agent_storage_slug(agent_id)
 
     def _collection_name(self, agent_id: Any) -> str:
-        """生成 per-agent collection 名。
+        """生成 per-agent collection 名（含存量旧落点回退）。
 
         Args:
             agent_id: 原始 agent 标识
 
         Returns:
-            ``{collection_prefix}``（default）或
-            ``{collection_prefix}_{safe_agent_id}``
+            ``{collection_prefix}``（default）或 ``{collection_prefix}_{slug}``；
+            新 collection 不存在而旧规则 collection 存在时返回旧名
         """
-        safe_id = self._safe_agent_id(agent_id)
-        if not safe_id:
+        raw = "" if agent_id is None else str(agent_id).strip()
+        if not raw or raw == "default":
             return self.collection_prefix
-        return f"{self.collection_prefix}_{safe_id}"
+
+        cached = self._collection_name_cache.get(raw)
+        if cached:
+            return cached
+
+        slug = agent_storage_slug(raw)
+        if self._client is not None:
+            slug, _using_legacy = resolve_agent_slug(raw, self._collection_exists)
+        name = f"{self.collection_prefix}_{slug}"
+        if self._client is not None:
+            self._collection_name_cache[raw] = name
+        return name
+
+    def _collection_exists(self, slug: str) -> bool:
+        """探测按后缀拼出的 collection 是否存在（无客户端/探测失败按不存在处理）。"""
+        if self._client is None:
+            return False
+        try:
+            return bool(self._client.collections.exists(f"{self.collection_prefix}_{slug}"))
+        except Exception as exc:  # noqa: BLE001 - 探测失败只降级
+            logger.debug(f"探测知识库 collection 是否存在失败 ({slug}): {exc}")
+            return False
 
     # ------------------------------------------------------------------ #
     # 连接与可用性
@@ -397,14 +419,46 @@ class KnowledgeVectorIndex:
             )
             return None
 
-    def delete_agent_collection(self, agent_id: str) -> bool:
-        """删除整个 per-agent collection（幂等）。
+    def _collection_names_for_cleanup(
+        self, agent_id: Any, include_legacy: bool = True
+    ) -> list[str]:
+        """列出该 agent 可能占用过的全部 collection 名（新落点 + 旧落点，去重）。
+
+        删除场景与读取场景不同：读取只需解析出一个名字（旧落点优先回退），删除必须
+        覆盖新旧两个名字，否则改造前的存量 collection 永远残留。
 
         Args:
             agent_id: 原始 agent 标识
+            include_legacy: 是否包含旧落点名。调用方在旧落点归属他人（或无法确认
+                归属）时传 False，避免误删其他 agent 的向量数据。
 
         Returns:
-            True 表示删除成功或本来就不存在；不可用时 False
+            collection 名列表；default / 空值仅返回主 collection 名
+        """
+        raw = "" if agent_id is None else str(agent_id).strip()
+        if not raw or raw == DEFAULT_AGENT_ID:
+            return [self.collection_prefix]
+
+        names = [f"{self.collection_prefix}_{agent_storage_slug(raw)}"]
+        legacy = legacy_agent_slug(raw)
+        if include_legacy and legacy and legacy != DEFAULT_AGENT_ID:
+            legacy_name = f"{self.collection_prefix}_{legacy}"
+            if legacy_name not in names:
+                names.append(legacy_name)
+        return names
+
+    def delete_agent_collection(
+        self, agent_id: str, include_legacy: bool = True
+    ) -> bool:
+        """删除该 agent 占用过的 collection（新落点 + 旧落点，幂等）。
+
+        Args:
+            agent_id: 原始 agent 标识
+            include_legacy: 是否连带删除旧落点 collection；旧落点归属他人时由调用方
+                传 False，只删新落点
+
+        Returns:
+            True 表示各名字均已删除或本来就不存在；不可用时 False
         """
         if not self.vector_enabled:
             return False
@@ -412,17 +466,26 @@ class KnowledgeVectorIndex:
         if client is None:
             return False
 
-        name = self._collection_name(agent_id)
-        try:
-            if client.collections.exists(name):
-                client.collections.delete(name)
-                logger.info(f"知识库 collection 已删除: {name} (agent_id={agent_id})")
-            else:
-                logger.debug(f"知识库 collection 不存在，跳过删除: {name}")
-            return True
-        except Exception as exc:
-            logger.warning(f"知识库 collection 删除失败 (agent_id={agent_id}): {exc}")
-            return False
+        raw = "" if agent_id is None else str(agent_id).strip()
+        names = self._collection_names_for_cleanup(agent_id, include_legacy)
+        # 解析缓存可能指向待删除的旧名，删除后必须失效，避免复用已删 collection
+        self._collection_name_cache.pop(raw, None)
+        result = True
+        for name in names:
+            try:
+                if client.collections.exists(name):
+                    client.collections.delete(name)
+                    logger.info(
+                        f"知识库 collection 已删除: {name} (agent_id={agent_id})"
+                    )
+                else:
+                    logger.debug(f"知识库 collection 不存在，跳过删除: {name}")
+            except Exception as exc:
+                logger.warning(
+                    f"知识库 collection 删除失败 (name={name}, agent_id={agent_id}): {exc}"
+                )
+                result = False
+        return result
 
     # ------------------------------------------------------------------ #
     # embedding 适配

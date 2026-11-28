@@ -179,5 +179,5 @@ def register_config_handlers(manager: "WebSocketManager"):
                 message=str(e)
             ))
 
-    manager.register_handler(ConfigActions.GET, handle_config_get)
-    manager.register_handler(ConfigActions.SET, handle_config_set)
+    manager.register_action_handler(ConfigActions.GET, handle_config_get)
+    manager.register_action_handler(ConfigActions.SET, handle_config_set)

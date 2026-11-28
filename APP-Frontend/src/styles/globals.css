@@ -20,6 +20,73 @@
     -webkit-font-smoothing: antialiased;
     user-select: none;
   }
+
+  /*
+   * 文本可选中：body 的 user-select:none 只服务于装饰性 UI（桌宠拖拽、按钮、菜单）。
+   * 内容区恢复选择能力 —— 管理界面根容器 .app-surface 下的文本元素 +
+   * 显式标记 [data-selectable] 的内容容器（聊天消息区 / Markdown 正文 / 知识库正文 /
+   * 全局提示），输入类控件恒可选。
+   * 桌宠窗、弹幕窗与 OBS /source/* 叠加页不挂 .app-surface，保持不可选。
+   */
+  input,
+  textarea,
+  select,
+  [contenteditable='true'],
+  [data-selectable] {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  .app-surface
+    :is(
+      p,
+      span,
+      li,
+      dt,
+      dd,
+      td,
+      th,
+      caption,
+      figcaption,
+      blockquote,
+      pre,
+      code,
+      kbd,
+      samp,
+      label,
+      h1,
+      h2,
+      h3,
+      h4,
+      h5,
+      h6,
+      small,
+      strong,
+      em,
+      time,
+      mark
+    ) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  /* 装饰性可交互元素保持不可选（置于内容规则之后，同层覆盖） */
+  .app-surface
+    :is(
+      button,
+      [role='button'],
+      [role='switch'],
+      [role='tab'],
+      [role='menuitem'],
+      summary,
+      [data-no-select]
+    ),
+  .app-surface
+    :is(button, [role='button'], [role='switch'], [role='tab'], [role='menuitem'], summary)
+    * {
+    -webkit-user-select: none;
+    user-select: none;
+  }
 }
 
 @layer components {

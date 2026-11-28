@@ -7,7 +7,7 @@
  *   voice.speaker / response / error / content / done / cancelled / vad_status /
  *   cluster_event（toast）/ skill_triggered 等（eventsStore）
  * - TTS 流式播放：首包优先、back-to-back 衔接、全双工打断
- * - fixed 2s 自动重连（覆盖 HMR 与网络抖动）
+ * - 指数退避自动重连（1s 起、×2、30s 封顶、±30% 抖动，8 次后停止并暴露断开态）
  * - 带图消息返回 false，由 caller 回退 HTTP /api/chat/stream
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -103,6 +103,8 @@ export interface DualStreamPayload {
 
 export interface UseWebSocketReturn {
   isConnected: boolean;
+  /** 自动重连已达上限停止（连接已断开，等待页面可见/网络 online 或手动 reconnect） */
+  reconnectExhausted: boolean;
   isGenerating: boolean;
   isTTSPlaying: boolean;
   sendMessage: (message: string, images?: string[]) => boolean;
@@ -399,13 +401,15 @@ export function useWebSocket(options: WebSocketOptions): UseWebSocketReturn {
   const {
     wsRef,
     isConnected,
+    reconnectExhausted,
     disconnect: transportDisconnect,
     reconnect: transportReconnect,
   } = useWSTransport({
     urlBuilder: () => withWsAuth(`${getWsBaseUrl()}/ws`),
     enabled: !!agentId,
-    // fixed 2s 重连覆盖开发态 HMR 与运行态网络抖动两类场景
-    reconnect: { strategy: 'fixed', delay: 2000 },
+    // 指数退避 + 抖动 + 上限（默认 1s 起、×2、30s 封顶、±30%、8 次）：
+    // 定频 2s 无上限在多桌宠/多窗口场景会形成重连风暴，且上限后仍静默重试无法暴露断开态。
+    reconnect: { strategy: 'backoff' },
     onOpen: (ws) => {
       startPingInterval(ws);
       // 同步最新的 agentId 和 timeout 到服务端
@@ -596,6 +600,7 @@ export function useWebSocket(options: WebSocketOptions): UseWebSocketReturn {
 
   return {
     isConnected,
+    reconnectExhausted,
     isGenerating,
     isTTSPlaying,
     sendMessage,

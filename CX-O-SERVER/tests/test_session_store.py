@@ -6,6 +6,7 @@ H2（第四轮体检 E组）追加：独立库路径解析、跨 schema 列名�
 运行：python -m pytest tests/test_session_store.py -v
 """
 import sqlite3
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -65,8 +66,15 @@ class TestGetSession:
         assert store.get_session("nonexistent") is None
 
     def test_hit_updates_last_accessed_single_connection_cycle(self, store, session, monkeypatch):
-        """写放大修复验证：命中读后 last_accessed_at 被更新，且全程仅一个连接周期。"""
-        before = session.last_accessed_at
+        """写放大修复验证：超出节流窗口的命中读刷新 last_accessed_at，且仅一个连接周期。"""
+        # 回拨 last_accessed_at 到节流窗口之外（模拟"上次访问已有一段时间"）
+        stale = (datetime.now() - timedelta(seconds=120)).isoformat()
+        with sqlite3.connect(store.db_path) as conn:
+            conn.execute(
+                "UPDATE sessions SET last_accessed_at = ? WHERE id = ?", (stale, session.id)
+            )
+            conn.commit()
+
         calls = {"n": 0}
         orig = store._get_connection
 
@@ -80,13 +88,29 @@ class TestGetSession:
         assert got.id == session.id
         assert calls["n"] == 1
 
-        # last_accessed_at 已更新（>= 创建时刻；从库直读而非读缓存对象）
+        # last_accessed_at 已刷新（从库直读而非读缓存对象）
         with sqlite3.connect(store.db_path) as conn:
             row = conn.execute(
                 "SELECT last_accessed_at FROM sessions WHERE id = ?", (session.id,)
             ).fetchone()
         updated = datetime.fromisoformat(row[0])
-        assert updated >= before
+        assert updated > datetime.fromisoformat(stale)
+
+    def test_repeated_reads_within_window_do_not_write(self, store, session):
+        """节流窗口内的重复读不写库：读路径退化为纯 SELECT。"""
+        with sqlite3.connect(store.db_path) as conn:
+            before = conn.execute(
+                "SELECT last_accessed_at FROM sessions WHERE id = ?", (session.id,)
+            ).fetchone()[0]
+
+        for _ in range(5):
+            assert store.get_session(session.id).id == session.id
+
+        with sqlite3.connect(store.db_path) as conn:
+            after = conn.execute(
+                "SELECT last_accessed_at FROM sessions WHERE id = ?", (session.id,)
+            ).fetchone()[0]
+        assert after == before
 
     def test_miss_does_not_write(self, store, monkeypatch):
         """未命中不触发 last_accessed 写路径（保持无副作用）。"""
@@ -394,3 +418,93 @@ class TestDeleteSessionsLastAccessedBefore:
     def test_empty_db_returns_zero(self, store):
         cutoff = datetime.now() - timedelta(days=30)
         assert store.delete_sessions_last_accessed_before(cutoff) == 0
+
+
+class TestConcurrentReads:
+    """并发冒烟：多线程共享同一 SessionStore 并发读写不得出现 database is locked。
+
+    背景：异步变体（*_async）经共享 IO 线程池 run_io 并发调用，每次各开一个
+    sqlite 连接。默认 rollback journal 下写者会阻塞全部读者，get_session 命中即
+    UPDATE 的旧实现因此高频触发 "database is locked"。修复后：
+      - 连接统一开 WAL + busy_timeout=30000 + synchronous=NORMAL；
+      - get_session 的 last_accessed_at 刷新按 60s 窗口节流，读路径基本无写。
+    """
+
+    @staticmethod
+    def _collect_errors(errors, lock, exc):
+        with lock:
+            errors.append(exc)
+
+    def test_concurrent_get_session_no_locked(self, tmp_path):
+        """16 线程并发读同一会话，无异常且结果一致。"""
+        store = SessionStore(db_path=str(tmp_path / "concurrent_read.db"))
+        session = store.create_session(title="并发读")
+        store.add_message(session.id, "user", "hello")
+
+        threads_n, rounds = 16, 20
+        barrier = threading.Barrier(threads_n)
+        errors, results = [], []
+        lock = threading.Lock()
+
+        def worker():
+            try:
+                barrier.wait(timeout=10)
+                for _ in range(rounds):
+                    got = store.get_session(session.id)
+                    msgs = store.get_messages(session.id)
+                    with lock:
+                        results.append((got.id, got.title, len(msgs)))
+            except Exception as e:  # database is locked / 其他 sqlite 异常
+                self._collect_errors(errors, lock, e)
+
+        threads = [threading.Thread(target=worker) for _ in range(threads_n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+
+        assert not any(t.is_alive() for t in threads)
+        assert not errors, f"并发读出现异常: {errors[:3]}"
+        assert len(results) == threads_n * rounds
+        assert all(r == (session.id, "并发读", 1) for r in results)
+
+    def test_concurrent_read_write_no_locked(self, tmp_path):
+        """读写混合并发：写者不阻塞读者，计量与消息数均无丢失。"""
+        store = SessionStore(db_path=str(tmp_path / "concurrent_rw.db"))
+        session = store.create_session(title="读写混合")
+
+        writers, writes_per_writer, readers, reads_per_reader = 4, 15, 4, 30
+        total_writes = writers * writes_per_writer
+        barrier = threading.Barrier(writers + readers)
+        errors = []
+        lock = threading.Lock()
+
+        def writer(idx):
+            try:
+                barrier.wait(timeout=10)
+                for j in range(writes_per_writer):
+                    store.add_message(session.id, "user", f"w{idx}-{j}")
+            except Exception as e:
+                self._collect_errors(errors, lock, e)
+
+        def reader():
+            try:
+                barrier.wait(timeout=10)
+                for _ in range(reads_per_reader):
+                    got = store.get_session(session.id)
+                    assert got is not None
+                    store.get_messages(session.id, limit=500)
+            except Exception as e:
+                self._collect_errors(errors, lock, e)
+
+        threads = [threading.Thread(target=writer, args=(i,)) for i in range(writers)]
+        threads += [threading.Thread(target=reader) for _ in range(readers)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=120)
+
+        assert not any(t.is_alive() for t in threads)
+        assert not errors, f"读写并发出现异常: {errors[:3]}"
+        assert len(store.get_messages(session.id, limit=1000)) == total_writes
+        assert store.get_session(session.id).message_count == total_writes

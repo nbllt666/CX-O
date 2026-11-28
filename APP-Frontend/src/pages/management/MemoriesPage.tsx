@@ -14,7 +14,7 @@
  *
  * 数据全部来自 memoriesApi，无 react-query，本地 useState + useEffect。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Archive,
@@ -130,6 +130,11 @@ function MemoryFormModal(props: {
 }) {
   const { t } = useTranslation();
   const isEdit = props.memory !== null;
+  // label/控件关联 id：点击标签可聚焦对应控件，读屏可朗读字段名
+  const fieldId = useId();
+  const contentId = `${fieldId}-content`;
+  const typeId = `${fieldId}-type`;
+  const tagsId = `${fieldId}-tags`;
   const [content, setContent] = useState(props.memory?.content ?? '');
   const [type, setType] = useState(props.memory?.type ?? 'long_term');
   const [importance, setImportance] = useState(props.memory?.importance ?? 3);
@@ -184,10 +189,14 @@ function MemoryFormModal(props: {
         </div>
 
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+          <label
+            htmlFor={contentId}
+            className="mb-1.5 block text-xs font-medium text-muted-foreground"
+          >
             {t('management.memories.content')}
           </label>
           <textarea
+            id={contentId}
             value={content}
             onChange={(e) => setContent(e.target.value)}
             rows={4}
@@ -197,10 +206,14 @@ function MemoryFormModal(props: {
 
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+            <label
+              htmlFor={typeId}
+              className="mb-1.5 block text-xs font-medium text-muted-foreground"
+            >
               {t('management.memories.type')}
             </label>
             <select
+              id={typeId}
               value={type}
               onChange={(e) => setType(e.target.value)}
               className="w-full rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.06)] px-3 py-2 text-sm focus:border-[rgba(255,183,225,0.4)] focus:outline-none"
@@ -238,10 +251,14 @@ function MemoryFormModal(props: {
         </div>
 
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+          <label
+            htmlFor={tagsId}
+            className="mb-1.5 block text-xs font-medium text-muted-foreground"
+          >
             {t('management.memories.tags')}
           </label>
           <input
+            id={tagsId}
             type="text"
             value={tags}
             onChange={(e) => setTags(e.target.value)}
@@ -289,6 +306,10 @@ function BatchTagModal(props: {
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  // label/控件关联 id（批量标签弹窗）
+  const fieldId = useId();
+  const operationId = `${fieldId}-operation`;
+  const tagsId = `${fieldId}-tags`;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
       <div className="glass-panel w-full max-w-md space-y-4 p-6">
@@ -309,10 +330,14 @@ function BatchTagModal(props: {
         </p>
 
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+          <label
+            htmlFor={operationId}
+            className="mb-1.5 block text-xs font-medium text-muted-foreground"
+          >
             {t('management.memories.batchTagOperation')}
           </label>
           <select
+            id={operationId}
             value={props.operation}
             onChange={(e) => props.onOperationChange(e.target.value as BatchTagOperation)}
             className="w-full rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.06)] px-3 py-2 text-sm focus:border-[rgba(255,183,225,0.4)] focus:outline-none"
@@ -324,10 +349,14 @@ function BatchTagModal(props: {
         </div>
 
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+          <label
+            htmlFor={tagsId}
+            className="mb-1.5 block text-xs font-medium text-muted-foreground"
+          >
             {t('management.memories.batchTagInput')}
           </label>
           <input
+            id={tagsId}
             type="text"
             value={props.tags}
             onChange={(e) => props.onTagsChange(e.target.value)}

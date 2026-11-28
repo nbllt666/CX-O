@@ -18,7 +18,8 @@
 import base64
 import logging
 import os
-from typing import Any, Dict, List, Tuple
+import threading
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,9 @@ class ImageWorker:
         self._paddleocr_instance: Any = None
         # 最近一次 OCR 的平均置信度（供 merge 使用）
         self._last_ocr_confidence: float = 0.9
+        # OCR 引擎串行锁：共享管线单例后同一 ImageWorker 会被多个线程并发调用，
+        # PaddleOCR 引擎本身非线程安全，引擎初始化与推理必须串行。
+        self._ocr_lock = threading.Lock()
 
     # ------------------------------------------------------------------ #
     # OCR 通道
@@ -93,8 +97,10 @@ class ImageWorker:
         if not os.path.isfile(image_path):
             raise FileNotFoundError(f"图片文件不存在（404）: {image_path}")
 
-        ocr_engine = self._get_paddleocr()
-        raw_result = self._invoke_paddleocr(ocr_engine, image_path)
+        # 引擎自检与推理串行执行（PaddleOCR 实例非线程安全，共享管线后可能并发调用）
+        with self._ocr_lock:
+            ocr_engine = self._get_paddleocr()
+            raw_result = self._invoke_paddleocr(ocr_engine, image_path)
 
         blocks: List[Dict[str, Any]] = []
         confidences: List[float] = []
@@ -119,6 +125,9 @@ class ImageWorker:
 
     def _get_paddleocr(self) -> Any:
         """懒加载 PaddleOCR 实例。
+
+        Note:
+            调用方（`ocr`）已在 `self._ocr_lock` 内调用，本方法不再单独加锁。
 
         Raises:
             RuntimeError: PaddleOCR 未安装 / 初始化失败（500 OCR_FAILED）
@@ -403,28 +412,35 @@ class ImageWorker:
         self,
         ocr_blocks: List[Dict[str, Any]],
         vision_description: str,
+        ocr_confidence: Optional[float] = None,
     ) -> Dict[str, Any]:
         """合并 OCR 文本块 + vision 描述为 MultimodalArtifact 原料 dict。
 
         置信度策略（任务要求 confidence = min(ocr_confidence, 0.9)）:
             - vision 描述不贡献 confidence
-            - ocr_confidence 取最近一次 OCR 平均置信度（self._last_ocr_confidence）
+            - ocr_confidence 优先取调用方显式传入值（共享管线单例下避免多线程
+              并发 OCR 互相覆盖 self._last_ocr_confidence）；未传时回退最近一次
+              OCR 平均置信度（self._last_ocr_confidence）
             - 若 OCR 不可得，默认 0.9
             - 降级（vision 为空）时 confidence 进一步降至 0.7
 
         Args:
             ocr_blocks: OCR 文本块列表 [{text, bbox}]
             vision_description: vision 描述文本（降级时为空串）
+            ocr_confidence: 本次 OCR 的平均置信度（可选，None 时取实例最近一次）
 
         Returns:
             dict 含字段: text_content / extra_metadata / confidence / vision_degraded
         """
         ocr_text = "\n".join(b.get("text", "") for b in ocr_blocks)
 
+        base_confidence = (
+            self._last_ocr_confidence if ocr_confidence is None else float(ocr_confidence)
+        )
         has_vision = bool(vision_description)
         if has_vision:
             text_content = f"{ocr_text}\n\n[视觉描述] {vision_description}"
-            confidence = min(self._last_ocr_confidence, 0.9)
+            confidence = min(base_confidence, 0.9)
             vision_degraded = False
         else:
             text_content = ocr_text

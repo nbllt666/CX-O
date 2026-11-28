@@ -11,7 +11,7 @@
  *   （frameMode / frameIntervalSec）；实际采集由桌宠窗执行（settings.capture.petNote 提示）。
  * 主题/语言切换在 ManagementLayout 顶栏，本页不重复。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Activity,
@@ -63,7 +63,7 @@ import {
   STORAGE_KEYS,
 } from '@/api/base';
 import { cn } from '@/lib/utils';
-import { Badge } from '@/components/ui-v2';
+import { Badge, ConfirmDialog } from '@/components/ui-v2';
 import { isElectron } from '@/lib/isElectron';
 import { DEFAULT_VRM_MODEL_PATH, pickModelFile } from '@/lib/vrmModelSource';
 
@@ -88,11 +88,22 @@ function Section(props: {
   );
 }
 
-function Row(props: { label: string; desc?: string; children: React.ReactNode }) {
+/**
+ * 设置行：左侧标签 + 右侧控件。
+ * 传入 htmlFor 时标签渲染为 <label>（点击可聚焦控件、读屏可朗读字段名）；
+ * 未传时保持 <p>（纯说明文字或不可关联控件，如开关/分段按钮/保存按钮）。
+ */
+function Row(props: { label: string; desc?: string; children: React.ReactNode; htmlFor?: string }) {
   return (
     <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] px-3 py-2">
       <div className="min-w-0">
-        <p className="text-sm">{props.label}</p>
+        {props.htmlFor ? (
+          <label htmlFor={props.htmlFor} className="block text-sm">
+            {props.label}
+          </label>
+        ) : (
+          <p className="text-sm">{props.label}</p>
+        )}
         {props.desc && <p className="text-xs text-muted-foreground">{props.desc}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2">{props.children}</div>
@@ -132,9 +143,11 @@ function SliderField(props: {
   format: (v: number) => string;
   onChange: (v: number) => void;
 }) {
+  const fieldId = useId();
   return (
-    <Row label={props.label}>
+    <Row label={props.label} htmlFor={fieldId}>
       <input
+        id={fieldId}
         type="range"
         aria-label={props.label}
         min={props.min}
@@ -157,9 +170,11 @@ function NumberField(props: {
   step?: number;
   onChange: (v: number) => void;
 }) {
+  const fieldId = useId();
   return (
-    <Row label={props.label}>
+    <Row label={props.label} htmlFor={fieldId}>
       <input
+        id={fieldId}
         type="number"
         aria-label={props.label}
         value={props.value}
@@ -209,9 +224,11 @@ function TextField(props: {
   placeholder?: string;
   onChange: (v: string) => void;
 }) {
+  const fieldId = useId();
   return (
-    <Row label={props.label}>
+    <Row label={props.label} htmlFor={fieldId}>
       <input
+        id={fieldId}
         type={props.type ?? 'text'}
         aria-label={props.label}
         value={props.value}
@@ -229,9 +246,11 @@ function SelectField(props: {
   options: Array<{ value: string; label: string }>;
   onChange: (v: string) => void;
 }) {
+  const fieldId = useId();
   return (
-    <Row label={props.label}>
+    <Row label={props.label} htmlFor={fieldId}>
       <select
+        id={fieldId}
         aria-label={props.label}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
@@ -512,6 +531,8 @@ function LiveSection() {
   const [info, setInfo] = useState<LiveClientInfo | null>(null);
   const [queryFailed, setQueryFailed] = useState(false);
   const [disconnectFailed, setDisconnectFailed] = useState(false);
+  // 与直播控制台页同一危险操作（disconnectLiveClient）在此页也需二次确认
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const refresh = useCallback(async () => {
     setQueryFailed(false);
@@ -577,7 +598,7 @@ function LiveSection() {
         {info?.connected && info.clientId && (
           <button
             type="button"
-            onClick={() => void handleDisconnect()}
+            onClick={() => setConfirmDisconnect(true)}
             className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs text-red-400 transition-opacity hover:opacity-85"
           >
             {t('settings.live.disconnect')}
@@ -587,6 +608,19 @@ function LiveSection() {
       {disconnectFailed && (
         <p className="text-xs text-red-400">{t('settings.live.disconnectFailed')}</p>
       )}
+      <ConfirmDialog
+        open={confirmDisconnect}
+        tone="danger"
+        title={t('settings.live.disconnectConfirmTitle')}
+        description={t('settings.live.disconnectConfirmDesc', { clientId: info?.clientId ?? '-' })}
+        confirmLabel={t('settings.live.disconnectConfirm')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={() => {
+          setConfirmDisconnect(false);
+          void handleDisconnect();
+        }}
+        onCancel={() => setConfirmDisconnect(false)}
+      />
     </Section>
   );
 }
@@ -605,6 +639,8 @@ function BackendSection() {
   const [discovered, setDiscovered] = useState<DiscoveredBackend[]>([]);
   const [selectedBackendUrl, setSelectedBackendUrl] = useState<string>('');
   const [discoverError, setDiscoverError] = useState<string | null>(null);
+  // 「发现的后端」label 与下拉的关联 id（点击标签可聚焦下拉）
+  const discoverSelectId = useId();
 
   /** 取当前生效端口的端口号（无显式端口时回退默认 8000） */
   const currentPort = ((): number => {
@@ -762,11 +798,15 @@ function BackendSection() {
       </div>
       {discovered.length > 0 && (
         <div className="mt-2 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] p-2">
-          <label className="mb-1 block text-xs text-muted-foreground">
+          <label
+            htmlFor={discoverSelectId}
+            className="mb-1 block text-xs text-muted-foreground"
+          >
             {t('settings.backend.discoverResult', { count: discovered.length })}
           </label>
           <div className="flex items-center gap-2">
             <select
+              id={discoverSelectId}
               aria-label={t('settings.backend.discoverResult', { count: discovered.length })}
               value={selectedBackendUrl}
               onChange={(e) => setSelectedBackendUrl(e.target.value)}
@@ -812,6 +852,8 @@ function AdminKeySection() {
     () => !!localStorage.getItem(STORAGE_KEYS.adminKey),
   );
   const [input, setInput] = useState('');
+  /** 清除是取走本机凭据的破坏性动作，先确认再执行 */
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const handleSave = () => {
     const key = input.trim();
@@ -867,7 +909,7 @@ function AdminKeySection() {
           <button
             type="button"
             disabled={!configured}
-            onClick={handleClear}
+            onClick={() => setConfirmClear(true)}
             className="rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] px-3 py-1.5 text-xs text-muted-foreground transition-opacity hover:opacity-85 disabled:opacity-50"
           >
             {t('settings.adminKey.clear')}
@@ -875,6 +917,19 @@ function AdminKeySection() {
         </div>
       </div>
       <p className="text-xs text-muted-foreground">{t('settings.adminKey.hint')}</p>
+      <ConfirmDialog
+        open={confirmClear}
+        tone="danger"
+        title={t('settings.adminKey.clearConfirmTitle')}
+        description={t('settings.adminKey.clearConfirmDesc')}
+        confirmLabel={t('settings.adminKey.clearConfirm')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={() => {
+          setConfirmClear(false);
+          handleClear();
+        }}
+        onCancel={() => setConfirmClear(false)}
+      />
     </Section>
   );
 }
@@ -1398,6 +1453,8 @@ function EvolutionSection() {
   const [triggering, setTriggering] = useState(false);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  /** 待删除的适配器（危险操作二次确认闸门：确认后才调用 deleteAdapter） */
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   /** 应用成功的适配器 id 集合，用于展示「已应用」反馈 */
   const [appliedIds, setAppliedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -1741,7 +1798,9 @@ function EvolutionSection() {
                         <button
                           type="button"
                           disabled={deletingId === adapter.id}
-                          onClick={() => void handleDelete(adapter.id)}
+                          onClick={() =>
+                            setDeleteTarget({ id: adapter.id, name: adapter.name || adapter.id })
+                          }
                           aria-label={t('settings.evolution.delete', { name: adapter.name || adapter.id })}
                           className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs text-red-400 transition-opacity hover:opacity-85 disabled:opacity-50"
                         >
@@ -1784,6 +1843,20 @@ function EvolutionSection() {
           </div>
         </>
       )}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        tone="danger"
+        title={t('settings.evolution.deleteConfirmTitle')}
+        description={t('settings.evolution.deleteConfirmDesc', { name: deleteTarget?.name ?? '' })}
+        confirmLabel={t('settings.evolution.deleteConfirm')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={() => {
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          if (target) void handleDelete(target.id);
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </Section>
   );
 }
@@ -2124,6 +2197,8 @@ function ServiceSection() {
   const { isRunning, refresh } = useBackendRunning();
   const [processing, setProcessing] = useState(false);
   const [logs, setLogs] = useState('');
+  // 危险操作二次确认闸门：重启/停止服务不可一次误触即执行
+  const [pendingAction, setPendingAction] = useState<'restart' | 'stop' | null>(null);
 
   const loadLogs = useCallback(async () => {
     try {
@@ -2157,6 +2232,14 @@ function ServiceSection() {
     port = undefined;
   }
 
+  // 确认后才落到原调用路径（调用逻辑与错误处理保持不变）
+  const handleConfirmAction = () => {
+    const action = pendingAction;
+    setPendingAction(null);
+    if (action === 'restart') void run(() => serviceApi.restartService());
+    else if (action === 'stop') void run(() => serviceApi.stopService());
+  };
+
   return (
     <Section
       icon={Server}
@@ -2186,7 +2269,7 @@ function ServiceSection() {
               <button
                 type="button"
                 disabled={processing}
-                onClick={() => void run(() => serviceApi.restartService())}
+                onClick={() => setPendingAction('restart')}
                 className="rounded-lg border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs text-primary transition-opacity hover:opacity-85 disabled:opacity-50"
               >
                 {t('settings.service.restart')}
@@ -2194,7 +2277,7 @@ function ServiceSection() {
               <button
                 type="button"
                 disabled={processing}
-                onClick={() => void run(() => serviceApi.stopService())}
+                onClick={() => setPendingAction('stop')}
                 className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs text-red-400 transition-opacity hover:opacity-85 disabled:opacity-50"
               >
                 {t('settings.service.stop')}
@@ -2216,6 +2299,29 @@ function ServiceSection() {
         <h3 className="text-sm font-medium text-muted-foreground">{t('settings.service.logs')}</h3>
         <TextAreaField value={logs} />
       </div>
+      <ConfirmDialog
+        open={pendingAction !== null}
+        tone="danger"
+        title={
+          pendingAction === 'stop'
+            ? t('settings.service.stopConfirmTitle')
+            : t('settings.service.restartConfirmTitle')
+        }
+        description={t(
+          pendingAction === 'stop'
+            ? 'settings.service.stopConfirmDesc'
+            : 'settings.service.restartConfirmDesc',
+          { port: port ?? '-' },
+        )}
+        confirmLabel={
+          pendingAction === 'stop'
+            ? t('settings.service.stopConfirm')
+            : t('settings.service.restartConfirm')
+        }
+        cancelLabel={t('common.cancel')}
+        onConfirm={handleConfirmAction}
+        onCancel={() => setPendingAction(null)}
+      />
     </Section>
   );
 }

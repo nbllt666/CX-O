@@ -15,6 +15,7 @@ import pytest
 
 from server.core.memory.vector_store import create_vector_store
 from server.core.memory.weaviate_store import WeaviateVectorStore
+from server.core.utils import agent_storage_slug
 
 
 # ---------------------------------------------------------------------- 假对象
@@ -213,12 +214,17 @@ class TestCollectionName:
     @pytest.mark.asyncio
     async def test_agent_prefixed_by_schema(self, fake_weaviate):
         store = WeaviateVectorStore()
-        assert store._collection_name_for_agent("abc123") == "CXOMemory_abc123"
+        assert store._collection_name_for_agent("abc123") == (
+            f"CXOMemory_{agent_storage_slug('abc123')}"
+        )
 
     @pytest.mark.asyncio
     async def test_agent_sanitizes_special_chars(self, fake_weaviate):
         store = WeaviateVectorStore()
-        assert store._collection_name_for_agent("a-b/c d") == "CXOMemory_a_b_c_d"
+        name = store._collection_name_for_agent("a-b/c d")
+        assert name.startswith("CXOMemory_a_b_c_d_")
+        # 旧规则会把 a-b/c d 与 a_b_c_d 塌缩成同一 collection
+        assert name != store._collection_name_for_agent("a_b_c_d")
 
 
 # ------------------------------------------------------------------ 初始化
@@ -290,8 +296,9 @@ class TestVectorIO:
         ok = await store.add_memory_vector(1, "hello", [0.1, 0.2],
                                            {"type": "long_term", "agent_id": "wx"}, agent_id="wx")
         assert ok is True
-        assert "CXOMemory_wx" in registry
-        assert registry["CXOMemory_wx"].objects[0].properties["content"] == "hello"
+        collection_name = store._collection_name_for_agent("wx")
+        assert collection_name in registry
+        assert registry[collection_name].objects[0].properties["content"] == "hello"
 
     @pytest.mark.asyncio
     async def test_get_vector_by_id_unpacks_named_vector(self, fake_weaviate):
@@ -346,9 +353,10 @@ class TestLifecycle:
         _, registry = fake_weaviate
         store = WeaviateVectorStore()
         store.ensure_agent_collection("wx")
-        assert "CXOMemory_wx" in registry
+        collection_name = store._collection_name_for_agent("wx")
+        assert collection_name in registry
         assert store.delete_agent_collection("wx") is True
-        assert "CXOMemory_wx" not in registry
+        assert collection_name not in registry
 
     @pytest.mark.asyncio
     async def test_get_collection_info_count(self, fake_weaviate):

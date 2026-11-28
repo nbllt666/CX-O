@@ -199,6 +199,18 @@ async def lifespan(app: FastAPI):
 
     services.async_memory_manager = await init_service("异步记忆管理器", _init_async_memory_manager, logger_=lifespan_logger)
 
+    # 记忆→图谱同步接线：配置 graph.enabled=True 且显式启用后才生效。
+    # 图数据库/图存储仍按 agent 惰性创建（首次同步时经 dependencies 获取），
+    # 启动阶段不预建 data/graph.db，失败不影响记忆主流程。
+    if services.memory_manager is not None:
+        try:
+            if services.memory_manager.enable_graph_sync():
+                lifespan_logger.info("记忆→图谱同步已接线")
+            else:
+                lifespan_logger.info("记忆→图谱同步未启用（graph.enabled=False）")
+        except Exception:
+            lifespan_logger.warning("记忆→图谱同步接线失败", exc_info=True)
+
     services.context_manager = await init_service(
         "上下文管理器", lambda: ContextManager(db_path=db_config.sessions_db), logger_=lifespan_logger
     )
@@ -218,13 +230,18 @@ async def lifespan(app: FastAPI):
             client = services.model_router.get_client("main")
             if client:
                 return client
-        return LLMFactory.create_client(
-            provider=settings.config.llm.provider,
+        provider = settings.config.llm.provider
+        create_kwargs = dict(
+            provider=provider,
             host=settings.config.llm.host,
             model=settings.config.llm.model,
             temperature=settings.config.llm.temperature,
             max_tokens=settings.config.llm.max_tokens,
         )
+        # 仅 vLLM 客户端感知上下文窗口；Ollama/TRT-LLM 构造函数不接受该参数
+        if provider.lower() == "vllm":
+            create_kwargs["context_window"] = settings.config.llm.context_window
+        return LLMFactory.create_client(**create_kwargs)
 
     services.llm_client = await init_service("LLM客户端", _init_llm_client, logger_=lifespan_logger)
 
@@ -548,14 +565,57 @@ async def lifespan(app: FastAPI):
         if not _is_leader:
             lifespan_logger.info("非 leader worker：跳过 SessionCleanupTask，由 leader worker 承担")
             return None
-        from server.core.session.cleanup import start_session_cleanup
+        from server.core.session.cleanup import (
+            start_context_session_cleanup,
+            start_session_cleanup,
+        )
         from server.core.session.store import get_session_store
 
         await start_session_cleanup(get_session_store())
+        # 主会话库（data/sessions.db）此前完全没有清理入口——上面的任务只覆盖
+        # tuner_sessions.db。这里复用同一游标分批删除策略接入 ContextManager
+        # 拥有的主库：按最后活动时间保留最近 30 天，每日巡检一次，失败只 warning。
+        if services.context_manager is not None:
+            await start_context_session_cleanup(services.context_manager)
         return True
 
     services.session_cleanup_started = await init_service(
         "会话清理任务", _init_session_cleanup, logger_=lifespan_logger
+    )
+
+    # audit_logs 保留期接线：memory 库 audit_logs 全仓只有 INSERT、无 DELETE，
+    # 长期运行无限增长。每日一次按保留天数（默认 90）分批清除旧记录。
+    # 只新增 server/core/retention.py + 此处接线，不改 db_mixin.py 建表侧。
+    async def _init_retention():
+        if not _is_leader:
+            lifespan_logger.info("非 leader worker：跳过 RetentionSweeper，由 leader worker 承担")
+            return None
+        memory_manager = services.memory_manager
+        db_path = getattr(memory_manager, "db_path", None) if memory_manager is not None else None
+        if not db_path:
+            lifespan_logger.info("记忆库未装配，跳过 audit_logs 保留期巡检")
+            return None
+
+        from server.core.retention import (
+            DEFAULT_AUDIT_LOG_RETENTION_DAYS,
+            RetentionSweeper,
+        )
+
+        # config 暂无 audit_logs 保留配置节（新增需同步 public/config_template 契约），
+        # 故有该字段则读取、无则用模块常量兜底。
+        memory_config = getattr(settings.config, "memory", None)
+        retention_days = int(
+            getattr(memory_config, "audit_log_retention_days", DEFAULT_AUDIT_LOG_RETENTION_DAYS)
+        )
+        sweeper = RetentionSweeper(db_path=db_path, audit_retention_days=retention_days)
+        await sweeper.start()
+        lifespan_logger.info(
+            f"audit_logs 保留期巡检已启动 (保留 {retention_days} 天, 周期 {sweeper.interval})"
+        )
+        return sweeper
+
+    services.retention_sweeper = await init_service(
+        "保留期巡检任务", _init_retention, logger_=lifespan_logger
     )
 
     async def _init_cxfc():
@@ -1249,11 +1309,21 @@ async def lifespan(app: FastAPI):
     # 会话清理后台任务对称停止（仅本 worker 启动过才停）
     if getattr(services, "session_cleanup_started", None):
         async def _shutdown_session_cleanup():
-            from server.core.session.cleanup import stop_session_cleanup
+            from server.core.session.cleanup import (
+                stop_context_session_cleanup,
+                stop_session_cleanup,
+            )
 
             await stop_session_cleanup()
+            await stop_context_session_cleanup()
 
         await shutdown_service("会话清理任务", _shutdown_session_cleanup, logger_=lifespan_logger)
+
+    # audit_logs 保留期巡检对称停止
+    if getattr(services, "retention_sweeper", None):
+        await shutdown_service(
+            "保留期巡检任务", services.retention_sweeper.stop, logger_=lifespan_logger
+        )
 
     if services.decay_batch_processor:
         await shutdown_service("批量衰减处理器", services.decay_batch_processor.stop, logger_=lifespan_logger)

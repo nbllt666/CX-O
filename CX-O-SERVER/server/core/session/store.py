@@ -30,6 +30,13 @@ DEFAULT_TUNER_SESSIONS_DB = "data/tuner_sessions.db"
 # 环境覆盖先例对齐 server/core/graph/config.py（裸名 env + 路径归一化）
 TUNER_SESSION_DB_ENV = "TUNER_SESSION_DB"
 
+# last_accessed_at 刷新节流窗口（秒）。
+# 该字段的唯一功能性消费方是长期未访问清理
+# （cleanup.py -> delete_sessions_last_accessed_before，保留期按天计），
+# 60s 粒度对清理判定无影响，但可把高频读路径的写放大压到 0~1 次/分钟，
+# 避免每次 get_session 都开启写事务（rollback journal 下写者会阻塞全部读者）。
+LAST_ACCESSED_UPDATE_INTERVAL_SECONDS = 60
+
 
 def get_tuner_session_db_path() -> str:
     """解析 Tuner 会话库路径。
@@ -56,12 +63,27 @@ class SessionStore:
 
     @contextmanager
     def _get_connection(self):
-        """获取数据库连接的上下文管理器"""
-        conn = sqlite3.connect(self.db_path, timeout=20.0)
-        conn.row_factory = sqlite3.Row
-        # H2 条目5: 开启外键约束，硬删 sessions 父行时级联删除 messages 子行
-        # （本模块自建的 messages 表定义带 ON DELETE CASCADE）
-        conn.execute("PRAGMA foreign_keys=ON")
+        """获取数据库连接的上下文管理器。
+
+        并发基线（对齐 core/context/manager.py:80-85 与 alarm/manager.py）：
+          - ``journal_mode=WAL``：写者不再阻塞读者，消除并发读路径互相阻塞；
+          - ``busy_timeout=30000``：写锁竞争时等待而非立刻抛 database is locked；
+          - ``synchronous=NORMAL``：WAL 下的推荐档位，兼顾耐久性与写吞吐。
+        连接在 PRAGMA 失败与 yield 异常两条路径上都保证关闭，无泄漏。
+        """
+        conn = sqlite3.connect(self.db_path, timeout=30.0)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            conn.execute("PRAGMA busy_timeout=30000")
+            # H2 条目5: 开启外键约束，硬删 sessions 父行时级联删除 messages 子行
+            # （本模块自建的 messages 表定义带 ON DELETE CASCADE）
+            conn.execute("PRAGMA foreign_keys=ON")
+        except Exception:
+            # 初始化失败时先关闭连接再抛出，避免 connect 已成功但 PRAGMA 抛错造成泄漏
+            conn.close()
+            raise
         try:
             yield conn
         finally:
@@ -191,23 +213,47 @@ class SessionStore:
         return session
 
     def get_session(self, session_id: str) -> Optional[Session]:
-        """获取会话"""
+        """获取会话。
+
+        读路径默认不写库：``last_accessed_at`` 的唯一功能性消费方是
+        ``cleanup.py`` 的长期未访问清理（保留期以天计），因此命中时仅在距上次
+        刷新超过 ``LAST_ACCESSED_UPDATE_INTERVAL_SECONDS`` 才写一次
+        （时间窗口节流），日常读取退化为纯 SELECT，不再每次读都开写事务。
+        未命中不产生任何写。
+        """
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM sessions WHERE id = ?", (session_id,))
             row = cursor.fetchone()
 
-            if row:
-                # 写放大修复: 命中即更新 last_accessed_at。原实现调 _update_last_accessed
-                # 另开一个完整连接周期 UPDATE+commit，每读一次多一次连接开销；
-                # 现内联到当前连接同事务提交，读路径收敛为单连接周期。
+            if row is None:
+                return None
+
+            now = datetime.now()
+            if self._should_touch_last_accessed(row["last_accessed_at"], now):
                 cursor.execute(
                     "UPDATE sessions SET last_accessed_at = ? WHERE id = ?",
-                    (datetime.now().isoformat(), session_id),
+                    (now.isoformat(), session_id),
                 )
                 conn.commit()
-                return self._row_to_session(row)
-            return None
+            return self._row_to_session(row)
+
+    @staticmethod
+    def _should_touch_last_accessed(raw_value, now: datetime) -> bool:
+        """判断 ``last_accessed_at`` 是否已超出节流窗口需要刷新。
+
+        解析失败/空值（老库或非 ISO 格式）保守返回 True，只多写一次不会长期漏更新；
+        记录时间在未来（时钟回拨）时返回 False，避免频繁刷新。
+        """
+        if not raw_value:
+            return True
+        try:
+            last = datetime.fromisoformat(str(raw_value))
+        except (TypeError, ValueError):
+            return True
+        if last.tzinfo is not None:
+            now = datetime.now(last.tzinfo)
+        return (now - last).total_seconds() >= LAST_ACCESSED_UPDATE_INTERVAL_SECONDS
 
     def get_sessions(
         self,

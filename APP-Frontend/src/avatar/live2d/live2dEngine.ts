@@ -18,6 +18,7 @@ import type {
   ParameterOverride,
   StageTransform,
 } from '../types';
+import { buildLive2DNativeExpressions } from '../manifest';
 import type { AnimationSettings } from '../../store/settingsStore';
 
 declare global {
@@ -52,10 +53,17 @@ export type Live2DRuntimeState = {
   modelBaseHeight: number;
   currentTransform: StageTransform;
   resolvedBindingCache: Map<string, ResolvedBinding>;
+  /** 模型 model3.json 自带 expression 派生出的情绪绑定（优先于清单默认预设） */
+  nativeExpressions: AvatarExpression[];
   expressionMix: ExpressionLayer[];
   parameterOverrides: ParameterOverride[];
   watermarkVisible: boolean;
   idle: IdleAnimationState;
+  /**
+   * 销毁标记（destroyRuntime 幂等守卫）：首次销毁置 true，重复调用直接返回。
+   * PIXI Application.destroy 不可重入（stage/renderer 已置 null），必须在此拦截。
+   */
+  disposed?: boolean;
 };
 
 type CubismCoreModel = {
@@ -219,7 +227,13 @@ async function resolveBinding(
   if (cached) {
     return cached;
   }
-  const payload = await fetchJson<ExpressionFilePayload>(binding.file);
+  let payload: ExpressionFilePayload = {};
+  try {
+    payload = await fetchJson<ExpressionFilePayload>(binding.file);
+  } catch (error) {
+    // 表情文件缺失/损坏：缓存空参数（等价「无此表情」→ 回落 idle），不打断渲染
+    console.debug('[live2d] 表情文件读取失败，已跳过:', binding.file, error);
+  }
   const resolved: ResolvedBinding = {
     mode: 'file',
     params: (payload.Parameters ?? [])
@@ -278,10 +292,18 @@ async function buildMixedParameters(
   const expressionMap = new Map<string, AvatarExpression>(
     avatar.expressions.map((expressionItem) => [expressionItem.id, expressionItem]),
   );
+  // 模型自带 expression 优先于清单默认参数预设（同键覆盖），别名键一并登记
+  for (const native of runtime.nativeExpressions) {
+    expressionMap.set(native.id, native);
+    for (const alias of native.aliases ?? []) {
+      expressionMap.set(alias, native);
+    }
+  }
 
   for (const layer of expressionMix) {
     const expressionItem = expressionMap.get(layer.key);
     if (!expressionItem) {
+      console.debug('[live2d] 无匹配表情，回落 idle:', layer.key);
       continue;
     }
     await mergeBindingIntoParameters(runtime, nextParams, expressionItem.binding, layer.weight);
@@ -353,6 +375,11 @@ export async function createLive2DRuntime(
 
   const rawSettings = await fetchJson<Record<string, unknown>>(avatar.modelJson);
   const settings = createAugmentedSettings(rawSettings, avatar);
+  const nativeExpressions = buildLive2DNativeExpressions(
+    (rawSettings.FileReferences as { Expressions?: Array<{ Name?: string; File?: string }> } | undefined)
+      ?.Expressions,
+    avatar.modelJson,
+  );
   const model = await Live2DModel.from(settings, {
     autoInteract: false,
   });
@@ -378,6 +405,7 @@ export async function createLive2DRuntime(
     modelBaseHeight,
     currentTransform: avatar.transformDefaults,
     resolvedBindingCache: new Map(),
+    nativeExpressions,
     expressionMix: [],
     parameterOverrides: [],
     watermarkVisible: avatar.watermark?.enabledByDefault ?? false,
@@ -392,6 +420,7 @@ export async function createLive2DRuntime(
       breathFreqJitter: 0,
       breathFreqJitterTimer: 0,
     },
+    disposed: false,
   };
 
   app.ticker.add(() => {
@@ -600,14 +629,35 @@ export function resetRuntimeFocus(runtime: Live2DRuntimeState): void {
   getFocusController(runtime).focus(0, 0);
 }
 
+/**
+ * 销毁运行时并释放全部资源。幂等：重复调用直接返回。
+ *
+ * app.destroy 的释放链（PIXI v8）：
+ * - stage.destroy({children, texture, textureSource}) → Live2DModel.destroy 释放模型贴图
+ *   并调用 internalModel.destroy()（Cubism renderer.release / coreModel.release）
+ * - renderer.destroy(true) → 移除画布上的 webglcontextlost/restored 监听 +
+ *   GlContextSystem.destroy() 内 loseContext() 释放 WebGL 上下文
+ * - TickerPlugin 销毁 ticker（引擎与查看器挂在 ticker 上的回调一并失效）
+ */
 export function destroyRuntime(runtime: Live2DRuntimeState): void {
+  // 幂等守卫：PIXI Application.destroy 不可重入
+  if (runtime.disposed) return;
+  runtime.disposed = true;
+
   runtime.overlayCurrentParams.clear();
   runtime.overlayTargetParams.clear();
   runtime.baselineParams.clear();
   runtime.trackedParamIds.clear();
   runtime.resolvedBindingCache.clear();
+  runtime.nativeExpressions.length = 0;
   runtime.expressionMix.length = 0;
   runtime.parameterOverrides.length = 0;
   runtime.activeParams = null;
-  runtime.app.destroy(true, { children: true, texture: true, textureSource: true });
+
+  try {
+    runtime.app.destroy(true, { children: true, texture: true, textureSource: true });
+  } catch (error) {
+    // 上下文已被浏览器回收时 destroy 链路可能抛错，不阻断后续清理
+    console.warn('[live2d] destroy 失败（已忽略）:', error);
+  }
 }

@@ -440,3 +440,35 @@ def test_list_items_pagination_edges(store):
     assert zero_limit["total"] == 5
     assert zero_limit["limit"] == 0
     assert zero_limit["items"] == []
+
+
+def test_list_items_pagination_pushdown_with_item_type(store):
+    """分页下推回归：SQL 侧 LIMIT/OFFSET + 独立 COUNT(*) 下 total 与页量正确。
+
+    覆盖 created_at 相同（同秒）时 item_id 升序的稳定次序——原 Python 侧
+    "先按 item_id 升序、再按 created_at 逆序稳定排序" 必须与 SQL 的
+    ``ORDER BY created_at DESC, item_id ASC`` 等价。
+    """
+    same_ts = "2026-11-02T00:00:00+00:00"
+    for index in ("b", "a", "c"):
+        store.insert_item(_experience(f"exp-{index}", f"同秒样本 {index}", created_at=same_ts))
+    store.insert_item(
+        _experience("exp-old", "更早样本", created_at="2026-11-01T00:00:00+00:00")
+    )
+    store.upsert_document(_document("doc-1", b"file-1"))
+    store.insert_item(_chunk("chunk-1", "doc-1", "分块内容", 0))
+
+    page = store.list_items(item_type="experience", limit=2, offset=0)
+    assert page["total"] == 4
+    assert page["limit"] == 2
+    assert page["offset"] == 0
+    assert len(page["items"]) == 2
+    # created_at 逆序；同秒内按 item_id 升序
+    assert [row["item_id"] for row in page["items"]] == ["exp-a", "exp-b"]
+
+    page2 = store.list_items(item_type="experience", limit=2, offset=2)
+    assert page2["total"] == 4
+    assert [row["item_id"] for row in page2["items"]] == ["exp-c", "exp-old"]
+
+    # item_type 过滤后 total 只统计过滤后的行数（doc_chunk 不计入）
+    assert store.list_items(item_type="doc_chunk")["total"] == 1

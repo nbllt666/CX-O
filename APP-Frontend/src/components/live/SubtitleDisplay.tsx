@@ -45,6 +45,7 @@ export function SubtitleDisplay({
   const charIndexRef = useRef(0);
   const lastTimeRef = useRef(0);
   const textRef = useRef(text);
+  const prevTextRef = useRef('');
   const clearTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const typingConfigRef = useRef({ typingSpeed, autoClear, clearDelay });
@@ -66,6 +67,7 @@ export function SubtitleDisplay({
       setDisplayedText('');
       setIsTyping(false);
       setIsVisible(false);
+      prevTextRef.current = '';
       return;
     }
 
@@ -74,11 +76,18 @@ export function SubtitleDisplay({
       setDisplayedText('');
       setIsTyping(false);
       setIsVisible(false);
+      prevTextRef.current = '';
       return;
     }
 
-    charIndexRef.current = 0;
-    setDisplayedText('');
+    // 增量续接：新文本是上一次文本的前缀扩展（直播字幕按分片累加）时保留已打字进度继续，
+    // 否则（新一轮/整段替换）从第一个字重打。否则每来一个分片都会把字幕从头重打一遍。
+    const continued = prevTextRef.current.length > 0 && text.startsWith(prevTextRef.current);
+    prevTextRef.current = text;
+    if (!continued) {
+      charIndexRef.current = 0;
+      setDisplayedText('');
+    }
     setIsTyping(true);
     setIsVisible(true);
     lastTimeRef.current = performance.now();

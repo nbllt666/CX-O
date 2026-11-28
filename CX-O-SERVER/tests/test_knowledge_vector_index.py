@@ -2,7 +2,7 @@
 
 覆盖 spec `sync-cxhms-knowledge-base` Task 3 闭合判据：
 1. 未启用（``vector_enabled=False``）或 Weaviate 不可用时全部操作安全降级且不抛异常；
-2. collection 命名：default → ``CXOKnowledge``，其他 agent → ``CXOKnowledge_{safe_id}``；
+2. collection 命名：default → ``CXOKnowledge``，其他 agent → ``CXOKnowledge_{可读前缀}_{sha1[:8]}``；
 3. embedding 适配：优先 ``get_embeddings``；仅有 ``get_embedding`` 时逐条调用；
    失败/全零向量条目跳过且不写零向量；
 4. 非法 agent_id 清洗（``../x`` 不含 ``/``、``.``，数字开头补 ``agent_``）；
@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from server.core.knowledge.vector_index import KnowledgeVectorIndex
+from server.core.utils import agent_storage_slug
 
 
 # --------------------------------------------------------------------------- #
@@ -192,17 +193,20 @@ async def test_unavailable_weaviate_degrades_without_raising(monkeypatch):
 
 
 def test_collection_naming_default_and_agent():
-    """default 不加后缀；普通 agent 使用 ``{prefix}_{safe_id}``。"""
+    """default 不加后缀；普通 agent 使用 ``{prefix}_{可读前缀}_{sha1[:8]}``。"""
     index = KnowledgeVectorIndex({})
 
     assert index.collection_prefix == "CXOKnowledge"
     assert index._safe_agent_id("default") == ""
     assert index._collection_name("default") == "CXOKnowledge"
-    assert index._collection_name("agent_123") == "CXOKnowledge_agent_123"
+    assert index._collection_name("agent_123") == (
+        f"CXOKnowledge_{agent_storage_slug('agent_123')}"
+    )
+    assert index._collection_name("agent_123").startswith("CXOKnowledge_agent_123_")
 
     custom = KnowledgeVectorIndex({"collection_prefix": "MyKB"})
     assert custom._collection_name("default") == "MyKB"
-    assert custom._collection_name("agent_123") == "MyKB_agent_123"
+    assert custom._collection_name("agent_123") == f"MyKB_{agent_storage_slug('agent_123')}"
 
 
 # --------------------------------------------------------------------------- #
@@ -275,7 +279,7 @@ async def test_upsert_uses_per_item_embedding_without_zero_vectors():
     ]
 
     written = await index.upsert("agent_123", items)
-    collection = index._client.collections.get("CXOKnowledge_agent_123")
+    collection = index._client.collections.get(index._collection_name("agent_123"))
 
     assert written == 1
     assert embedding.calls == ["好内容", "坏内容"]
@@ -307,7 +311,7 @@ async def test_upsert_returns_zero_when_embedding_model_missing():
     written = await index.upsert("agent", [{"item_id": "i1", "content": "内容"}])
 
     assert written == 0
-    collection = index._client.collections.get("CXOKnowledge_agent")
+    collection = index._client.collections.get(index._collection_name("agent"))
     assert collection.inserted == []
 
 
@@ -317,17 +321,20 @@ async def test_upsert_returns_zero_when_embedding_model_missing():
 
 
 def test_illegal_agent_id_is_sanitized():
-    """非法字符替换为下划线，且不以字母/下划线开头时补 agent_ 前缀。"""
+    """非法字符替换为下划线、数字开头补 agent_ 前缀，并追加 sha1 短哈希。"""
     index = KnowledgeVectorIndex({})
 
     safe = index._safe_agent_id("../x")
     assert "/" not in safe
     assert "." not in safe
+    assert safe.startswith("___x_")
 
     digit_leading = index._safe_agent_id("123abc")
     assert digit_leading.startswith("agent_")
 
     assert index._collection_name("../x") == f"CXOKnowledge_{safe}"
+    # 旧规则塌缩点不再撞名
+    assert index._collection_name("a-b") != index._collection_name("a_b")
 
 
 # --------------------------------------------------------------------------- #
@@ -341,7 +348,7 @@ async def test_search_normalizes_distance_to_score():
     index = KnowledgeVectorIndex({})
     _attach_fake_client(index)
     index.embedding_model = _SingleEmbedding()
-    collection = index._client.collections.get("CXOKnowledge_agent_123")
+    collection = index._client.collections.get(index._collection_name("agent_123"))
     collection.fetch_result = SimpleNamespace(
         objects=[
             SimpleNamespace(
@@ -403,7 +410,7 @@ async def test_delete_counts_removed_objects():
     """delete 按 item_id 匹配删除并返回删除数量。"""
     index = KnowledgeVectorIndex({})
     client = _attach_fake_client(index)
-    collection = client.collections.get("CXOKnowledge_agent_123")
+    collection = client.collections.get(index._collection_name("agent_123"))
     collection.fetch_result = SimpleNamespace(
         objects=[SimpleNamespace(uuid="u1"), SimpleNamespace(uuid="u2")]
     )
@@ -415,11 +422,15 @@ async def test_delete_counts_removed_objects():
 
 
 def test_delete_agent_collection_idempotent():
-    """collection 删除幂等：存在则删除返回 True，不存在也返回 True。"""
+    """collection 删除幂等：新落点与旧落点两个名字都删，不存在也返回 True。"""
     index = KnowledgeVectorIndex({})
     client = _attach_fake_client(index, exists=True)
     assert index.delete_agent_collection("agent_123") is True
-    assert client.collections.deleted == ["CXOKnowledge_agent_123"]
+    # 删除必须覆盖新落点与旧落点两个名字，否则存量 collection 会残留
+    assert client.collections.deleted == index._collection_names_for_cleanup(
+        "agent_123"
+    )
+    assert len(client.collections.deleted) == 2
 
     client_missing = _attach_fake_client(index, exists=False)
     assert index.delete_agent_collection("agent_123") is True

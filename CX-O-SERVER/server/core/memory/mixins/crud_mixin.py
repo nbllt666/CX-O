@@ -169,9 +169,13 @@ class _MemoryCRUDMixin:
 
             if self._graph_enabled:
                 try:
-                    self._sync_to_graph(memory_id, content, tags=tags, metadata=metadata)
-                except Exception as graph_e:
-                    logger.warning(f"图同步失败，不影响主操作: memory_id={memory_id}, error={graph_e}")
+                    self._sync_to_graph(
+                        memory_id, content, tags=tags, metadata=metadata, agent_id=agent_id
+                    )
+                except Exception:
+                    logger.warning(
+                        f"图同步失败，不影响主操作: memory_id={memory_id}", exc_info=True
+                    )
 
             return memory_id
         except Exception as e:
@@ -300,6 +304,13 @@ class _MemoryCRUDMixin:
             rows = cursor.fetchall()
             return [self._row_to_memory(row) for row in rows]
         except Exception as e:
+            if "no such table" in str(e):
+                # 新建角色尚未写入过记忆时按需建表，避免搜索阶段反复报错
+                try:
+                    self._ensure_agent_table(workspace_id)
+                except Exception:  # noqa: BLE001
+                    logger.warning(f"按需创建记忆表失败: {workspace_id}")
+                return []
             logger.error(f"搜索记忆失败: {e}", exc_info=True)
             return []
 
@@ -439,10 +450,11 @@ class _MemoryCRUDMixin:
 
             if success and self._graph_enabled:
                 try:
-                    self._update_graph_on_delete(memory_id)
-                except Exception as graph_e:
+                    self._update_graph_on_delete(memory_id, agent_id=agent_id)
+                except Exception:
                     logger.warning(
-                        f"图数据库更新失败，不影响主操作: memory_id={memory_id}, error={graph_e}"
+                        f"图数据库更新失败，不影响主操作: memory_id={memory_id}",
+                        exc_info=True,
                     )
 
             return success

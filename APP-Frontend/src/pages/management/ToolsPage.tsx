@@ -9,7 +9,7 @@
  *
  * 数据全部来自 toolsApi（getTools / getToolsStats / testTool / updateTool / deleteTool）。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CheckCircle2,
@@ -56,6 +56,8 @@ function paramSummary(parameters?: Record<string, unknown>): string {
 /** 测试调用弹窗 */
 function TestToolModal(props: { tool: Tool; onClose: () => void }) {
   const { t } = useTranslation();
+  // label/控件关联 id：点击「参数」标签可聚焦参数文本域
+  const paramsFieldId = useId();
   const [paramsText, setParamsText] = useState('{}');
   const [isRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<string | null>(null);
@@ -112,10 +114,14 @@ function TestToolModal(props: { tool: Tool; onClose: () => void }) {
         )}
 
         <div>
-          <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+          <label
+            htmlFor={paramsFieldId}
+            className="mb-1.5 block text-xs font-medium text-muted-foreground"
+          >
             {t('management.tools.paramsLabel')}
           </label>
           <textarea
+            id={paramsFieldId}
             value={paramsText}
             onChange={(e) => setParamsText(e.target.value)}
             rows={5}

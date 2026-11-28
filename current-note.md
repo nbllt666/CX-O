@@ -1395,3 +1395,165 @@
 - GN-004 T3（`c6b61e03-2d03-4e3c-b8e7-910656771a6c`）：首轮阻断（B1 锚点自相矛盾、B2 变更文档未收尾、B3 缺 typecheck/lint 日志、B4 technical.md 旧端点）→ 修复 → 复审警示放行（W-a~W-d 已修：gate_summary 表述、smoke 登记、Task 10/11 勾选、变更文档 related_files/note）。
 - 验证数字：后端 5592 passed / 0 failed；前端 99 文件 846 passed；typecheck 0；lint 0；契约 `--full` PASS；E2E 探针 PASS。
 
+---
+
+## 2026-11-28 双卡加压 + max_tokens 上限修复
+
+### (1) 工程过程
+
+- 双卡临时栈（simx-*）：GPU0 vLLM 16k/24 并发，GPU1 CosyVoice3 + Nomic Embedding，ASR CPU；加压 3 天 / 12 文本 / 6 语音 / 100 并发 / 500 记忆 / 重启 / 巡检全通过，报告 `SIM_TEST_REPORT.html`。
+- 加压暴露 max_tokens 硬编码 32768：8k 上下文轮出现 3 次 400，已按用户要求改为「跟随 context_window + 32k 工作下限」。
+- 变更文档：`.trae/documents/20261128_模块0_修复max_tokens硬编码上限.md`。
+
+### (2) 交接状态（七字段）
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | 代码 + 测试 + 文档已闭合；临时容器已删除、生产 data/config 已还原 |
+| 为什么 | 魔法数字 32768 既挡住 128k 模型，又让 <32k 模型直接 400 |
+| 已定决策 | 新增 `context_window` 配置（默认 32768），低于 32768 一律抬升并告警（人类要求：32k 为正常工作下限） |
+| 未闭合项 | 无 |
+| 接续入口 | `CX-O-SERVER/server/core/llm/client.py`（`MIN_CONTEXT_WINDOW` / `_normalize_context_window`） |
+| 风险 | 配置了大于模型真实 `--max-model-len` 的窗口仍会 400，需与 vLLM 启动参数对齐 |
+| 回退点 | 还原 client.py / config.py / main.py / model_router.py |
+
+### (3) 最终结果
+
+- 验证：85 passed（llm client/lora/factory）+ 92 passed（config/model_router）；自检确认默认 32768、8k 被抬升、131072 窗口下 max_tokens 跟随。
+- 产出：4 个后端文件 + 1 个测试文件 + 1 份变更文档；`SIM_TEST_REPORT.html` 已更新双卡加压数据。
+
+## 2026-11-28 B1-3 Live2D 表情/动作标签修复
+
+### (1) 工程过程
+
+- 定位根因：`APP-Frontend/src/avatar/manifest.ts` 合成清单 `expressions: []` → 引擎 expressionMap 为空 → 每层 `continue`；`live2dDriver.playAction` 为空实现，故 `[emotion:]` / `[action:]` 全链路静默失效。
+- 按后端 `emotion_parser.SUPPORTED_EMOTIONS`（15）∪ 前端 `tagParser.SUPPORTED_EMOTIONS`（+normal/fearful/disgusted/tender = 19 键）生成默认参数预设；引擎侧叠加「模型原生 expression 同名命中优先」。
+- `playAction` 映射到模型 motion group（别称表 → 标签名直配 → 组名），无匹配组静默跳过 + debug。
+
+### (2) 交接状态（七字段）
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | B1-3 代码 + 单测 + 变更文档回填已闭合 |
+| 为什么 | 合法空默认值是静默失效根源：下游遇空映射只 continue、不报错 |
+| 已定决策 | 回落用 Cubism 标准参数预设（模型无关）；模型原生 expression 优先；neutral/normal 参数为空即回落 idle |
+| 未闭合项 | 真实 Live2D 模型端到端渲染未验证（`public/models/` 仅 CX-OPEN.vrm，且 public/ 禁写） |
+| 接续入口 | `APP-Frontend/src/avatar/manifest.test.ts`（11 用例）；`npx vitest run src/avatar` |
+| 风险 | 模型缺对应参数时表情幅度偏弱（setParameterValueById 空操作）；引擎仅 cubism4，Cubism2 模型不适用 |
+| 回退点 | 还原 manifest.ts / live2dEngine.ts / live2dMotion.ts / live2dDriver.ts 并删除 manifest.test.ts |
+
+### (3) 最终结果
+
+- 验证：`npx tsc --noEmit` 退出码 0；`npx vitest run src/avatar` → 13 文件 / 127 用例全通过（新增 11 条）。
+- 产出：4 个前端文件改动 + 1 个新测试文件；变更文档 `.trae/documents/20261128_模块0_大规模审查问题修复.md` 第五章 B1-3 已回填。
+
+## 2026-11-28 ModelStation 目录缺失的启动器/CI 假失败修复
+
+### (1) 工程过程
+
+- 确认 `CXO-ModelStation/` 已由提交 `0cc07d8` 物理删除，但 `tools/service_processes.py`、`.github/workflows/ci.yml`、`README.md` 仍按目录存在编码。
+- 启动器：新增 `OPTIONAL_SERVICES = frozenset({"model"})`，`start_service` 在 `start.bat` 缺失且服务可选时打印跳过提示并返回 `True`（退出码 0）；必需服务仍 `raise FileNotFoundError`。`SERVICES` 中 `model` 条目保留，历史 manifest 仍可被 `stop_services` 清理。
+- CI：`test-modelstation` job 增加 `if: hashFiles('CXO-ModelStation/**') != ''`，目录恢复后自动生效；其余 6 个 job 未动。
+- 文档：`README.md` 四处修正（一键启动跳过提示 / 手动第 3 步 / 桌面打包命令 / 项目结构标注「目录当前缺失」）；`docker/README.md` 第 86 行已注明缺失，未改。
+
+### (2) 交接状态（七字段）
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | 代码 + CI + README + 变更文档已闭合 |
+| 为什么 | 缺失目录被 `except OSError` 吞成通用失败，长期掩盖真实故障；CI 每次必红 |
+| 已定决策 | 保留服务注册（只为 stop 侧清理历史记录），仅把「目录缺失」从失败降级为跳过提示 |
+| 未闭合项 | 无（`CXO-ModelStation` 目录本身仍未恢复，属 AGENTS.md §4.1 已登记阻塞） |
+| 接续入口 | `tools/service_processes.py::start_service`（可选分支）、`.github/workflows/ci.yml::test-modelstation.if` |
+| 风险 | 目录存在但 `start.bat` 损坏时仍走原 `not ready` + 退出码 1，不会被静默跳过 |
+| 回退点 | 删除 `OPTIONAL_SERVICES` 与可选分支、删除 job 的 `if` 行、还原 README 四处括注 |
+
+### (3) 最终结果
+
+- 验证：`import tools.service_processes` 通过；`start_service("model", ROOT)` → `True` 且打印 `model: CXO-ModelStation not shipped with this repository; skipped (port 8300)`；`main()` 以 `start model` 调用退出码 `0`；空 root 下 `server` 仍 `FileNotFoundError`、`stop_services` 返回 `True`；`yaml.safe_load(ci.yml)` 合法（7 job，`if` 值正确）；`pytest tests/test_tools/test_service_processes.py -q` → 12 passed。
+- 产出：`tools/service_processes.py`、`.github/workflows/ci.yml`、`README.md` 三处改动 + 变更文档 `.trae/documents/20261128_模块0_修复ModelStation缺失假失败.md`；临时验证脚本已删除，未创建 `CXO-ModelStation/`，未触碰 `public/` 与鉴权代码。
+
+
+## 2026-11-28 配置路由测试 500 失败修复（test_config_router.py）
+
+### (1) 工程过程
+
+- 复现：`CX-O-SERVER` 下 `pytest tests/test_config_router.py -q` → 11 failed / 22 passed，失败全为 `assert 500 == 200`。
+- 取 traceback：临时复制一份测试把 `raise_server_exceptions=False` 改 True 运行 → `server/core/utils.py:464 get_io_executor` 中 `get_config().executor.io_pool_size` 抛 `AttributeError: 'FakeBox' object has no attribute 'executor'`。
+- 判定为 fixture 过时（`server/config.py:1457 UnifiedConfig.executor` 已新增，测试 FakeSettings 未同步），非路由缺陷；被测代码零改动。
+- 修 fixture + 恢复异常传播（仅 500 用例局部抑制），删除临时调试副本。
+
+### (2) 交接状态（七字段）
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | 测试 fixture 修复已闭合；目标文件 33 passed / 0 failed，回归 473 passed / 0 failed |
+| 为什么 | FakeSettings 缺 `executor` 节，使 `run_io` 路径全部 500；`raise_server_exceptions=False` 又把 traceback 吞掉 |
+| 已定决策 | 只修测试 fixture（补 `executor=FakeBox(io_pool_size=0)`）；不给产品代码加 getattr 兜底 |
+| 未闭合项 | 全仓 25 个测试文件仍有 43 处 `raise_server_exceptions=False`，同类掩盖风险未批量整改 |
+| 接续入口 | `CX-O-SERVER/tests/test_config_router.py`（fixture L67-71、L106-107、test_put_requires_admin L261-266） |
+| 风险 | `get_io_executor()` 是进程级单例，测试内首建即固定池大小（`io_pool_size=0` 走自动取值，与生产默认一致） |
+| 回退点 | `git checkout -- CX-O-SERVER/tests/test_config_router.py` |
+
+### (3) 最终结果
+
+- 修复前 11 failed / 22 passed in 6.62s → 修复后 33 passed in 5.09s；回归 `pytest tests/ -k "config or settings"` 473 passed / 0 failed。
+- 产出：仅 `CX-O-SERVER/tests/test_config_router.py` 变更 + 变更文档 `.trae/documents/20261128_模块0_修复配置路由测试500失败.md`。
+
+
+## 2026-11-28 删除 Agent 知识库旧落点残留修复（模块11）
+
+### (1) 工程过程
+
+- 复现：`CX-O-SERVER` 下 `pytest tests/test_knowledge_agent_isolation.py -q` → 5 passed，原报错未再出现（测试先前已被改为只断言新落点），但代码侧确认残留：删除链路只按新后缀拼 db/目录，旧落点永不清理。
+- 定位：`server/api/routers/agents.py::_cleanup_agent_knowledge` 只用 `safe_agent_id`（新 slug），未枚举 `legacy_safe_agent_id`（旧 slug）；`vector_index.py::delete_agent_collection` 只删解析出的单个 collection 名。
+- 修复：双落点枚举清理 + 旧落点归属校验（只读查 `knowledge_documents`/`knowledge_items` 的 `DISTINCT agent_id`）+ collection 删新名与旧名。
+
+### (2) 交接状态（七字段）
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | 修复闭合：`tests/test_knowledge_agent_isolation.py` 6 passed；`tests/ -k knowledge` 169 passed / 0 failed；`tests/ -k agent` 402 passed / 0 failed |
+| 为什么 | 落点命名改造后删除侧仍用单侧命名解析，存量旧落点 db/目录/collection 永久残留 |
+| 已定决策 | 旧落点不无条件删：知识库无归属元数据，以库内记录 `agent_id` 全等于当前 agent 为清理前置，否则保留 + warning；目录无 db 亦保留。collection 旧名跟随同一判定（`include_legacy`），清理链路不再走 `close_agent`（改为 `remove_manager` 只关不删），删除入口唯一 |
+| 未闭合项 | 旧落点只剩文件目录（db 已被手工删除）时按「无法确认归属」保留，属已知取舍，需人工判断时可手工清理 |
+| 接续入口 | `CX-O-SERVER/server/api/routers/agents.py::_cleanup_agent_knowledge` / `_legacy_knowledge_land_owned_by`；`server/core/knowledge/vector_index.py::_collection_names_for_cleanup` |
+| 风险 | 旧规则后缀塌缩（`a-b`/`a_b` 同名）场景下，只要库内记录含他人 agent 即保留，避免误删 |
+| 回退点 | `git checkout -- CX-O-SERVER/server/api/routers/agents.py CX-O-SERVER/server/core/knowledge/vector_index.py CX-O-SERVER/tests/test_knowledge_agent_isolation.py CX-O-SERVER/tests/test_knowledge_vector_index.py` |
+
+### (3) 最终结果
+
+- 验证：`pytest tests/test_knowledge_agent_isolation.py -q` → 6 passed；`pytest tests/ -k "knowledge" -q` → 169 passed / 0 failed；`pytest tests/ -k "agent" -q` → 402 passed / 0 failed。
+- 产出：2 源文件（agents.py / vector_index.py）+ 2 测试文件变更，变更文档 `.trae/documents/20261128_模块11_修复删除agent旧落点残留.md`；`public/` 与鉴权零改动，未删除 `data/` 下真实数据。
+
+---
+
+## 2026-11-28 大规模审查问题修复（非安全类，19 项）
+
+### (1) 工程过程
+
+1. 审查：30 个并行只读审查 agent 覆盖后端架构/API/WS/记忆/LLM/自治/知识库/语音、前端架构/契约/实时链路/UI/测试、三个独立服务、安全、持久化、工程化、文档、隐私、运行时、技术债。主线程独立复核 8 项关键结论并实跑测试确认。
+2. 留痕：`20261128_模块0_大规模审查问题修复.md`（总纲）+ 10 份分项文档写入 `.trae/documents/`。
+3. 修复：分四批，每批 ≤5 个并行 subagent，批次内文件互不重叠。
+   - B1 功能失效：WS action 注册表统一、OBS 字幕累计、Live2D 表情动作、OBS 形象源口型、记忆图谱联动。
+   - B2 数据一致性：per-agent 落点哈希化、多模态管线单例、SessionStore WAL、ACP 原子写与坏档闸门、三项保留策略。
+   - B3 前端体验：WS 退避重连、VRM 资源释放、危险操作二次确认、文本可选中与 label、i18n 与冗余依赖。
+   - B4 交付可信度：ModelStation 可选化与 CI 条件化、11 个失败测试修复、dockerignore 入库与日志轮转、知识库旧落点双清理。
+
+### (2) 交接状态（七字段）
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | 19 项修复全部完成并验证；后端全量 5642 passed / 0 failed；前端 tsc EXIT 0 + vitest 105 文件/911 用例全绿 + vite build EXIT 0 |
+| 为什么 | 用户指令「修复除了安全类以外的」，范围限定为功能失效/数据一致性/容量上限/前端体验/交付可信度五类，全部安全类问题按指令未处理 |
+| 已定决策 | ① public/ 零改动（受保护，需人类显式授权）；② per-agent 改哈希后缀但保留旧落点回退，不迁移不删除存量数据；③ WS 只统一注册表，29 个无 handler 的 action 改为启动期 warning 不阻断；④ ModelStation 改为可选服务而非删除文档描述；⑤ 知识库旧落点清理加归属校验，无法判定归属时保留 |
+| 未闭合项 | ① 29 个 action 仍无 handler；② 63 处 label 未关联；③ 43 处 `raise_server_exceptions=False` 仍会掩盖 500；④ Live2D 真机/OBS 实机观感需人工确认；⑤ 安全类问题（鉴权、密钥回显、Origin null、生物特征入库、工具投毒、提示词注入）全部未处理 |
+| 接续入口 | 先看总纲 `20261128_模块0_大规模审查问题修复.md` 第六章；再按域看分项文档；安全类修复应从 NekoAdapter 控制面与控制面鉴权开始 |
+| 请示追踪 | 无悬空请示（用户指令明确，执行中未产生需裁决分叉） |
+| 审查状态 | 未执行 GN-004（本会话为单 agent 连续执行，未拉起独立审查；交付前建议补一次） |
+
+### (3) 最终结果
+
+- 验证结论：`pytest tests/`（CX-O-SERVER）→ **5642 passed / 0 failed / 4 warnings，302.94s**；`npx tsc --noEmit` → EXIT 0；`npx vitest run` → 105 files / 911 tests passed；`npx vite build` → EXIT 0；`import server.main` → OK 3.33s；WS 自检 `已注册 34 / 声明 63 / 签名错位 0`；`git status --short public/` → 空。
+- 产出物清单：100 个文件改动（+4388 / −1056），14 个新增文件（含 2 个新模块 `core/retention.py`、`ui-v2/confirm-dialog.tsx`），11 份变更文档。
+- 需人类执行：`git add .dockerignore`；`git rm --cached round6_fe_vitest_final.json round7_fe_vitest_final.json round7_fe_vitest_final2.json round8_fe_vitest_base.json round8_g4_vitest.json round11_fe_vitest_final.json`。

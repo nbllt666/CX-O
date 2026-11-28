@@ -372,6 +372,60 @@ class ContextManager:
         conn.commit()
         return count
 
+    def delete_sessions_before(self, cutoff: datetime, page_size: int = 500) -> int:
+        """硬删"最后活动时间"早于 cutoff 的会话及其关联消息（固定谓词游标分批）。
+
+        保留期依据：本库 sessions 表无 last_accessed_at 列（该列只存在于
+        ``data/tuner_sessions.db`` 的 13 列 schema），故取“最后活动时间”
+        = ``COALESCE(updated_at, created_at)``——updated_at 在每次
+        ``add_message`` / ``update_session`` 时刷新，是可得的最强活动信号；
+        意外为 NULL 时回落到 created_at。用 created_at 单独判定会误删
+        “创建很早但仍在活跃对话”的会话。
+
+        分批策略复用 ``SessionStore.delete_sessions_last_accessed_before`` 的
+        固定谓词游标法：在已持锁连接上反复取 ``LIMIT page_size`` 的 id 批，
+        已删行不影响剩余集合对同一谓词的匹配性，天然无分页漂移。
+        本库 messages 表 FK 未声明 ON DELETE CASCADE，故显式先删子行。
+
+        Args:
+            cutoff: 截止时间（最后活动时间严格早于该时间的会话被删除）。
+            page_size: 单批大小（默认 500）。
+
+        Returns:
+            删除的会话数量。
+        """
+        batch = max(1, int(page_size))
+        # 与写入侧 datetime.now().isoformat() 的 'T' 分隔格式对齐，保证字符串
+        # 比较等价于时间比较（旧行若为 CURRENT_TIMESTAMP 的空格格式只在同一
+        # 天内的亚秒级边界上有偏差，保留期以天为粒度，不影响判定）。
+        cutoff_iso = cutoff.isoformat()
+        total = 0
+
+        conn = self._get_connection()
+        cursor = conn.cursor()
+        while True:
+            cursor.execute(
+                """
+                SELECT id FROM sessions
+                WHERE COALESCE(updated_at, created_at) < ?
+                LIMIT ?
+                """,
+                (cutoff_iso, batch),
+            )
+            rows = cursor.fetchall()
+            if not rows:
+                break
+            ids = [row["id"] for row in rows]
+            placeholders = ",".join("?" * len(ids))
+            cursor.execute(f"DELETE FROM messages WHERE session_id IN ({placeholders})", ids)
+            cursor.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", ids)
+            total += len(ids)
+            if len(rows) < batch:
+                break
+        conn.commit()
+
+        return total
+
     def add_message(
         self,
         session_id: str,

@@ -5,14 +5,17 @@ import i18n from '../../i18n';
 
 /**
  * SubtitleSourcePage 冒烟 + 事件驱动测试（SubTask 8.2，OBS 字幕源）：
- * useLiveWebSocket 打桩捕获 onStreamContent，校验字幕流链路复用与占位态。
+ * useLiveWebSocket 打桩捕获 onStreamContent，校验字幕流链路复用、占位态，
+ * 以及增量分片累加 / 终稿校准 / 新一轮重置（后端只推 delta，不是累计全文）。
  */
+type StreamHandler = (c: string, meta?: { final: boolean }) => void;
+
 const liveWs = vi.hoisted(() => ({
-  onStreamContent: undefined as ((c: string) => void) | undefined,
+  onStreamContent: undefined as StreamHandler | undefined,
 }));
 
 vi.mock('@/hooks/useLiveWebSocket', () => ({
-  useLiveWebSocket: (options: { onStreamContent?: (c: string) => void }) => {
+  useLiveWebSocket: (options: { onStreamContent?: StreamHandler }) => {
     liveWs.onStreamContent = options.onStreamContent;
     return {
       isConnected: true,
@@ -63,5 +66,40 @@ describe('SubtitleSourcePage 字幕源页', () => {
     // 打字机完成：完整字幕可见；占位提示消失
     expect(screen.queryByText(/等待 AI 回复字幕/)).not.toBeInTheDocument();
     expect(screen.getByText('这是一段 AI 回复字幕')).toBeInTheDocument();
+  });
+
+  it('同轮多个增量分片累加为完整文本（不覆盖、不只剩最后一片）', () => {
+    render(<SubtitleSourcePage />);
+
+    act(() => {
+      liveWs.onStreamContent?.('你好，', { final: false });
+    });
+    act(() => {
+      liveWs.onStreamContent?.('世界', { final: false });
+    });
+
+    expect(screen.getByText('你好，世界')).toBeInTheDocument();
+    // 最后一个分片不能单独出现（旧实现按分片替换会只剩「世界」）
+    expect(screen.queryByText('世界')).not.toBeInTheDocument();
+  });
+
+  it('上一轮终稿后再来分片时重置，不拼接上一轮文本', () => {
+    render(<SubtitleSourcePage />);
+
+    act(() => {
+      liveWs.onStreamContent?.('上一轮', { final: false });
+    });
+    // response 终稿：以全文校准累计结果，并标记本轮结束
+    act(() => {
+      liveWs.onStreamContent?.('上一轮完成', { final: true });
+    });
+    expect(screen.getByText('上一轮完成')).toBeInTheDocument();
+
+    // 新一轮首片：上一轮已结束 → 先重置再累加
+    act(() => {
+      liveWs.onStreamContent?.('新一轮', { final: false });
+    });
+    expect(screen.getByText('新一轮')).toBeInTheDocument();
+    expect(screen.queryByText(/上一轮完成新一轮/)).not.toBeInTheDocument();
   });
 });

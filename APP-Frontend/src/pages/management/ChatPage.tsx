@@ -500,9 +500,10 @@ export default function ChatPage() {
         </div>
       )}
 
-      {/* 消息列表 */}
+      {/* 消息列表（data-selectable：聊天记录可选中复制） */}
       <div
         ref={listRef}
+        data-selectable
         className="glass-panel min-h-0 flex-1 space-y-5 overflow-y-auto p-5"
       >
         {messages.length === 0 ? (

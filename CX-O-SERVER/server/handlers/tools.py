@@ -126,6 +126,6 @@ def register_tools_handlers(manager: "WebSocketManager"):
                 message=str(e)
             ))
 
-    manager.register_handler(ToolsActions.LIST, handle_tools_list)
-    manager.register_handler(ToolsActions.CALL, handle_tools_call)
-    manager.register_handler(ToolsActions.REGISTER, handle_tools_register)
+    manager.register_action_handler(ToolsActions.LIST, handle_tools_list)
+    manager.register_action_handler(ToolsActions.CALL, handle_tools_call)
+    manager.register_action_handler(ToolsActions.REGISTER, handle_tools_register)

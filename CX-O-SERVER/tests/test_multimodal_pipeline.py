@@ -167,7 +167,9 @@ class TestDispatch:
         p._image_worker_impl = SimpleNamespace(
             ocr=lambda ref: ([{"text": "OCR", "bbox": [0, 0, 1, 1]}], 0.9),
             vision=lambda ref: "视觉描述",
-            merge=lambda blocks, v: {"text_content": v, "extra_metadata": {"blocks": blocks}},
+            merge=lambda blocks, v, ocr_confidence=None: {
+                "text_content": v, "extra_metadata": {"blocks": blocks}
+            },
         )
         a = p._dispatch("image", "img.png")
         assert a.type == "image"
@@ -198,7 +200,7 @@ class TestDispatchImageVisionDegrade:
             def vision(self, ref):
                 raise ConnectionError("vLLM 不可达")
 
-            def merge(self, blocks, v):
+            def merge(self, blocks, v, ocr_confidence=None):
                 return {"text_content": "OCR only", "extra_metadata": {"blocks": blocks},
                         "vision_degraded": True, "confidence": 0.7}
 

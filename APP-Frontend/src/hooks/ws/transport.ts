@@ -5,7 +5,7 @@
  * - URL 构造 + WebSocket 实例化
  * - connect/disconnect/reconnect 生命周期
  * - ref 同步 caller-provided 回调（避免 stale closure）
- * - 可选自动重连：none / fixed / exponential backoff
+ * - 可选自动重连：none / fixed / exponential（legacy，无上限）/ backoff（指数退避 + 抖动 + 上限）
  * - send 返回 boolean 让 caller 决定如何处理未连接场景
  *
  * 不负责：
@@ -17,16 +17,75 @@
  * 手动 disconnect 时 null 化 onclose 用于防止自动重连钩子——
  * 原生 ws.close() 不会同步触发 onclose（浏览器在下一个事件循环才触发），
  * 因此 manual disconnect 不会触发 onClose 回调，这是预期行为。
+ *
+ * 重连风暴防护（backoff 策略）：
+ * - 延迟 = min(baseDelay * factor^attempt, maxDelay) 再叠加 ±jitterRatio 抖动，
+ *   抖动后仍以 maxDelay 封顶（上限不被抖动放大）；
+ * - 连续失败达到 maxAttempts 后停止自动重连，置 reconnectExhausted=true 并经 onError
+ *   通道通知一次（不静默），等页面恢复可见 / 网络 online 时再重试；
+ * - 连接成功（onopen）后计数与 exhausted 状态一起复位。
+ * 说明：fixed / exponential 为 legacy 策略，无次数上限（仅保留给单测与历史调用方）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 
 export type WsUrlBuilder = () => string;
 
+/**
+ * 指数退避 + 抖动 + 上限策略。
+ *
+ * attempt 为「第几次重连」（0 起算）：0→baseDelay，1→baseDelay*factor，……
+ * 延迟序列（默认参数）：1000 / 2000 / 4000 / 8000 / 16000 / 30000 / 30000 / 30000，
+ * 每次叠加 ±30% 抖动后仍以 maxDelay 封顶；满 maxAttempts 次后停止自动重连。
+ */
+export interface BackoffReconnectStrategy {
+  strategy: 'backoff';
+  /** 首次重连基础延迟（ms）。默认 1000 */
+  baseDelay?: number;
+  /** 延迟倍率。默认 2 */
+  factor?: number;
+  /** 单次延迟上限（ms，抖动后仍以此封顶）。默认 30000 */
+  maxDelay?: number;
+  /** 抖动比例（±）。默认 0.3 即 ±30% */
+  jitterRatio?: number;
+  /** 连续失败重连次数上限，达到后停止自动重连。默认 8 */
+  maxAttempts?: number;
+  /** 随机源注入（单测确定化用）。默认 Math.random */
+  random?: () => number;
+}
+
 export type ReconnectStrategy =
   | { strategy: 'none' }
   | { strategy: 'fixed'; delay: number }
-  | { strategy: 'exponential'; delays: number[] };
+  | { strategy: 'exponential'; delays: number[] }
+  | BackoffReconnectStrategy;
+
+/** backoff 策略默认参数（两条 WS 连接共用同一套口径） */
+export const DEFAULT_BACKOFF = {
+  baseDelay: 1000,
+  factor: 2,
+  maxDelay: 30000,
+  jitterRatio: 0.3,
+  maxAttempts: 8,
+} as const;
+
+/**
+ * 计算第 attempt 次重连的延迟（ms）。
+ *
+ * 纯函数，供传输层与单测共用：先按倍率增长并以 maxDelay 封顶，
+ * 再叠加 ±jitterRatio 抖动，最终仍 clamp 到 [0, maxDelay]。
+ */
+export function computeBackoffDelay(strategy: BackoffReconnectStrategy, attempt: number): number {
+  const baseDelay = strategy.baseDelay ?? DEFAULT_BACKOFF.baseDelay;
+  const factor = strategy.factor ?? DEFAULT_BACKOFF.factor;
+  const maxDelay = strategy.maxDelay ?? DEFAULT_BACKOFF.maxDelay;
+  const jitterRatio = strategy.jitterRatio ?? DEFAULT_BACKOFF.jitterRatio;
+  const random = strategy.random ?? Math.random;
+
+  const raw = Math.min(baseDelay * Math.pow(factor, Math.max(0, attempt)), maxDelay);
+  const jitter = raw * jitterRatio * (2 * random() - 1);
+  return Math.max(0, Math.min(maxDelay, Math.round(raw + jitter)));
+}
 
 export interface UseWSTransportOptions {
   urlBuilder: WsUrlBuilder;
@@ -43,6 +102,8 @@ export interface UseWSTransportOptions {
 export interface UseWSTransportReturn {
   wsRef: MutableRefObject<WebSocket | null>;
   isConnected: boolean;
+  /** 自动重连已按上限停止（已断开且不再自动恢复，需页面可见/网络 online 或手动 reconnect） */
+  reconnectExhausted: boolean;
   connect: () => void;
   disconnect: () => void;
   reconnect: () => void;
@@ -66,6 +127,11 @@ export function useWSTransport(options: UseWSTransportOptions): UseWSTransportRe
   const reconnectAttemptsRef = useRef(0);
   const isUnmountedRef = useRef(false);
   const [isConnected, setIsConnected] = useState(false);
+  // exhausted 需要 ref 镜像：重连调度与 visibility/online 监听都在闭包里读取，
+  // 只用 state 会读到上一次渲染的陈旧值。
+  const exhaustedRef = useRef(false);
+  const exhaustedNotifiedRef = useRef(false);
+  const [reconnectExhausted, setReconnectExhausted] = useState(false);
 
   const onOpenRef = useRef(onOpen);
   const onCloseRef = useRef(onClose);
@@ -91,15 +157,52 @@ export function useWSTransport(options: UseWSTransportOptions): UseWSTransportRe
     enabledRef.current = enabled;
   });
 
-  const getReconnectDelay = useCallback((): number | null => {
+  /** 进入「自动重连已停止」态：置标志 + 经 onError 通道通知一次（不静默） */
+  const markExhausted = useCallback(() => {
+    exhaustedRef.current = true;
+    setReconnectExhausted(true);
+    if (exhaustedNotifiedRef.current) return;
+    exhaustedNotifiedRef.current = true;
+    console.warn('[WSTransport] auto-reconnect stopped: attempts exhausted');
+    onErrorRef.current?.('WebSocket auto-reconnect stopped after max attempts');
+  }, []);
+
+  /** 复位 exhausted 态（连接成功 / 手动断开 / 手动重连 / 恢复重试时调用） */
+  const clearExhausted = useCallback(() => {
+    exhaustedRef.current = false;
+    exhaustedNotifiedRef.current = false;
+    setReconnectExhausted(false);
+  }, []);
+
+  /**
+   * 计算下一次重连延迟并自增失败计数；返回 null 表示不调度。
+   *
+   * - none：不重连（手动断开语义，不得置 exhausted）
+   * - backoff：达到 maxAttempts 视为耗尽 → 停止调度并暴露「已断开」状态
+   * - fixed / exponential：legacy 行为（无上限）
+   */
+  const nextReconnectDelay = useCallback((): number | null => {
     const r = reconnectRef.current;
     if (r.strategy === 'none') return null;
+
+    const attempt = reconnectAttemptsRef.current;
+
+    if (r.strategy === 'backoff') {
+      const maxAttempts = r.maxAttempts ?? DEFAULT_BACKOFF.maxAttempts;
+      if (attempt >= maxAttempts) {
+        markExhausted();
+        return null;
+      }
+      reconnectAttemptsRef.current = attempt + 1;
+      return computeBackoffDelay(r, attempt);
+    }
+
+    reconnectAttemptsRef.current = attempt + 1;
     if (r.strategy === 'fixed') return r.delay;
     // 防御空数组：r.delays[-1] 会返回 undefined（undefined!==null → ~0ms 重连风暴），回退安全默认
     if (r.delays.length === 0) return 1000;
-    const idx = Math.min(reconnectAttemptsRef.current, r.delays.length - 1);
-    return r.delays[idx];
-  }, []);
+    return r.delays[Math.min(attempt, r.delays.length - 1)];
+  }, [markExhausted]);
 
   const disconnect = useCallback(() => {
     if (reconnectTimeoutRef.current) {
@@ -117,7 +220,10 @@ export function useWSTransport(options: UseWSTransportOptions): UseWSTransportRe
       ws.close();
     }
     setIsConnected(false);
-  }, []);
+    // 手动断开是显式意图：清掉 exhausted 态，避免之后 visibility/online 事件
+    // 把「用户主动断开」误判成「等待恢复」而自动重连。
+    clearExhausted();
+  }, [clearExhausted]);
 
   const connect = useCallback(() => {
     // 防重入：socket 处于 OPEN / CONNECTING / CLOSING 时直接返回。
@@ -145,7 +251,9 @@ export function useWSTransport(options: UseWSTransportOptions): UseWSTransportRe
       ws.onopen = () => {
         if (isUnmountedRef.current || wsRef.current !== ws) return;
         setIsConnected(true);
+        // 连接成功即复位退避阶梯与 exhausted 态：下次断线重新从 baseDelay 起算
         reconnectAttemptsRef.current = 0;
+        clearExhausted();
         onOpenRef.current?.(ws);
       };
 
@@ -160,10 +268,13 @@ export function useWSTransport(options: UseWSTransportOptions): UseWSTransportRe
         setIsConnected(false);
         onCloseRef.current?.();
 
-        const delay = getReconnectDelay();
+        const delay = nextReconnectDelay();
         if (delay !== null) {
-          reconnectAttemptsRef.current++;
-          reconnectTimeoutRef.current = window.setTimeout(connect, delay);
+          reconnectTimeoutRef.current = window.setTimeout(() => {
+            // 定时器已兑现：清空 ref，否则「是否仍有排定重连」判定会永远为 true
+            reconnectTimeoutRef.current = null;
+            connect();
+          }, delay);
         }
       };
 
@@ -182,13 +293,15 @@ export function useWSTransport(options: UseWSTransportOptions): UseWSTransportRe
       // D11: 同步失败路径与 onclose 对齐——状态复位 false，并按既有退避策略
       // 调度重连；否则 urlBuilder 抛异常 / 构造失败会让连接静默死掉不再恢复。
       setIsConnected(false);
-      const delay = getReconnectDelay();
+      const delay = nextReconnectDelay();
       if (delay !== null) {
-        reconnectAttemptsRef.current++;
-        reconnectTimeoutRef.current = window.setTimeout(connect, delay);
+        reconnectTimeoutRef.current = window.setTimeout(() => {
+          reconnectTimeoutRef.current = null;
+          connect();
+        }, delay);
       }
     }
-  }, [getReconnectDelay]);
+  }, [nextReconnectDelay]);
 
   const reconnect = useCallback(() => {
     disconnect();
@@ -200,6 +313,37 @@ export function useWSTransport(options: UseWSTransportOptions): UseWSTransportRe
       void connect();
     }, 50);
   }, [disconnect, connect]);
+
+  /**
+   * 恢复重试：仅当自动重连已耗尽停止、且当前无连接/无排定定时器时立即重试一次。
+   *
+   * 触发源：页面 visibilitychange 恢复可见、网络 online 事件。
+   * 计数一并归零——恢复网络后应重新走完整退避阶梯，而不是「再失败一次就永久放弃」。
+   */
+  const retryAfterExhaustion = useCallback(() => {
+    if (isUnmountedRef.current) return;
+    if (!exhaustedRef.current) return;
+    if (wsRef.current !== null || reconnectTimeoutRef.current !== null) return;
+    clearExhausted();
+    reconnectAttemptsRef.current = 0;
+    connect();
+  }, [clearExhausted, connect]);
+
+  // 断线恢复闸门：自动重连耗尽后不再有定时器，若用户切回页面或网络恢复仍不自愈，
+  // 连接会永久停留在断开态。此处补两次「立即重试一次」的时机。
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') retryAfterExhaustion();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', retryAfterExhaustion);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', retryAfterExhaustion);
+    };
+  }, [retryAfterExhaustion]);
 
   const send = useCallback((data: string | ArrayBuffer): boolean => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -234,6 +378,7 @@ export function useWSTransport(options: UseWSTransportOptions): UseWSTransportRe
   return {
     wsRef,
     isConnected,
+    reconnectExhausted,
     connect,
     disconnect,
     reconnect,

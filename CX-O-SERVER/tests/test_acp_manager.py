@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+import yaml
 
 from server.core.acp.manager import (
     ACPAgentInfo,
@@ -526,3 +527,67 @@ class TestPersistence:
         mgr2 = _make(tmp_path)
         assert await mgr2.get_connection("c1") is not None
         assert await mgr2.get_group("g1") is not None
+
+
+# ================================================================ 原子写 + 坏档保护
+class TestAtomicSaveAndCorruption:
+    @pytest.mark.asyncio
+    async def test_save_is_atomic_and_yaml_readable(self, tmp_path):
+        """正常保存：三份 YAML 可被 yaml 读回，且不残留临时文件。"""
+        mgr = _make(tmp_path)
+        mgr.initialize("local", "本地")
+        await mgr.register_agent(_agent("a1", name="阿a"))
+        await mgr.create_connection(_conn())
+        await mgr.create_group(_group())
+
+        agents = yaml.safe_load((tmp_path / "agents.yaml").read_text(encoding="utf-8"))
+        assert [a["id"] for a in agents["agents"]] == ["a1"]
+        assert agents["agents"][0]["name"] == "阿a"
+        conns = yaml.safe_load((tmp_path / "connections.yaml").read_text(encoding="utf-8"))
+        assert [c["id"] for c in conns["connections"]] == ["c1"]
+        groups = yaml.safe_load((tmp_path / "groups.yaml").read_text(encoding="utf-8"))
+        assert [g["id"] for g in groups["groups"]] == ["g1"]
+
+        # 原子写的临时文件必须被清理（目录里只剩三份数据文件）
+        leftovers = [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+        assert leftovers == []
+
+    @pytest.mark.asyncio
+    async def test_corrupt_yaml_quarantined_and_save_blocked(self, tmp_path):
+        """坏档：加载时隔离、原始字节留痕；未确认修复前写盘被拒绝，不清空原始数据。"""
+        original = b"agents:\n  - id: [unclosed\n"
+        (tmp_path / "agents.yaml").write_bytes(original)
+
+        mgr = _make(tmp_path)
+        assert mgr.load_failed is True
+        backups = list(tmp_path.glob("agents.yaml.corrupt.*"))
+        assert len(backups) == 1
+        assert backups[0].read_bytes() == original  # 原始字节完整可恢复
+        assert not (tmp_path / "agents.yaml").exists()
+
+        # 加载失败后的任意保存都必须被闸门拒绝，不得生成空 agents.yaml
+        await mgr.register_agent(_agent("a1"))
+        assert not (tmp_path / "agents.yaml").exists()
+        assert backups[0].read_bytes() == original
+
+        # 人工确认修复后解除闸门，才允许重新落盘
+        mgr.clear_load_failure()
+        await mgr._save_data()
+        data = yaml.safe_load((tmp_path / "agents.yaml").read_text(encoding="utf-8"))
+        assert [a["id"] for a in data["agents"]] == ["a1"]
+        assert backups[0].read_bytes() == original
+
+    def test_empty_yaml_treated_as_empty_not_corrupt(self, tmp_path):
+        """空文件（yaml 解析为 None）视为合法空集合，不隔离、不触发闸门。"""
+        (tmp_path / "agents.yaml").write_text("", encoding="utf-8")
+        mgr = _make(tmp_path)
+        assert mgr.load_failed is False
+        assert mgr.agents == {}
+        assert list(tmp_path.glob("agents.yaml.corrupt.*")) == []
+
+    def test_non_dict_yaml_quarantined_without_attribute_error(self, tmp_path):
+        """顶层非 dict 的 YAML 不抛 AttributeError，按坏档隔离。"""
+        (tmp_path / "groups.yaml").write_text("- not-a-mapping\n", encoding="utf-8")
+        mgr = _make(tmp_path)
+        assert mgr.load_failed is True
+        assert list(tmp_path.glob("groups.yaml.corrupt.*"))

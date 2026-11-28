@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act, cleanup } from '@testing-library/react';
 
-import { useWSTransport } from './transport';
+import { useWSTransport, computeBackoffDelay, DEFAULT_BACKOFF } from './transport';
 
 const READY_STATE = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 } as const;
 
@@ -60,8 +60,11 @@ function lastInstance(): MockWebSocket {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  // 静态实例数组跨用例累积会让「连接次数」断言失真，逐用例清空
+  MockWebSocket.instances.length = 0;
 });
 
 describe('useWSTransport connect 守卫与 onclose 身份校验（L6）', () => {
@@ -161,5 +164,233 @@ describe('useWSTransport 服务端干净关闭回调语义（M2 底座）', () =
     });
     expect(MockWebSocket.instances.length).toBeGreaterThanOrEqual(2);
     expect(lastInstance()).not.toBe(ws);
+  });
+});
+
+/** random 固定 0.5 → 抖动项恒为 0，延迟等于理论值，便于精确断言阶梯 */
+const NO_JITTER = () => 0.5;
+
+/** 推进到下一次重连并断言「恰好 delay ms 才新建连接」 */
+function expectReconnectAfter(delay: number): void {
+  const before = MockWebSocket.instances.length;
+  act(() => {
+    vi.advanceTimersByTime(delay - 1);
+  });
+  expect(MockWebSocket.instances.length).toBe(before);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(MockWebSocket.instances.length).toBe(before + 1);
+}
+
+/**
+ * 反复「关闭当前连接 + 推进超长时间」驱动退避阶梯跑满。
+ * attempts 次断线后连接数应为 attempts（每轮新建一条）+ 1（初始连接）。
+ */
+function driveReconnectAttempts(times: number): void {
+  for (let i = 0; i < times; i++) {
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    // 覆盖抖动后仍封顶的 maxDelay
+    act(() => {
+      vi.advanceTimersByTime(DEFAULT_BACKOFF.maxDelay + 1000);
+    });
+  }
+}
+
+describe('computeBackoffDelay 指数退避 + 抖动 + 上限', () => {
+  it('抖动为 0 时延迟按 1s/2s/4s/8s/16s 增长，超过上限后恒为 30s', () => {
+    const params = { strategy: 'backoff' as const, random: NO_JITTER };
+    expect([0, 1, 2, 3, 4, 5, 6, 7].map((n) => computeBackoffDelay(params, n))).toEqual([
+      1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000,
+    ]);
+  });
+
+  it('抖动区间为 ±30%，且抖动后仍以 maxDelay 封顶', () => {
+    const low = { strategy: 'backoff' as const, random: () => 0 };
+    const high = { strategy: 'backoff' as const, random: () => 1 };
+    expect(computeBackoffDelay(low, 0)).toBe(700);
+    expect(computeBackoffDelay(high, 0)).toBe(1300);
+    expect(computeBackoffDelay(low, 1)).toBe(1400);
+    expect(computeBackoffDelay(high, 1)).toBe(2600);
+
+    // 上限不被 +30% 抖动放大（30s * 1.3 = 39s 必须被压回 30s）
+    for (let n = 0; n < 12; n++) {
+      expect(computeBackoffDelay(high, n)).toBeLessThanOrEqual(DEFAULT_BACKOFF.maxDelay);
+      expect(computeBackoffDelay(low, n)).toBeLessThanOrEqual(DEFAULT_BACKOFF.maxDelay);
+      expect(computeBackoffDelay(low, n)).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('参数可覆盖：baseDelay / factor / maxDelay / jitterRatio', () => {
+    const params = {
+      strategy: 'backoff' as const,
+      baseDelay: 100,
+      factor: 3,
+      maxDelay: 1000,
+      jitterRatio: 0,
+    };
+    expect([0, 1, 2, 3].map((n) => computeBackoffDelay(params, n))).toEqual([100, 300, 900, 1000]);
+  });
+});
+
+describe('useWSTransport 指数退避重连（backoff）', () => {
+  it('第 1/2/3 次重连延迟递增且每次都要等满延迟才建连', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    renderHook(() =>
+      useWSTransport({
+        urlBuilder: () => 'ws://test/backoff',
+        reconnect: { strategy: 'backoff', random: NO_JITTER },
+      }),
+    );
+    expect(MockWebSocket.instances.length).toBe(1);
+
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    expectReconnectAfter(1000);
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    expectReconnectAfter(2000);
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    expectReconnectAfter(4000);
+  });
+
+  it('连续失败达到上限（8 次）后停止自动重连，并暴露 reconnectExhausted + 经 onError 通知', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const onError = vi.fn();
+    const { result } = renderHook(() =>
+      useWSTransport({
+        urlBuilder: () => 'ws://test/backoff',
+        reconnect: { strategy: 'backoff', random: NO_JITTER },
+        onError,
+      }),
+    );
+
+    // 前 8 次断线各调度一次重连
+    driveReconnectAttempts(DEFAULT_BACKOFF.maxAttempts);
+    expect(MockWebSocket.instances.length).toBe(DEFAULT_BACKOFF.maxAttempts + 1);
+    expect(result.current.reconnectExhausted).toBe(false);
+
+    // 第 9 次断线：计数已到上限 → 不再调度重连
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    act(() => {
+      vi.advanceTimersByTime(DEFAULT_BACKOFF.maxDelay * 3);
+    });
+    expect(MockWebSocket.instances.length).toBe(DEFAULT_BACKOFF.maxAttempts + 1);
+    expect(result.current.reconnectExhausted).toBe(true);
+    expect(result.current.isConnected).toBe(false);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(expect.stringContaining('auto-reconnect stopped'));
+  });
+
+  it('连接成功后计数重置：再次断线仍从 baseDelay 起算', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    renderHook(() =>
+      useWSTransport({
+        urlBuilder: () => 'ws://test/backoff',
+        reconnect: { strategy: 'backoff', random: NO_JITTER },
+      }),
+    );
+
+    // 第 1 次断线 → 1s 后重连，并让新连接建立成功（计数复位）
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    expectReconnectAfter(1000);
+    act(() => {
+      lastInstance().open();
+    });
+
+    // 再次断线：延迟仍是 1s（若未复位会变成 2s）
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    expectReconnectAfter(1000);
+  });
+
+  it('耗尽后页面恢复可见（visibilitychange）立即重试一次并复位状态', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const { result } = renderHook(() =>
+      useWSTransport({
+        urlBuilder: () => 'ws://test/backoff',
+        reconnect: { strategy: 'backoff', random: NO_JITTER },
+      }),
+    );
+
+    driveReconnectAttempts(DEFAULT_BACKOFF.maxAttempts);
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    expect(result.current.reconnectExhausted).toBe(true);
+    const exhaustedCount = MockWebSocket.instances.length;
+
+    expect(document.visibilityState).toBe('visible');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    expect(MockWebSocket.instances.length).toBe(exhaustedCount + 1);
+    expect(result.current.reconnectExhausted).toBe(false);
+  });
+
+  it('耗尽后网络恢复（online）立即重试一次，且重试后重新走完整退避阶梯', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const { result } = renderHook(() =>
+      useWSTransport({
+        urlBuilder: () => 'ws://test/backoff',
+        reconnect: { strategy: 'backoff', random: NO_JITTER },
+      }),
+    );
+
+    driveReconnectAttempts(DEFAULT_BACKOFF.maxAttempts);
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    expect(result.current.reconnectExhausted).toBe(true);
+    const exhaustedCount = MockWebSocket.instances.length;
+
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(MockWebSocket.instances.length).toBe(exhaustedCount + 1);
+
+    // 计数已归零 → 下一次断线重连延迟回到 baseDelay
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    expectReconnectAfter(1000);
+  });
+
+  it('exhausted 状态下若已存在排定重连定时器则不重复建连', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    renderHook(() =>
+      useWSTransport({
+        urlBuilder: () => 'ws://test/backoff',
+        reconnect: { strategy: 'backoff', random: NO_JITTER },
+      }),
+    );
+
+    // 尚未耗尽：断线后有排定定时器，此时 online 事件不应额外建连
+    act(() => {
+      lastInstance().serverClose(1006);
+    });
+    const before = MockWebSocket.instances.length;
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(MockWebSocket.instances.length).toBe(before);
   });
 });

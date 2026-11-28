@@ -63,6 +63,7 @@ vi.mock('@/api/clients/tuner', () => ({
     listAdapters: vi.fn().mockResolvedValue(null),
     trigger: vi.fn().mockRejectedValue(new Error('offline')),
     applyAdapter: vi.fn().mockRejectedValue(new Error('offline')),
+    deleteAdapter: vi.fn().mockResolvedValue({ deleted: true }),
   },
 }));
 
@@ -155,6 +156,103 @@ describe('SettingsPage 五区块', () => {
     // 待后端健康探测完成后展示重启/停止而非启动
     expect(await screen.findByRole('button', { name: '重启' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '停止' })).toBeInTheDocument();
+  });
+
+  it('重启/停止服务：点击按钮不立即调用 API，确认后才调用', async () => {
+    const { serviceApi } = await import('@/api/clients/service');
+    const restart = serviceApi.restartService as ReturnType<typeof vi.fn>;
+    const stop = serviceApi.stopService as ReturnType<typeof vi.fn>;
+    restart.mockClear();
+    stop.mockClear();
+    render(<SettingsPage />);
+
+    // 重启：点击只开确认框，不动 API
+    fireEvent.click(await screen.findByRole('button', { name: '重启' }));
+    expect(restart).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveTextContent('操作对象');
+    fireEvent.click(screen.getByRole('button', { name: '确认重启' }));
+    await waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
+
+    // 停止：同样先确认后调用
+    fireEvent.click(screen.getByRole('button', { name: '停止' }));
+    expect(stop).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '确认停止' }));
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+  });
+
+  it('停止服务：取消确认不调用 API', async () => {
+    const { serviceApi } = await import('@/api/clients/service');
+    const stop = serviceApi.stopService as ReturnType<typeof vi.fn>;
+    stop.mockClear();
+    render(<SettingsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '停止' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(stop).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('清除管理密钥：点击不立即清除，确认后才清除', async () => {
+    localStorage.setItem(STORAGE_KEYS.adminKey, 'local-secret');
+    render(<SettingsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '清除' }));
+    expect(localStorage.getItem(STORAGE_KEYS.adminKey)).toBe('local-secret');
+    expect(screen.getByRole('dialog')).toHaveTextContent('操作对象');
+
+    fireEvent.click(screen.getByRole('button', { name: '确认清除' }));
+    expect(localStorage.getItem(STORAGE_KEYS.adminKey)).toBeNull();
+  });
+
+  it('删除适配器：点击不立即删除，确认后才删除', async () => {
+    const { tunerApi } = await import('@/api/clients/tuner');
+    const getStats = tunerApi.getStats as ReturnType<typeof vi.fn>;
+    const listAdapters = tunerApi.listAdapters as ReturnType<typeof vi.fn>;
+    const deleteAdapter = tunerApi.deleteAdapter as ReturnType<typeof vi.fn>;
+    // 本用例临时把 Tuner 置为在线并给出一个适配器，用例结束后还原降级态
+    getStats.mockResolvedValue({
+      total: 12,
+      source_breakdown: {},
+      positive_ratio: 0.5,
+      negative_ratio: 0.5,
+      anchor_count: 3,
+    });
+    listAdapters.mockResolvedValue([{ id: 'ad-1', name: '直播适配器' }]);
+    deleteAdapter.mockClear();
+
+    try {
+      render(<SettingsPage />);
+      fireEvent.click(await screen.findByRole('button', { name: '删除' }));
+      expect(deleteAdapter).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog')).toHaveTextContent('直播适配器');
+
+      fireEvent.click(screen.getByRole('button', { name: '确认删除' }));
+      await waitFor(() => expect(deleteAdapter).toHaveBeenCalledWith('ad-1'));
+    } finally {
+      getStats.mockResolvedValue(null);
+      listAdapters.mockResolvedValue(null);
+    }
+  });
+
+  it('设置页断开直播客户端：点击不立即调用 API，确认后才调用', async () => {
+    const { healthApi } = await import('@/api/clients/health');
+    const status = healthApi.getLiveClientStatus as ReturnType<typeof vi.fn>;
+    const disconnect = healthApi.disconnectLiveClient as ReturnType<typeof vi.fn>;
+    status.mockResolvedValue({ status: 'connected', connected: true, client_id: 'cli-9' });
+    disconnect.mockClear();
+
+    try {
+      render(<SettingsPage />);
+      fireEvent.click(await screen.findByRole('button', { name: '断开连接' }));
+      expect(disconnect).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog')).toHaveTextContent('cli-9');
+
+      fireEvent.click(screen.getByRole('button', { name: '确认断开' }));
+      await waitFor(() => expect(disconnect).toHaveBeenCalledWith('cli-9'));
+    } finally {
+      // 还原默认桩，避免影响后续用例的「未连接」断言
+      status.mockResolvedValue({ status: 'disconnected', connected: false });
+    }
   });
 
   it('插件区块展示空态提示', async () => {

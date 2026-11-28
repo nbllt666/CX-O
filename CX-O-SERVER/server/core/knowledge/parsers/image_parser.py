@@ -7,6 +7,9 @@
 关键约束（spec「模块导入边界说明」）：
     - `MultimodalPipeline` 必须**函数内懒加载**（`_load_pipeline_class`），
       避免并行开发期顶层导入失败；
+    - 管线实例为**模块级共享单例**（`get_shared_pipeline`，按 config 复用）：
+      每帧新建整条管线会让 PaddleOCR 引擎与 worker 线程随调用次数永久累积，
+      故惰性创建一次并复用；仅当 config 指纹变化时重建，重建前先释放旧执行器；
     - 导入或实例化失败 → `parse_status="failed"` + `KNOWLEDGE_PARSE_FAILED`，
       **禁止回退 Mock、禁止把模拟文本记为 parsed（假闭合）**；
     - vision 不可用（`vision_degraded=True`）仍为 `parsed`，并在 metadata 标记；
@@ -16,8 +19,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 from server.core.knowledge.parsers.base import (
@@ -78,6 +83,98 @@ def _instantiate_pipeline(
             # 假实现 / 旧签名不接受 config 关键字 → 回退无参构造
             return pipeline_class()
     return pipeline_class()
+
+
+# --------------------------------------------------------------------------- #
+# 共享管线单例（按 config 惰性创建一次并复用）
+# --------------------------------------------------------------------------- #
+
+#: 进程内共享管线实例（模块级单例，正常情况下仅此一个）
+_SHARED_PIPELINE: Optional[Any] = None
+#: 共享管线的缓存键 (管线类, config 指纹)；键不一致说明需要重建
+_SHARED_PIPELINE_KEY: Optional[Any] = None
+#: 单例创建/替换锁（并发首次调用时只构造一次）
+_SHARED_PIPELINE_LOCK = threading.Lock()
+
+
+def _config_cache_key(config: Optional[Dict[str, Any]]) -> str:
+    """把 config 转为稳定可哈希的指纹（用于判定共享管线是否需要重建）。
+
+    Args:
+        config: 知识库配置字典（可为空）。
+
+    Returns:
+        排序后的 JSON 字符串；序列化失败时退化为 repr 指纹；空配置返回空串。
+    """
+    if not config:
+        return ""
+    try:
+        return json.dumps(config, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return repr(sorted((str(key), repr(value)) for key, value in config.items()))
+
+
+def _shutdown_pipeline(instance: Any) -> None:
+    """尽力释放旧管线实例（关闭 worker 池，避免线程与 OCR 引擎残留）。
+
+    兼容测试注入的假实现：没有任何释放方法时直接跳过；释放失败仅告警不抛出。
+
+    Args:
+        instance: 待释放的上一个共享管线实例（可为 None）。
+    """
+    if instance is None:
+        return
+    for attr in ("_shutdown_executor", "close"):
+        release = getattr(instance, attr, None)
+        if callable(release):
+            try:
+                release()
+            except Exception as exc:  # noqa: BLE001 - 释放失败不阻断重建
+                logger.warning("旧多模态管线释放失败（%s）: %s", attr, exc)
+            return
+
+
+def get_shared_pipeline(config: Optional[Dict[str, Any]] = None) -> Any:
+    """获取模块级共享 `MultimodalPipeline` 单例（同一 config 下始终为同一对象）。
+
+    每帧图片/视频帧解析若各自新建整条管线，会导致 PaddleOCR 引擎与
+    worker 线程随帧数累积泄漏；因此进程内只保留一个实例并复用。
+    仅当管线类或 config 指纹变化时才重建，重建前先释放旧实例的 executor。
+
+    并发安全：创建/替换在 `_SHARED_PIPELINE_LOCK` 内完成，`preprocess` 本身
+    在共享管线的线程池中调度，可并发调用。
+
+    Args:
+        config: 知识库配置字典（可选，构造时透传给 `MultimodalPipeline`）。
+
+    Returns:
+        可调用 `preprocess(...)` 的管线实例。
+
+    Raises:
+        Exception: 管线类导入失败或实例化失败（由 `parse_image` 统一转 failed）。
+    """
+    global _SHARED_PIPELINE, _SHARED_PIPELINE_KEY
+
+    pipeline_class = _load_pipeline_class()
+    key = (pipeline_class, _config_cache_key(config))
+
+    cached = _SHARED_PIPELINE
+    if cached is not None and _SHARED_PIPELINE_KEY == key:
+        return cached
+
+    with _SHARED_PIPELINE_LOCK:
+        if _SHARED_PIPELINE is not None and _SHARED_PIPELINE_KEY == key:
+            return _SHARED_PIPELINE
+        instance = _instantiate_pipeline(pipeline_class, config)
+        previous = _SHARED_PIPELINE
+        _SHARED_PIPELINE = instance
+        _SHARED_PIPELINE_KEY = key
+
+    # 锁外释放旧实例（config 变化时才走到，避免 shutdown 阻塞创建路径）
+    if previous is not None:
+        logger.info("知识库多模态管线共享实例重建（config 变化），已释放旧实例")
+        _shutdown_pipeline(previous)
+    return instance
 
 
 # --------------------------------------------------------------------------- #
@@ -192,7 +289,8 @@ def parse_image(
         path: 已落盘的图片文件路径。
         filename: 原始文件名（用于 MIME 兜底与清洗）。
         mime: 客户端上报的 MIME。
-        config: 知识库配置（可选）；非空时透传给 `MultimodalPipeline` 构造。
+        config: 知识库配置（可选）；非空时作为共享管线的 config 缓存键，
+            首次调用/配置变化时透传给 `MultimodalPipeline` 构造。
 
     Returns:
         ParseResult：正常（含 vision 降级、空文本）为 `parsed`；
@@ -206,10 +304,9 @@ def parse_image(
         logger.warning("图片文件不存在: %s", path)
         return _failure(path, safe_mime, f"图片文件不存在: {path}")
 
-    # 1. 懒加载 + 实例化（失败禁止 Mock 回退）
+    # 1. 获取共享管线单例（懒加载/复用；失败禁止 Mock 回退）
     try:
-        pipeline_class = _load_pipeline_class()
-        pipeline = _instantiate_pipeline(pipeline_class, config)
+        pipeline = get_shared_pipeline(config)
     except Exception as exc:  # noqa: BLE001 - 导入/实例化失败必须落 failed
         logger.warning("多模态管线不可用（禁止 Mock 回退）: %s", exc)
         return _failure(path, safe_mime, f"多模态管线不可用: {exc}")

@@ -747,6 +747,14 @@ class KnowledgeStore:
         """分页列出未删除条目。
 
         q 非空时复用 `keyword_search` 的命中 id 集合再分页；tags 为子集语义。
+
+        性能（下推）：q 为空且未指定 tags 时，排序与分页全部下推到 SQL
+        （``ORDER BY created_at DESC, item_id ASC LIMIT ? OFFSET ?``），
+        ``total`` 由独立 ``SELECT COUNT(*)`` 得出，不再全表加载后在 Python 侧
+        排序切片。排序语义与原实现保持一致——原实现是"先按 item_id 升序、
+        再按 created_at 逆序稳定排序"，等价于 created_at DESC + item_id ASC。
+        tags 为 JSON 文本、子集语义在 Python 侧判定（_matches_tags），无法
+        安全下推，故指定 tags 时仍走全量取行 + Python 过滤的既有路径。
         """
         page_limit = max(0, int(limit))
         page_offset = max(0, int(offset))
@@ -780,19 +788,37 @@ class KnowledgeStore:
                 for item_id in ordered_ids
                 if item_id in row_map and _matches_tags(row_map[item_id], tag_filter)
             ]
+            total = len(filtered)
+            page = filtered[page_offset:page_offset + page_limit]
         else:
-            sql = "SELECT * FROM knowledge_items WHERE is_deleted = 0"
-            params = []
+            where_sql = "is_deleted = 0"
+            where_params: list = []
             if item_type is not None:
-                sql += " AND item_type = ?"
-                params.append(str(item_type))
-            rows = conn.execute(sql, params).fetchall()
-            filtered = [row for row in rows if _matches_tags(row, tag_filter)]
-            filtered.sort(key=lambda row: str(row["item_id"]))
-            filtered.sort(key=lambda row: str(row["created_at"]), reverse=True)
+                where_sql += " AND item_type = ?"
+                where_params.append(str(item_type))
 
-        total = len(filtered)
-        page = filtered[page_offset:page_offset + page_limit]
+            if tag_filter:
+                # tags 以 JSON 文本存储、子集语义在 Python 侧判定：下推 LIMIT
+                # 会在过滤前截断候选集导致分页错位，故保留全量取行路径。
+                rows = conn.execute(
+                    f"SELECT * FROM knowledge_items WHERE {where_sql}", where_params
+                ).fetchall()
+                filtered = [row for row in rows if _matches_tags(row, tag_filter)]
+                filtered.sort(key=lambda row: str(row["item_id"]))
+                filtered.sort(key=lambda row: str(row["created_at"]), reverse=True)
+                total = len(filtered)
+                page = filtered[page_offset:page_offset + page_limit]
+            else:
+                total = conn.execute(
+                    f"SELECT COUNT(*) AS cnt FROM knowledge_items WHERE {where_sql}",
+                    where_params,
+                ).fetchone()["cnt"]
+                page = conn.execute(
+                    f"SELECT * FROM knowledge_items WHERE {where_sql} "
+                    "ORDER BY created_at DESC, item_id ASC LIMIT ? OFFSET ?",
+                    where_params + [page_limit, page_offset],
+                ).fetchall()
+
         return {
             "items": [KnowledgeItem.from_row(row).to_dict() for row in page],
             "total": total,

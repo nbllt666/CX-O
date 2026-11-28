@@ -37,16 +37,36 @@ function persistLanguage(lng: string): void {
   }
 }
 
+/**
+ * 把当前语言同步到 `<html lang>`。
+ *
+ * index.html 的静态值是 zh-CN，若不在切换语言时改写，读屏软件、浏览器翻译与断词
+ * 会始终按错误语言处理页面（已知缺陷）。这里以 i18n 为唯一真源：初始化后立即写入一次，
+ * 之后由 languageChanged 事件跟随每次切换。无 DOM 环境（SSR/单测）静默跳过。
+ */
+function syncDocumentLang(lng: string): void {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  document.documentElement.lang = lng;
+}
+
+const initialLanguage = readStoredLanguage();
+
+// 先挂监听再 init，确保 init 自身触发的 languageChanged 也被同步
+i18n.on('languageChanged', syncDocumentLang);
+
 void i18n.use(initReactI18next).init({
   resources: {
     'zh-CN': { translation: zhCN },
     'en-US': { translation: enUS },
   },
-  lng: readStoredLanguage(),
+  lng: initialLanguage,
   // 目标语言缺省/异常时回退中文，绝不在未显式选择时切到英文
   fallbackLng: 'zh-CN',
   interpolation: { escapeValue: false },
 });
+
+// i18next 在无异步后端时同步就绪；此处补一次兜底写入，保证首屏 <html lang> 与初始语言一致
+syncDocumentLang(initialLanguage);
 
 export default i18n;
 

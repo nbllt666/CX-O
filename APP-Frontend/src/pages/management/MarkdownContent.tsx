@@ -110,7 +110,8 @@ const components: Components = {
 
 export function MarkdownContent({ content }: { content: string }) {
   return (
-    <div className="space-y-2 text-sm leading-relaxed">
+    // data-selectable：Markdown 正文强制文本可选（globals.css 内容可选区）
+    <div data-selectable className="space-y-2 text-sm leading-relaxed">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {content}
       </ReactMarkdown>

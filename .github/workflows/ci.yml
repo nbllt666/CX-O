@@ -43,6 +43,7 @@ jobs:
       # 由下方 test-vws job 独立安装并运行。
       # CXO-EvalKit / CXO-ModelStation 各自维护 requirements.txt，
       # 由 test-evalkit / test-modelstation job 覆盖（原先 CI 仅覆盖 3 个组件）。
+      # 注：test-modelstation 仅在 CXO-ModelStation 目录存在时运行（该目录当前未随仓库提供）。
 
   test-vws:
     runs-on: windows-latest
@@ -90,6 +91,9 @@ jobs:
         run: python -B -m pytest -q -p no:cacheprovider
 
   test-modelstation:
+    # CXO-ModelStation 目录当前未随仓库提供（提交 0cc07d8 已物理删除），
+    # 此处保留 job 定义以便目录恢复后自动重新生效，避免每次 CI 因目录缺失必红。
+    if: hashFiles('CXO-ModelStation/**') != ''
     runs-on: windows-latest
     timeout-minutes: 20
 

@@ -2,7 +2,7 @@
 
 覆盖闭合判据：
 1. `KnowledgeRegistry.get_manager("default"/"a"/"b")` 返回互不干扰实例，
-   db 路径分别为 `knowledge.db` / `knowledge_a.db` / `knowledge_b.db`；
+   db 路径分别为 `knowledge.db` / `knowledge_a_{hash}.db` / `knowledge_b_{hash}.db`；
 2. `add_experience` 写入后 `list_items` 可见，同内容重复写入 `deduplicated=True`；
 3. `search` 关键词命中（FTS），且无向量时 `last_search_fallback=True`；
 4. `delete_item` 软删除后 `list_items` / `search` 均不可见；
@@ -75,21 +75,26 @@ def test_registry_isolates_managers_per_agent(registry):
     assert registry.get_manager("a") is agent_a  # 懒创建后复用同一实例
 
     assert os.path.basename(default_manager.db_path) == "knowledge.db"
-    assert os.path.basename(agent_a.db_path) == "knowledge_a.db"
-    assert os.path.basename(agent_b.db_path) == "knowledge_b.db"
+    # 新规则：可读前缀 + sha1(agent_id)[:8]，不同 agent 不会再塌缩成同名文件
+    assert os.path.basename(agent_a.db_path) == f"knowledge_{safe_agent_id('a')}.db"
+    assert os.path.basename(agent_b.db_path) == f"knowledge_{safe_agent_id('b')}.db"
+    assert os.path.basename(agent_a.db_path).startswith("knowledge_a_")
+    assert os.path.basename(agent_a.db_path) != os.path.basename(agent_b.db_path)
 
     assert default_manager.is_default is True
     assert agent_a.is_default is False
     assert is_default_agent("default") is True
     assert is_default_agent("a") is False
 
-    # collection 命名：default 用本名，其他 agent 追加清洗后缀
+    # collection 命名：default 用本名，其他 agent 追加碰撞安全后缀
     assert default_manager.vector_index._collection_name("default") == "CXOKnowledge"
-    assert agent_a.vector_index._collection_name("a") == "CXOKnowledge_a"
+    assert agent_a.vector_index._collection_name("a") == f"CXOKnowledge_{safe_agent_id('a')}"
 
-    # agent_id 清洗：非法字符替换，数字开头补前缀
-    assert safe_agent_id("../a b") == "___a_b"
-    assert safe_agent_id("007") == "agent_007"
+    # agent_id 后缀：可读前缀保留，非法字符替换，末尾追加 sha1 短哈希
+    assert safe_agent_id("../a b").startswith("___a_b_")
+    assert safe_agent_id("007").startswith("agent_007_")
+    assert safe_agent_id("007") == safe_agent_id("007")  # 确定性
+    assert safe_agent_id("a-b") != safe_agent_id("a_b")  # 不再串库
 
 
 # --------------------------------------------------------------------------- #

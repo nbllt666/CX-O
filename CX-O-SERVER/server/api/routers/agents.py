@@ -529,13 +529,65 @@ def _cleanup_agent_memory_tables(agent_id: str) -> None:
         logger.warning(f"清理 agent 记忆表失败 (agent_id={agent_id}): {e}")
 
 
+def _legacy_knowledge_land_owned_by(db_path: str, agent_id: str) -> tuple[bool, str]:
+    """校验知识库旧落点是否全部归属指定 agent（旧落点无独立归属元数据）。
+
+    知识库侧没有类似记忆表 `agent_memory_tables` 的归属登记，只能以「旧落点
+    SQLite 库内记录的 `agent_id` 列」作为归属证据；因此仅在以下条件同时成立时
+    才允许清理旧落点：
+
+    - 旧落点数据库文件存在；
+    - 库内 `knowledge_documents` / `knowledge_items` 的 `DISTINCT agent_id`
+      要么为空（无记录），要么全部等于当前 `agent_id`。
+
+    库损坏 / 无法读取 / 存在他人记录 → 返回 ``False``（调用方保留旧落点并 warning），
+    避免旧规则后缀塌缩（`a-b` 与 `a_b` 同名）时误删其他 agent 的数据。
+
+    Args:
+        db_path: 旧落点 SQLite 数据库绝对路径
+        agent_id: 当前待删除的原始 agent 标识
+
+    Returns:
+        ``(可清理?, 说明)``
+    """
+    import sqlite3
+
+    if not os.path.isfile(db_path):
+        return False, "旧落点数据库不存在，无法确认归属"
+    uri = "file:{}?mode=ro".format(str(db_path).replace("\\", "/"))
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            for table in ("knowledge_documents", "knowledge_items"):
+                try:
+                    rows = conn.execute(
+                        f"SELECT DISTINCT agent_id FROM {table}"
+                    ).fetchall()
+                except sqlite3.Error:
+                    continue  # 旧库可能缺表，按「该表无记录」处理
+                owners = {str(row[0]) for row in rows if row and row[0] is not None}
+                foreign = sorted(owners - {str(agent_id)})
+                if foreign:
+                    return False, f"旧落点记录归属其他 agent: {foreign}"
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 - 旧库损坏只保留不删除
+        return False, f"旧落点归属校验失败: {exc}"
+    return True, "旧落点记录全部归属当前 agent"
+
+
 def _cleanup_agent_knowledge(agent_id: str) -> None:
     """清理指定 agent 的独立知识库资源（default 受保护，不清理）。
 
     不依赖 registry / manager 是否存活（重启后删除从未访问过的 agent 亦可清理）：
-    - registry 存在时关闭其已缓存 manager（内部会尝试删除 collection）；
-    - 无论 registry 是否存在、manager 是否被缓存，都独立执行一次 collection 删除；
-    - 无条件删除 per-agent SQLite 数据库（含 -wal/-shm）与文件目录。
+    - registry 存在时关闭其已缓存 manager（只关闭，不删 collection，避免绕过归属判定）；
+    - 无论 registry 是否存在、manager 是否被缓存，都独立执行一次 collection 删除
+      （新落点名 + 旧落点名，旧落点名仅在归属校验通过时删除）；
+    - 新落点无条件删除 SQLite 数据库（含 -wal/-shm）与文件目录；
+    - 旧落点（改造前落点）经归属校验通过后同样删除，校验不通过则保留并 warning，
+      否则存量数据会永久残留。
+
+    幂等：重复调用时不存在的落点直接跳过，不抛 ``FileNotFoundError``。
     """
     import shutil
 
@@ -544,7 +596,11 @@ def _cleanup_agent_knowledge(agent_id: str) -> None:
             load_knowledge_config,
             resolve_project_path,
         )
-        from server.core.knowledge.manager import DEFAULT_AGENT_ID, safe_agent_id
+        from server.core.knowledge.manager import (
+            DEFAULT_AGENT_ID,
+            legacy_safe_agent_id,
+            safe_agent_id,
+        )
         from server.dependencies import _resolve_state
 
         safe = safe_agent_id(agent_id)
@@ -566,53 +622,77 @@ def _cleanup_agent_knowledge(agent_id: str) -> None:
                 )
                 config = None
 
-        # 1. 关闭已缓存管理器（default 保护在 close_agent 内部）
+        # 1. 关闭已缓存管理器——走 remove_manager（关闭但不删 collection），
+        #    让下游「按归属判定后显式删除 collection」成为唯一删除入口；
+        #    旧 registry 无 remove_manager 时回退 close_agent。
         if registry is not None:
             try:
-                registry.close_agent(agent_id)
+                close_cached = getattr(registry, "remove_manager", None) or getattr(
+                    registry, "close_agent"
+                )
+                close_cached(agent_id)
             except Exception as exc:  # noqa: BLE001 - 关闭失败不阻塞后续清理
                 logger.warning(f"关闭 agent 知识库管理器失败 (agent_id={agent_id}): {exc}")
 
-        # 2. 独立删除 per-agent collection——不依赖 manager 是否被缓存
-        if config:
-            try:
-                from server.core.knowledge.vector_index import KnowledgeVectorIndex
-
-                index = KnowledgeVectorIndex(config=config)
-                try:
-                    index.delete_agent_collection(agent_id)
-                finally:
-                    index.close()
-            except Exception as exc:  # noqa: BLE001 - 向量不可用只降级
-                logger.warning(
-                    f"删除 agent 知识库 collection 失败 (agent_id={agent_id}): {exc}"
-                )
-
         if not config:
-            logger.warning(f"知识库配置不可用，跳过 db/文件清理 (agent_id={agent_id})")
+            logger.warning(f"知识库配置不可用，跳过 collection/db/文件清理 (agent_id={agent_id})")
             return
 
-        # 3. 删除 per-agent SQLite 数据库文件（含 WAL/SHM），不依赖 registry 是否存在
+        # 2. 解析待清理落点：新落点无条件 + 旧落点（归属校验通过才清理）
         db_dir = resolve_project_path(str(config.get("db_dir", "data")))
         prefix = str(config.get("db_filename_prefix", "knowledge"))
-        db_path = os.path.join(db_dir, f"{prefix}_{safe}.db")
-        for suffix in ("", "-wal", "-shm"):
-            candidate = f"{db_path}{suffix}"
-            if os.path.exists(candidate):
-                try:
-                    os.remove(candidate)
-                    logger.info(f"已删除 agent 知识库数据库文件: {candidate}")
-                except OSError as exc:
-                    logger.warning(f"删除 agent 知识库数据库文件失败 ({candidate}): {exc}")
-
-        # 4. 删除 per-agent 文件目录
-        files_root = os.path.join(
-            resolve_project_path(str(config.get("files_dir", "data/knowledge_files"))),
-            safe,
+        files_base = resolve_project_path(
+            str(config.get("files_dir", "data/knowledge_files"))
         )
-        if os.path.isdir(files_root):
-            shutil.rmtree(files_root, ignore_errors=True)
-            logger.info(f"已删除 agent 知识库文件目录: {files_root}")
+        lands: list[str] = [safe]
+        legacy_owned = False
+        legacy = legacy_safe_agent_id(agent_id)
+        if legacy not in (DEFAULT_AGENT_ID, safe):
+            legacy_db = os.path.join(db_dir, f"{prefix}_{legacy}.db")
+            legacy_owned, reason = _legacy_knowledge_land_owned_by(legacy_db, agent_id)
+            if legacy_owned:
+                lands.append(legacy)
+                logger.info(f"清理 agent 知识库旧落点 '{legacy}'（{reason}）")
+            else:
+                logger.warning(
+                    f"保留 agent 知识库旧落点 '{legacy}'（{reason}）"
+                    f"(agent_id={agent_id})"
+                )
+
+        # 3. 删除 collection——不依赖 manager 是否被缓存；旧落点名跟随归属判定
+        try:
+            from server.core.knowledge.vector_index import KnowledgeVectorIndex
+
+            index = KnowledgeVectorIndex(config=config)
+            try:
+                index.delete_agent_collection(agent_id, include_legacy=legacy_owned)
+            finally:
+                index.close()
+        except Exception as exc:  # noqa: BLE001 - 向量不可用只降级
+            logger.warning(
+                f"删除 agent 知识库 collection 失败 (agent_id={agent_id}): {exc}"
+            )
+
+        # 4. 删除 db 文件（含 WAL/SHM）与文件目录
+        for slug in lands:
+            # 4.1 删除 per-agent SQLite 数据库文件（含 WAL/SHM），不依赖 registry 是否存在
+            db_path = os.path.join(db_dir, f"{prefix}_{slug}.db")
+            for suffix in ("", "-wal", "-shm"):
+                candidate = f"{db_path}{suffix}"
+                if os.path.exists(candidate):
+                    try:
+                        os.remove(candidate)
+                        logger.info(f"已删除 agent 知识库数据库文件: {candidate}")
+                    except OSError as exc:
+                        logger.warning(
+                            f"删除 agent 知识库数据库文件失败 ({candidate}): {exc}"
+                        )
+
+            # 4.2 删除 per-agent 文件目录
+            files_root = os.path.join(files_base, slug)
+            if os.path.isdir(files_root):
+                shutil.rmtree(files_root, ignore_errors=True)
+                logger.info(f"已删除 agent 知识库文件目录: {files_root}")
     except Exception as e:
         logger.warning(f"清理 agent 知识库失败 (agent_id={agent_id}): {e}")
 

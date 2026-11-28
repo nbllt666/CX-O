@@ -26,6 +26,7 @@ from server.api.routers import knowledge
 from server.api.routers.admin import verify_admin_api_key
 from server.core.exceptions import CoreException
 from server.core.knowledge import KnowledgeRegistry
+from server.core.knowledge.manager import safe_agent_id
 
 KNOWLEDGE = "/api/knowledge"
 
@@ -266,9 +267,10 @@ def test_agent_delete_cleanup_removes_knowledge(tmp_path):
     db_dir = tmp_path / "data"
     files_dir = tmp_path / "files"
     db_dir.mkdir()
-    (files_dir / "agent_x").mkdir(parents=True)
+    safe = safe_agent_id("agent_x")
+    (files_dir / safe).mkdir(parents=True)
     (files_dir / "default").mkdir(parents=True)
-    for name in ("knowledge.db", "knowledge_agent_x.db"):
+    for name in ("knowledge.db", f"knowledge_{safe}.db"):
         (db_dir / name).write_bytes(b"x")
 
     class FakeRegistry:
@@ -289,9 +291,9 @@ def test_agent_delete_cleanup_removes_knowledge(tmp_path):
     deps.set_service_state(state)
     try:
         _cleanup_agent_knowledge("agent_x")
-        assert not (db_dir / "knowledge_agent_x.db").exists()
+        assert not (db_dir / f"knowledge_{safe}.db").exists()
         assert (db_dir / "knowledge.db").exists()
-        assert not (files_dir / "agent_x").exists()
+        assert not (files_dir / safe).exists()
         assert (files_dir / "default").exists()
         assert registry.closed == ["agent_x"]
 

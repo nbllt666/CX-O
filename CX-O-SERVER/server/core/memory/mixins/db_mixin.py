@@ -2,13 +2,13 @@
 
 Extracted from manager.py as part of H5 mixin split.
 """
-import re
 import sqlite3
 import threading
 import time
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from server.core.utils import agent_storage_slug, legacy_agent_slug
 
 from ._common import logger
 
@@ -62,6 +62,10 @@ class _MemoryDBMixin:
     def _get_table_name(self, agent_id: str = "default") -> str:
         """获取Agent对应的记忆表名
 
+        命名规则（碰撞安全）: ``memories_{可读前缀}_{sha1(agent_id)[:8]}``。
+        首次解析时若新表不存在、而旧规则（非字母数字下划线统一替换为 ``_``）表
+        存在，则沿用旧表名——只读复用存量数据，不迁移、不重命名、不删除。
+
         Args:
             agent_id: Agent唯一标识，默认为"default"
 
@@ -70,13 +74,72 @@ class _MemoryDBMixin:
         """
         if agent_id == "default" or not agent_id:
             return "memories"
-        safe_agent_id = re.sub(r"[^a-zA-Z0-9_]", "_", agent_id)
-        if not re.match(r"^[a-zA-Z_]", safe_agent_id):
-            safe_agent_id = "agent_" + safe_agent_id
-        # 注：原第二道 regex 回退分支已移除——经第一道 re.sub 清洗后 safe_agent_id
-        # 仅含 [a-zA-Z0-9_]，再经上面的前缀补全，必满足 ^[a-zA-Z_][a-zA-Z0-9_]*$，
-        # 故回退分支不可达，属死代码
-        return f"memories_{safe_agent_id}"
+
+        cache = self.__dict__.get("_agent_table_name_cache")
+        if cache is None:
+            cache = {}
+            self.__dict__["_agent_table_name_cache"] = cache
+        cached = cache.get(agent_id)
+        if cached:
+            return cached
+
+        new_name = f"memories_{agent_storage_slug(agent_id)}"
+        legacy_name = f"memories_{legacy_agent_slug(agent_id)}"
+        resolved = new_name
+        if legacy_name != new_name and self._legacy_memory_table_reusable(
+            agent_id, legacy_name, new_name
+        ):
+            resolved = legacy_name
+        cache[agent_id] = resolved
+        return resolved
+
+    def _table_exists(self, table_name: str) -> bool:
+        """探测记忆库内表是否存在（探测失败按不存在处理）。"""
+        try:
+            cursor = self._get_connection().cursor()
+            cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table_name,)
+            )
+            return cursor.fetchone() is not None
+        except Exception as e:
+            logger.debug(f"探测记忆表是否存在失败 ({table_name}): {e}")
+            return False
+
+    def _agent_owning_table(self, table_name: str) -> str | None:
+        """从 agent_memory_tables 反查旧落点表登记的归属 agent_id。"""
+        try:
+            cursor = self._get_connection().cursor()
+            cursor.execute(
+                "SELECT agent_id FROM agent_memory_tables WHERE table_name = ? LIMIT 1",
+                (table_name,),
+            )
+            row = cursor.fetchone()
+            return row[0] if row else None
+        except Exception as e:
+            logger.debug(f"反查记忆表归属失败 ({table_name}): {e}")
+            return None
+
+    def _legacy_memory_table_reusable(
+        self, agent_id: str, legacy_name: str, new_name: str
+    ) -> bool:
+        """判断是否沿用旧规则的记忆表（仅用于存量数据可见性回退）。
+
+        旧规则会把多个 agent 塌缩到同一张表（如 ``a-b`` 与 ``a_b`` 都得到
+        ``memories_a_b``），因此除「新表不存在 + 旧表存在」外，还必须确认旧表
+        未登记为其他 agent 的落点，否则不复用（避免修复后仍串库）。
+        """
+        if legacy_name == "memories":
+            return False
+        if self._table_exists(new_name) or not self._table_exists(legacy_name):
+            return False
+        owner = self._agent_owning_table(legacy_name)
+        if owner is not None and owner != agent_id:
+            return False
+        logger.info(
+            f"Agent '{agent_id}' 沿用旧记忆表 '{legacy_name}'"
+            f"（新规则表 '{new_name}' 尚不存在，为保证既有记忆可见不做迁移）"
+        )
+        return True
 
     def _ensure_agent_table(self, agent_id: str):
         """确保Agent的记忆表存在，不存在则创建

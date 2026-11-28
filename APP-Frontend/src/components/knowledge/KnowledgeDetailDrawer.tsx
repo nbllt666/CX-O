@@ -91,7 +91,7 @@ export function KnowledgeDetailDrawer({
             {t('management.knowledge.noSelection')}
           </p>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-4" data-selectable>
             <section>
               <h3 className="mb-1.5 text-xs font-medium text-[var(--text-secondary)]">
                 {t('management.knowledge.fieldTitle')}

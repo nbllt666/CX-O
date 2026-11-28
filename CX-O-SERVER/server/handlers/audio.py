@@ -939,6 +939,7 @@ class DualStreamSession:
                 temperature=agent_config.get("temperature", 0.7),
                 max_tokens=min(agent_config.get("max_tokens", 4096), 150),
             )
+            llm_stream = self._mark_llm_first_token(llm_stream)
 
             # 6. TextSmoother 平滑缓冲（30ms 滑动窗口聚合碎片 Token）
             # LLM 吐出的 token 往往只有 1~2 字，直接喂 TTS 会导致发音诡异。
@@ -1300,6 +1301,23 @@ class DualStreamSession:
             "type": VoiceActions.PARTIAL,
             "data": data,
         })
+
+    def _mark_llm_first_token(self, stream):
+        """包装 LLM token 流：首个非空 token 到达时打 ttft 终点，零阻断。"""
+        marked = False
+
+        async def _gen():
+            nonlocal marked
+            async for chunk in stream:
+                if not marked:
+                    text = chunk if isinstance(chunk, str) else (
+                        chunk.get("content") or chunk.get("text") if isinstance(chunk, dict) else None)
+                    if text:
+                        marked = True
+                        get_voice_latency_tracker().record(self.client_id, "llm_first_token")
+                yield chunk
+
+        return _gen()
 
     async def _send_prefill_started(self, text: str) -> None:
         """发送 LLM Prefill 已启动信号给前端
@@ -2233,17 +2251,17 @@ def register_audio_handlers(
                 message=str(e)
             ))
 
-    manager.register_handler(ASRActions.RECOGNIZE, handle_asr_recognize)
-    manager.register_handler(ASRActions.RECOGNIZE_BASE64, handle_asr_recognize)
-    manager.register_handler(TTSActions.SYNTHESIZE, handle_tts_synthesize)
-    manager.register_handler(TTSActions.SYNTHESIZE_STREAM, handle_tts_synthesize_stream)
-    manager.register_handler(EmotionActions.LIST, handle_emotions_list)
-    manager.register_handler(EmotionActions.PARSE, handle_emotions_parse)
-    manager.register_handler(EffectActions.LIST, handle_effects_list)
-    manager.register_handler(EffectActions.PARSE, handle_effects_parse)
-    manager.register_handler(ASRActions.STREAM, handle_asr_stream)
-    # 修复 WS action 路由错位：用 register_action_handler 注册到 _action_handlers
-    # gateway/server.py:113 用 get_handler(action) 从 _action_handlers 取
-    # 原 register_handler 注册到 message_handlers（type 路由），导致 voice.dual_stream 永远找不到
+    manager.register_action_handler(ASRActions.RECOGNIZE, handle_asr_recognize)
+    manager.register_action_handler(ASRActions.RECOGNIZE_BASE64, handle_asr_recognize)
+    manager.register_action_handler(TTSActions.SYNTHESIZE, handle_tts_synthesize)
+    manager.register_action_handler(TTSActions.SYNTHESIZE_STREAM, handle_tts_synthesize_stream)
+    manager.register_action_handler(EmotionActions.LIST, handle_emotions_list)
+    manager.register_action_handler(EmotionActions.PARSE, handle_emotions_parse)
+    manager.register_action_handler(EffectActions.LIST, handle_effects_list)
+    manager.register_action_handler(EffectActions.PARSE, handle_effects_parse)
+    manager.register_action_handler(ASRActions.STREAM, handle_asr_stream)
+    # 统一 action 注册表：全部 action handlers 一律注册到 _action_handlers，
+    # gateway/server.py 的 get_handler(action) 与 manager.handle_action_message 均从该表取；
+    # 原 register_handler 写入 message_handlers（type 路由），导致 action 永远找不到
     # 详见 .trae/documents/20260718_模块0_WS端到端ASR阻塞修复.md §1.3 根因3
     manager.register_action_handler(VoiceActions.DUAL_STREAM, handle_voice_dual_stream)

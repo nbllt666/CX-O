@@ -1,0 +1,565 @@
+{
+  "profile": "decay",
+  "checkpoints": [
+    {
+      "day": 0,
+      "rows": [
+        {
+          "code": "D-1201",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "P-3302",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "C-4403",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Y-5504",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Z-6605",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "L-7706",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "A-8807",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "S-9908",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "M-1010",
+          "importance": 5,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "B-2020",
+          "importance": 5,
+          "permanent": true,
+          "recalled": true
+        },
+        {
+          "code": "E-3030",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "G-4040",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        }
+      ],
+      "recalled": 10,
+      "decay_stats": {
+        "total_memories": 124,
+        "non_permanent_count": 55,
+        "permanent_count": 69,
+        "avg_time_score": 0.0234,
+        "avg_importance_score": 0.6452,
+        "importance_distribution": {
+          "0.2": 55,
+          "1.0": 69
+        },
+        "reactivation_stats": {
+          "reactivated_count": 4,
+          "avg_reactivation_count": 1.0
+        }
+      }
+    },
+    {
+      "day": 7,
+      "rows": [
+        {
+          "code": "D-1201",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "P-3302",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "C-4403",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Y-5504",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Z-6605",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "L-7706",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "A-8807",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "S-9908",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "M-1010",
+          "importance": 5,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "B-2020",
+          "importance": 5,
+          "permanent": true,
+          "recalled": true
+        },
+        {
+          "code": "E-3030",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "G-4040",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        }
+      ],
+      "recalled": 10,
+      "decay_stats": {
+        "total_memories": 124,
+        "non_permanent_count": 55,
+        "permanent_count": 69,
+        "avg_time_score": 0.0234,
+        "avg_importance_score": 0.6452,
+        "importance_distribution": {
+          "0.2": 55,
+          "1.0": 69
+        },
+        "reactivation_stats": {
+          "reactivated_count": 4,
+          "avg_reactivation_count": 1.0
+        }
+      }
+    },
+    {
+      "day": 30,
+      "rows": [
+        {
+          "code": "D-1201",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "P-3302",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "C-4403",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Y-5504",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Z-6605",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "L-7706",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "A-8807",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "S-9908",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "M-1010",
+          "importance": 5,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "B-2020",
+          "importance": 5,
+          "permanent": true,
+          "recalled": true
+        },
+        {
+          "code": "E-3030",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "G-4040",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        }
+      ],
+      "recalled": 10,
+      "decay_stats": {
+        "total_memories": 124,
+        "non_permanent_count": 55,
+        "permanent_count": 69,
+        "avg_time_score": 0.0234,
+        "avg_importance_score": 0.6452,
+        "importance_distribution": {
+          "0.2": 55,
+          "1.0": 69
+        },
+        "reactivation_stats": {
+          "reactivated_count": 4,
+          "avg_reactivation_count": 1.0
+        }
+      }
+    },
+    {
+      "day": 60,
+      "rows": [
+        {
+          "code": "D-1201",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "P-3302",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "C-4403",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Y-5504",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Z-6605",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "L-7706",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "A-8807",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "S-9908",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "M-1010",
+          "importance": 5,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "B-2020",
+          "importance": 5,
+          "permanent": true,
+          "recalled": true
+        },
+        {
+          "code": "E-3030",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "G-4040",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        }
+      ],
+      "recalled": 10,
+      "decay_stats": {
+        "total_memories": 124,
+        "non_permanent_count": 55,
+        "permanent_count": 69,
+        "avg_time_score": 0.0234,
+        "avg_importance_score": 0.6452,
+        "importance_distribution": {
+          "0.2": 55,
+          "1.0": 69
+        },
+        "reactivation_stats": {
+          "reactivated_count": 4,
+          "avg_reactivation_count": 1.0
+        }
+      }
+    },
+    {
+      "day": 90,
+      "rows": [
+        {
+          "code": "D-1201",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "P-3302",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "C-4403",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Y-5504",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Z-6605",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "L-7706",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "A-8807",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "S-9908",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "M-1010",
+          "importance": 5,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "B-2020",
+          "importance": 5,
+          "permanent": true,
+          "recalled": true
+        },
+        {
+          "code": "E-3030",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "G-4040",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        }
+      ],
+      "recalled": 10,
+      "decay_stats": {
+        "total_memories": 124,
+        "non_permanent_count": 55,
+        "permanent_count": 69,
+        "avg_time_score": 0.0234,
+        "avg_importance_score": 0.6452,
+        "importance_distribution": {
+          "0.2": 55,
+          "1.0": 69
+        },
+        "reactivation_stats": {
+          "reactivated_count": 4,
+          "avg_reactivation_count": 1.0
+        }
+      }
+    },
+    {
+      "day": 180,
+      "rows": [
+        {
+          "code": "D-1201",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "P-3302",
+          "importance": 1,
+          "permanent": false,
+          "recalled": false
+        },
+        {
+          "code": "C-4403",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Y-5504",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "Z-6605",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "L-7706",
+          "importance": 3,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "A-8807",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "S-9908",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "M-1010",
+          "importance": 5,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "B-2020",
+          "importance": 5,
+          "permanent": true,
+          "recalled": true
+        },
+        {
+          "code": "E-3030",
+          "importance": 4,
+          "permanent": false,
+          "recalled": true
+        },
+        {
+          "code": "G-4040",
+          "importance": 2,
+          "permanent": false,
+          "recalled": true
+        }
+      ],
+      "recalled": 10,
+      "decay_stats": {
+        "total_memories": 124,
+        "non_permanent_count": 55,
+        "permanent_count": 69,
+        "avg_time_score": 0.0234,
+        "avg_importance_score": 0.6452,
+        "importance_distribution": {
+          "0.2": 55,
+          "1.0": 69
+        },
+        "reactivation_stats": {
+          "reactivated_count": 4,
+          "avg_reactivation_count": 1.0
+        }
+      }
+    }
+  ],
+  "started_at": 1795845364.105627,
+  "agent_id": "agent-a35d7210"
+}

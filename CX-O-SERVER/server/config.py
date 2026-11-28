@@ -401,6 +401,9 @@ class LLMConfig(BaseModel):
     model: str = "qwen3:latest"
     temperature: float = 0.7
     max_tokens: int = 32768
+    # 模型上下文窗口（对齐 vLLM --max-model-len）：max_tokens 上限跟随它放宽；
+    # 低于 32768 时由客户端抬升到 32768（32k 为允许正常工作的最低上下文）。
+    context_window: int = 32768
     stream: bool = True
     api_key: Optional[str] = None
 
@@ -412,6 +415,8 @@ class ModelConfig(BaseModel):
     model: str = "qwen3:latest"
     temperature: float = 0.7
     max_tokens: int = 0
+    # 模型上下文窗口（对齐 vLLM --max-model-len），低于 32768 视为 32768
+    context_window: int = 32768
     timeout: int = 60
     top_p: Optional[float] = None  # 核采样参数，None 表示不启用
     api_key: Optional[str] = None

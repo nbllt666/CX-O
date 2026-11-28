@@ -3,7 +3,7 @@
  *
  * 行为口径对齐 CX-O-Frontend useLiveWebSocket：
  * - 连接打开后发送 init（session_id）
- * - 指数退避自动重连（100/200/500/1000/2000ms）
+ * - 指数退避自动重连（1s 起、×2、30s 封顶、±30% 抖动，8 次后停止并暴露断开态）
  * - 消息路由：danmaku / stream / response / gift / enter / vad_status /
  *   asr_result / tts_sync / tts_tick / tts_end / interrupt / external_event
  * - sendAudio 二进制上行（ArrayBuffer）
@@ -63,10 +63,20 @@ export interface LiveMessage {
   [key: string]: unknown;
 }
 
+/**
+ * onStreamContent 的第二个参数：区分本次 content 的语义。
+ *
+ * - `final: false`：`stream` 事件的**增量分片**（后端 live_client 只推 delta，不是累计全文）
+ * - `final: true`：`response` 事件的**整轮终稿**（可用于校准/覆盖累计结果）
+ */
+export interface StreamContentMeta {
+  final: boolean;
+}
+
 export interface UseLiveWebSocketOptions {
   sessionId?: string;
   onDanmaku?: (data: LiveDanmakuData) => void;
-  onStreamContent?: (content: string) => void;
+  onStreamContent?: (content: string, meta?: StreamContentMeta) => void;
   onGift?: (data: Record<string, unknown>) => void;
   onEnter?: (data: Record<string, unknown>) => void;
   onVadStatus?: (data: {
@@ -87,6 +97,8 @@ export interface UseLiveWebSocketOptions {
 
 export interface UseLiveWebSocketReturn {
   isConnected: boolean;
+  /** 自动重连已达上限停止（连接已断开，等待页面可见/网络 online 或手动 reconnect） */
+  reconnectExhausted: boolean;
   sendMessage: (message: Record<string, unknown>) => void;
   sendAudio: (audioData: ArrayBuffer) => void;
   disconnect: () => void;
@@ -167,13 +179,15 @@ export function useLiveWebSocket(options: UseLiveWebSocketOptions = {}): UseLive
           }
           break;
         case 'stream':
+          // stream 为增量分片（后端 live_client 逐块推 delta），调用方需自行累加
           if (data.data?.content && onStreamContentRef.current) {
-            onStreamContentRef.current(data.data.content);
+            onStreamContentRef.current(data.data.content, { final: false });
           }
           break;
         case 'response':
+          // response 为本轮回复终稿（整段全文），调用方可用它覆盖累计结果
           if (data.data?.content && onStreamContentRef.current) {
-            onStreamContentRef.current(data.data.content as string);
+            onStreamContentRef.current(data.data.content as string, { final: true });
           }
           break;
         case 'gift':
@@ -245,16 +259,18 @@ export function useLiveWebSocket(options: UseLiveWebSocketOptions = {}): UseLive
     }
   }, []);
 
-  // Transport：URL 构造 + 实例化 + 指数退避重连；业务逻辑经回调注入。
+  // Transport：URL 构造 + 实例化 + 指数退避重连（与 /ws 同口径）；业务逻辑经回调注入。
   const {
     wsRef,
     isConnected,
+    reconnectExhausted,
     disconnect: transportDisconnect,
     reconnect: transportReconnect,
   } = useWSTransport({
     urlBuilder: () => withWsAuth(`${getWsBaseUrl()}/ws/live${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`),
     binaryType: 'arraybuffer',
-    reconnect: { strategy: 'exponential', delays: [100, 200, 500, 1000, 2000] },
+    // 指数退避 + 抖动 + 上限（1s 起、×2、30s 封顶、±30%、8 次后停止）
+    reconnect: { strategy: 'backoff' },
     onOpen: (ws) => {
       setConnectionCount((prev) => prev + 1);
       onConnectRef.current?.();
@@ -320,6 +336,7 @@ export function useLiveWebSocket(options: UseLiveWebSocketOptions = {}): UseLive
 
   return {
     isConnected,
+    reconnectExhausted,
     sendMessage,
     sendAudio,
     disconnect,

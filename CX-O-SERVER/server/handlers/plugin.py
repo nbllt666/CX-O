@@ -112,6 +112,6 @@ def register_plugin_handlers(manager: "WebSocketManager"):
                 message=str(e)
             ))
 
-    manager.register_handler(PluginActions.REGISTER, handle_plugin_register)
-    manager.register_handler(PluginActions.HEARTBEAT, handle_plugin_heartbeat)
-    manager.register_handler(PluginActions.LIST, handle_plugin_list)
+    manager.register_action_handler(PluginActions.REGISTER, handle_plugin_register)
+    manager.register_action_handler(PluginActions.HEARTBEAT, handle_plugin_heartbeat)
+    manager.register_action_handler(PluginActions.LIST, handle_plugin_list)

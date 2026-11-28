@@ -87,4 +87,4 @@ def register_metrics_handlers(manager: "WebSocketManager"):
                 message=str(e)
             ))
 
-    manager.register_handler(MetricsActions.GET, handle_metrics_get)
+    manager.register_action_handler(MetricsActions.GET, handle_metrics_get)

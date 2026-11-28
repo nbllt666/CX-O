@@ -53,7 +53,9 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
+  MockWebSocket.instances.length = 0;
 });
 
 describe('useWebSocket onDisconnect 回调（M2）', () => {
@@ -205,5 +207,48 @@ describe('useWebSocket 广播事件消费（D9）', () => {
     expect(useEventsStore.getState().events).toHaveLength(1);
     expect(useEventsStore.getState().events[0]?.type).toBe('skill_triggered');
     expect(useToastStore.getState().toasts).toHaveLength(1);
+  });
+});
+
+describe('useWebSocket 重连退避（/ws 与 /ws/live 同口径）', () => {
+  it('断线后首次重连为 1s 退避（不再是定频 2s），8 次后停止并暴露 reconnectExhausted', () => {
+    vi.useFakeTimers();
+    // 抖动项 = 0（±30% * 0），使延迟可精确断言
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    vi.stubGlobal('WebSocket', MockWebSocket);
+
+    const { result } = renderHook(() => useWebSocket({ agentId: 'agent-backoff', timeout: 60 }));
+    expect(MockWebSocket.instances.length).toBe(1);
+    act(() => MockWebSocket.instances[0].open());
+    act(() => MockWebSocket.instances[0].serverClose(1006));
+
+    // 定频 2s 的旧实现会在 2000ms 才重连；新策略 baseDelay=1000ms
+    act(() => {
+      vi.advanceTimersByTime(999);
+    });
+    expect(MockWebSocket.instances.length).toBe(1);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(MockWebSocket.instances.length).toBe(2);
+
+    // 跑满退避阶梯（1s/2s/4s/8s/16s/30s…）：8 次自动重连后停止
+    for (let i = 0; i < 8; i++) {
+      act(() => {
+        MockWebSocket.instances[MockWebSocket.instances.length - 1].serverClose(1006);
+      });
+      act(() => {
+        vi.advanceTimersByTime(31000);
+      });
+    }
+    expect(MockWebSocket.instances.length).toBe(9);
+    expect(result.current.reconnectExhausted).toBe(true);
+    expect(result.current.isConnected).toBe(false);
+
+    // 已停止：再推进时间也不会新建连接
+    act(() => {
+      vi.advanceTimersByTime(60000);
+    });
+    expect(MockWebSocket.instances.length).toBe(9);
   });
 });

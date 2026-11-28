@@ -231,6 +231,10 @@ def register_gateway_routes(app: FastAPI):
     init_interrupt_module()
     init_audio_stream_processor(asr_service)
 
+    # 启动期自检：比对 protocol/actions.py 声明的 action 与 _action_handlers 注册表。
+    # 缺失只记 warning，不抛异常（不阻断启动）。
+    ws_manager.validate_action_handlers()
+
     @app.get("/api/ws/stats")
     async def get_ws_stats():
         return ws_manager.get_stats()

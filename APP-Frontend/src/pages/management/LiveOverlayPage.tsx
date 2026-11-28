@@ -22,6 +22,7 @@ import {
 } from '@/components/danmaku/danmakuFeed';
 import SubtitleDisplay from '@/components/live/SubtitleDisplay';
 import { useLiveWebSocket } from '@/hooks/useLiveWebSocket';
+import { useLiveLipSync } from '@/hooks/useLiveLipSync';
 import { useAudioStore } from '@/store/audioStore';
 import { cn } from '@/lib/utils';
 
@@ -55,6 +56,11 @@ export default function LiveOverlayPage() {
     };
   }, [standalone]);
 
+  // 口型（B1-4）：/ws/live 无音频下行，故以播报时间线（tts_sync/tick/end）经
+  // useLiveLipSync 合成口型数据，注入 PetAvatar 的 volumeRef / vowelWeightsRef；
+  // 本页只建 WebSocket 与 RAF，不建 AudioContext、不播声音 → 不与桌宠主窗重复出声。
+  const lip = useLiveLipSync();
+
   useLiveWebSocket({
     onDanmaku: (data) => {
       const item = toDanmakuItem(data, Date.now(), seqRef.current++);
@@ -63,6 +69,10 @@ export default function LiveOverlayPage() {
       petAvatarRef.current?.setReadingDanmaku();
     },
     onStreamContent: (content) => setSubtitleText(content),
+    onTTSSync: lip.onTTSSync,
+    onTTSTick: lip.onTTSTick,
+    onTTSEnd: lip.onTTSEnd,
+    onDisconnect: lip.reset,
   });
 
   return (
@@ -98,7 +108,12 @@ export default function LiveOverlayPage() {
       <div className="absolute inset-0 flex">
         {/* 头像区（左 55%） */}
         <div className="relative" style={{ width: '55%', height: '100%' }}>
-          <PetAvatar ref={petAvatarRef} sceneMode="live" />
+          <PetAvatar
+            ref={petAvatarRef}
+            sceneMode="live"
+            volumeRef={lip.volumeRef}
+            vowelWeightsRef={lip.vowelWeightsRef}
+          />
           <span className="pointer-events-none absolute left-3 top-3 rounded-md bg-black/25 px-2 py-0.5 text-[10px] text-white/60">
             {t('management.liveOverlay.avatarZone')}
           </span>

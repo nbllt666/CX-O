@@ -20,13 +20,48 @@ SERVICES = {
     "model": ("CXO-ModelStation", 8300, []),
     "frontend": ("APP-Frontend", 3100, ["browser"]),
 }
+# Services whose directory may be absent from this repository snapshot. They stay
+# registered above so existing manifests remain stoppable, but a missing directory
+# is reported and skipped instead of failing the whole launcher.
+OPTIONAL_SERVICES = frozenset({"model"})
 _STARTED = time.monotonic()
+# Launcher log rotation: each service keeps at most this many backups as
+# ``<service>-launcher.log.1`` .. ``<service>-launcher.log.3``.
+LAUNCHER_LOG_MAX_BYTES = 10 * 1024 * 1024
+LAUNCHER_LOG_BACKUPS = 3
 
 
 def log(message: str, error: bool = False) -> None:
     """Print launcher diagnostics without command/environment contents."""
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] "
           f"[{'ERROR' if error else 'INFO'}] [{time.monotonic() - _STARTED:.2f}s] {message}")
+
+
+def rotate_launcher_log(path: Path, max_bytes: int = LAUNCHER_LOG_MAX_BYTES,
+                        backups: int = LAUNCHER_LOG_BACKUPS) -> list[Path]:
+    """Rotate an oversized launcher log into numbered backups.
+
+    Must run while no handle is open on ``path`` (the previous child has exited),
+    so Windows sharing violations cannot block the rename. The oldest backup is
+    dropped first, keeping at most ``backups`` files ``path.1`` .. ``path.N``.
+    Returns the paths touched by the rotation, oldest first.
+    """
+    if max_bytes <= 0 or backups <= 0:
+        raise ValueError("max_bytes and backups must be positive")
+    if not path.is_file() or path.stat().st_size < max_bytes:
+        return []
+    touched = []
+    overflow = path.with_name(f"{path.name}.{backups}")
+    if overflow.exists():
+        overflow.unlink()
+        touched.append(overflow)
+    for index in range(backups - 1, 0, -1):
+        source = path.with_name(f"{path.name}.{index}")
+        if source.exists():
+            source.replace(path.with_name(f"{path.name}.{index + 1}"))
+    path.replace(path.with_name(f"{path.name}.1"))
+    touched.append(path.with_name(f"{path.name}.1"))
+    return touched
 
 
 @contextmanager
@@ -129,10 +164,17 @@ def stop_tree(process) -> None:
 
 
 def start_service(service: str, root: Path, timeout: float = 30) -> bool:
-    """Register the process we spawn before waiting; ports never establish ownership."""
+    """Register the process we spawn before waiting; ports never establish ownership.
+
+    Services listed in OPTIONAL_SERVICES whose directory is absent are skipped with a
+    notice and reported as successful, so the launcher exit code stays zero.
+    """
     directory, port, arguments = SERVICES[service]
     script = root / directory / "start.bat"
     if not script.is_file():
+        if service in OPTIONAL_SERVICES:
+            log(f"{service}: {directory} not shipped with this repository; skipped (port {port})")
+            return True
         raise FileNotFoundError(script)
     with manifest_lock(root) as path:
         records = load_records(path, root)
@@ -147,7 +189,14 @@ def start_service(service: str, root: Path, timeout: float = 30) -> bool:
             comspec = os.environ.get("COMSPEC", "cmd.exe")
             suffix = " " + " ".join(arguments) if arguments else ""
             command = f'"{comspec}" /d /s /c ""{script}"{suffix}"'
-            with (root / "logs" / f"{service}-launcher.log").open("ab") as output:
+            log_path = root / "logs" / f"{service}-launcher.log"
+            try:
+                if rotate_launcher_log(log_path):
+                    log(f"{service}: rotated previous launcher log")
+            except OSError as exc:
+                # Rotation is best effort: a stale foreign handle must not block startup.
+                log(f"{service}: launcher log rotation skipped ({exc.__class__.__name__})", True)
+            with log_path.open("ab") as output:
                 process = psutil.Popen(
                     command, cwd=str(script.parent), stdin=subprocess.DEVNULL,
                     stdout=output, stderr=subprocess.STDOUT,

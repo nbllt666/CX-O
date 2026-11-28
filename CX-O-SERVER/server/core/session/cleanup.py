@@ -94,6 +94,85 @@ class SessionCleanupTask:
         await self._perform_cleanup()
 
 
+class ContextSessionCleanupTask:
+    """主会话库（``data/sessions.db``）保留期清理任务。
+
+    背景：本文件原只覆盖 tuner_sessions.db（``SessionStore``）。主会话库由
+    ``server.core.context.manager.ContextManager`` 独占，其 sessions/messages
+    两表此前没有任何清理入口，长期运行只增不减。
+
+    策略与 ``SessionCleanupTask`` 一致：按"最后活动时间"（主库无
+    last_accessed_at 列，取 ``COALESCE(updated_at, created_at)``）保留最近
+    N 天，超出者交给 ``ContextManager.delete_sessions_before`` 做固定谓词
+    游标分批删除（LIMIT 批），失败只 warning、不向上抛。
+
+    Args:
+        context_manager: ContextManager 实例（注入以便测试替身）。
+        cleanup_interval_minutes: 巡检周期，默认 1440 分钟（每日一次）——
+            主库行数远大于 tuner 库，逐小时全量谓词扫描收益低。
+        max_session_age_days: 保留天数，默认 30，与 tuner 侧默认值一致。
+    """
+
+    def __init__(
+        self,
+        context_manager,
+        cleanup_interval_minutes: int = 1440,
+        max_session_age_days: int = 30,
+    ):
+        self.context_manager = context_manager
+        self.cleanup_interval = timedelta(minutes=cleanup_interval_minutes)
+        self.max_session_age = timedelta(days=max_session_age_days)
+        self._task: Optional[asyncio.Task] = None
+        self._running = False
+
+    async def start(self):
+        """启动清理任务"""
+        if self._running:
+            logger.warning("主会话库清理任务已在运行")
+            return
+
+        self._running = True
+        self._task = asyncio.create_task(self._cleanup_loop())
+        logger.info(
+            f"主会话库清理任务已启动，间隔: {self.cleanup_interval}, "
+            f"保留: {self.max_session_age.days} 天"
+        )
+
+    async def stop(self):
+        """停止清理任务"""
+        self._running = False
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+        logger.info("主会话库清理任务已停止")
+
+    async def _cleanup_loop(self):
+        """清理循环（单次失败不影响后续轮次）"""
+        while self._running:
+            try:
+                await self._perform_cleanup()
+            except Exception as e:
+                logger.warning(f"主会话库清理失败: {e}")
+
+            await asyncio.sleep(self.cleanup_interval.total_seconds())
+
+    async def _perform_cleanup(self) -> int:
+        """执行一次清理，返回删除的会话数。"""
+        cutoff = datetime.now() - self.max_session_age
+        count = self.context_manager.delete_sessions_before(cutoff)
+        if count > 0:
+            logger.info(f"已清理主会话库 {count} 个长期未活动会话")
+        return count
+
+    async def run_once(self):
+        """立即执行一次清理"""
+        return await self._perform_cleanup()
+
+
 # 全局清理任务实例
 _cleanup_task: Optional[SessionCleanupTask] = None
 
@@ -118,3 +197,32 @@ async def stop_session_cleanup():
     if _cleanup_task:
         await _cleanup_task.stop()
         _cleanup_task = None
+
+
+# 全局主会话库清理任务实例
+_context_cleanup_task: Optional[ContextSessionCleanupTask] = None
+
+
+async def start_context_session_cleanup(
+    context_manager,
+    cleanup_interval_minutes: int = 1440,
+    max_session_age_days: int = 30,
+):
+    """启动主会话库（data/sessions.db）保留期清理任务"""
+    global _context_cleanup_task
+    if _context_cleanup_task is None:
+        _context_cleanup_task = ContextSessionCleanupTask(
+            context_manager=context_manager,
+            cleanup_interval_minutes=cleanup_interval_minutes,
+            max_session_age_days=max_session_age_days,
+        )
+    await _context_cleanup_task.start()
+
+
+async def stop_context_session_cleanup():
+    """停止主会话库保留期清理任务"""
+    global _context_cleanup_task
+    if _context_cleanup_task:
+        await _context_cleanup_task.stop()
+        _context_cleanup_task = None
+

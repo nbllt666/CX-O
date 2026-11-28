@@ -4,14 +4,33 @@
  * 复用 SubtitleDisplay 组件：展示 AI 回复流（Live WS stream/response 事件）的逐字字幕。
  * 自包含 OBS 浏览器源：透明背景、1920×1080、字幕置底，无管理布局依赖。
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import SubtitleDisplay from '@/components/live/SubtitleDisplay';
 import { useLiveWebSocket } from '@/hooks/useLiveWebSocket';
 
+/** 单轮字幕字符上限：超出保留尾部，避免长回复在 OBS 里无限增长 */
+const MAX_SUBTITLE_CHARS = 4000;
+
 export default function SubtitleSourcePage() {
   const { t } = useTranslation();
   const [subtitleText, setSubtitleText] = useState('');
+  /** 本轮已累计文本的镜像（回调闭包里读 state 会拿到旧值，故以 ref 为准） */
+  const accumulatedRef = useRef('');
+  /** 上一轮是否已结束：true 表示下一个分片属于新一轮，需要先清空再累加 */
+  const roundEndedRef = useRef(true);
+
+  const applyText = useCallback((next: string) => {
+    const clamped =
+      next.length > MAX_SUBTITLE_CHARS ? next.slice(next.length - MAX_SUBTITLE_CHARS) : next;
+    accumulatedRef.current = clamped;
+    setSubtitleText(clamped);
+  }, []);
+
+  const resetText = useCallback(() => {
+    roundEndedRef.current = true;
+    applyText('');
+  }, [applyText]);
 
   useEffect(() => {
     document.body.style.background = 'transparent';
@@ -23,7 +42,24 @@ export default function SubtitleSourcePage() {
   }, []);
 
   useLiveWebSocket({
-    onStreamContent: (content) => setSubtitleText(content),
+    // 后端 live_client 的 stream 事件只推增量分片（delta），response 事件才推整轮终稿；
+    // 旧实现「分片直接替换全文」导致 OBS 反复重打且只剩最后一个分片。
+    // 现按「分片累加 → 终稿校准 → 轮次结束重置」处理：
+    // 协议中没有显式的「轮次开始」事件，故用「上一轮已结束 ⇒ 本分片视为新一轮首片，先重置再累加」替代。
+    onStreamContent: (content, meta) => {
+      if (meta?.final) {
+        // 终稿：以全文为准（累计结果可能因分片丢失/重连而不准），并标记本轮结束
+        roundEndedRef.current = true;
+        applyText(content);
+        return;
+      }
+      const base = roundEndedRef.current ? '' : accumulatedRef.current;
+      roundEndedRef.current = false;
+      applyText(base + content);
+    },
+    // 首连（空态无副作用）与重连/断线：清空上一轮残留字幕，避免重连后继续拼接旧文本
+    onConnect: resetText,
+    onDisconnect: resetText,
   });
 
   return (

@@ -215,6 +215,9 @@ huggingface/
 !CX-O-SERVER/.dockerignore
 !CX-O-VoiceWorkStation/.dockerignore
 !CXO-NekoAdapter/.dockerignore
+# 例外：仓库根 .dockerignore 必须入库，否则新克隆的仓库构建 LLM 镜像时
+# 会把 models/（63.6GB）与 py311/（1.5GB）整包送入构建上下文
+!.dockerignore
 
 # ----------------------------------------
 # Trae IDE 配置
@@ -256,6 +259,10 @@ tests/test_tools/**/*.py[cod]
 *_output.raw
 container_log.txt
 test_error.txt
+# 一次性前端 vitest 基线产物（根目录 round*_*vitest*.json，每轮 ~200KB，非长期资产）
+/round*_*vitest*.json
+# 一次性模拟测试报告（根目录 SIM_TEST_REPORT.html）
+SIM_TEST_REPORT.html
 
 # ----------------------------------------
 # 运行时二进制文件 (不应提交到仓库)

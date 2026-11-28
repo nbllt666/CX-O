@@ -36,8 +36,10 @@ import atexit
 import json
 import logging
 import os
+import threading
 import time
 import uuid
+import weakref
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Any, Dict, List, Optional
 
@@ -89,6 +91,47 @@ _DEFAULT_CONFIG: Dict[str, Any] = {
     "vllm_base_url": "http://127.0.0.1:8080",
     "vllm_timeout_seconds": 300,
 }
+
+
+# =========================================================================== #
+# 生命周期：worker 池的弱引用退出钩子
+# 替代 per-instance `atexit.register(self._shutdown_executor)`——后者把 `self`
+# 以强引用挂在 atexit 注册表上，实例（连同 PaddleOCR 引擎与常驻 worker 线程）
+# 永远无法被回收。改为「WeakSet + 单一退出钩子」：进程退出时统一释放仍存活的
+# 管线，运行期不阻止实例被 GC。
+# 单例化后进程内通常只有一个实例，故此处仅需一次注册。
+# =========================================================================== #
+
+#: 仍存活的管线实例（弱引用，不阻止 GC）
+_LIVE_PIPELINES: "weakref.WeakSet" = weakref.WeakSet()
+#: 退出钩子注册锁（保证只注册一次）
+_EXIT_HOOK_LOCK = threading.Lock()
+#: 退出钩子是否已注册
+_EXIT_HOOK_REGISTERED = False
+
+
+def _shutdown_all_pipelines() -> None:
+    """进程退出钩子：关闭所有仍存活的管线 worker 池（弱引用遍历，不强留实例）。"""
+    for pipeline in list(_LIVE_PIPELINES):
+        try:
+            pipeline._shutdown_executor()
+        except Exception:  # pragma: no cover - 退出阶段不允许抛异常
+            pass
+    _LIVE_PIPELINES.clear()
+
+
+def _register_pipeline_for_exit(pipeline: Any) -> None:
+    """把管线登记到弱引用集合，并确保全局退出钩子只注册一次。
+
+    Args:
+        pipeline: 新建的 MultimodalPipeline 实例（弱引用登记，不阻止垃圾回收）。
+    """
+    global _EXIT_HOOK_REGISTERED
+    _LIVE_PIPELINES.add(pipeline)
+    with _EXIT_HOOK_LOCK:
+        if not _EXIT_HOOK_REGISTERED:
+            atexit.register(_shutdown_all_pipelines)
+            _EXIT_HOOK_REGISTERED = True
 
 
 # =========================================================================== #
@@ -184,7 +227,8 @@ class MultimodalPipeline:
             max_workers=max(1, self._worker_pool_size),
             thread_name_prefix="multimodal-worker",
         )
-        atexit.register(self._shutdown_executor)
+        # 退出释放：弱引用登记（不再以 atexit 强引用 self，避免实例永不回收）
+        _register_pipeline_for_exit(self)
 
         # 初始化各模态 worker
         self._text_worker_impl = TextWorker(task_timeout_seconds=self._task_timeout)
@@ -427,11 +471,16 @@ class MultimodalPipeline:
                 target[field] = source[field]
 
     def _shutdown_executor(self) -> None:
-        """关闭 worker 池（atexit 注册）。"""
+        """关闭 worker 池（退出钩子 / 重建共享单例前显式调用）。
+
+        幂等：重复调用不抛异常；关闭后从退出钩子的弱引用集合中移除。
+        """
         try:
             self._executor.shutdown(wait=False, cancel_futures=True)
         except Exception:  # pragma: no cover
             pass
+        finally:
+            _LIVE_PIPELINES.discard(self)
 
     # ------------------------------------------------------------------ #
     # LLM provider 检测（CX-O 扩展，B2.5）
@@ -614,7 +663,7 @@ class MultimodalPipeline:
             RuntimeError: PaddleOCR 引擎异常 / 图片解码失败（500）
         """
         # OCR 通道（必须成功，失败 raise RuntimeError）
-        ocr_blocks_dicts, _avg_conf = self._image_worker_impl.ocr(source_ref)
+        ocr_blocks_dicts, ocr_avg_confidence = self._image_worker_impl.ocr(source_ref)
 
         # vision 通道（可降级）
         vision_description = ""
@@ -633,7 +682,9 @@ class MultimodalPipeline:
             )
             vision_description = ""
 
-        raw = self._image_worker_impl.merge(ocr_blocks_dicts, vision_description)
+        raw = self._image_worker_impl.merge(
+            ocr_blocks_dicts, vision_description, ocr_confidence=ocr_avg_confidence
+        )
         return self._build_artifact("image", source_ref, raw)
 
     def _vllm_native_worker(

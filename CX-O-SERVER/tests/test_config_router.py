@@ -65,6 +65,9 @@ class FakeModels:
 class FakeSettings:
     def __init__(self):
         self.config = FakeBox(
+            # config.executor 对应 server/config.py::ExecutorConfig（get_io_executor 读取
+            # io_pool_size），缺失会导致 run_io 路径全部 500
+            executor=FakeBox(io_pool_size=0),
             limits=FakeBox(frontend=FakeBox(max_chars=1000)),
             memory=FakeMemory(),
             models=FakeModels(),
@@ -100,7 +103,8 @@ def client(monkeypatch, tmp_path):
     app = FastAPI()
     app.include_router(config_router_mod.router)
     app.dependency_overrides[verify_admin_api_key] = lambda: True
-    return TestClient(app, raise_server_exceptions=False), settings
+    # 默认传播服务端异常：500 时直接给出 traceback，避免「assert 500 == 200」不可诊断
+    return TestClient(app, raise_server_exceptions=True), settings
 
 
 class TestLimits:
@@ -257,7 +261,9 @@ class TestUnifiedConfig:
     def test_put_requires_admin(self, client):
         c, settings = client
         c.app.dependency_overrides[verify_admin_api_key] = lambda: (_ for _ in ()).throw(Exception("unauth"))
-        r = c.put("/config", json={"section": "system", "data": {}})
+        # 本用例断言 500：需抑制异常传播才能拿到错误响应，其余用例恢复传播以便诊断
+        err_client = TestClient(c.app, raise_server_exceptions=False)
+        r = err_client.put("/config", json={"section": "system", "data": {}})
         assert r.status_code == 500
 
     def test_post_alias(self, client):

@@ -10,7 +10,7 @@
  *
  * 无 QueryClientProvider，使用 useState + useEffect + useCallback 管理数据。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BookOpen, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { agentsApi } from '@/api/clients/agents';
@@ -56,7 +56,8 @@ function describeError(error: unknown, fallbackText: string): string {
 
 export default function KnowledgePage() {
   const { t } = useTranslation();
-
+  // 「类型」筛选 label 与 select 的关联 id（点击标签可聚焦下拉）
+  const typeFilterId = useId();
   const [currentAgentId, setCurrentAgentId] = useState('default');
   const [agents, setAgents] = useState<AgentOption[]>([]);
   const [agentsError, setAgentsError] = useState('');
@@ -353,10 +354,14 @@ export default function KnowledgePage() {
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">
+              <label
+                htmlFor={typeFilterId}
+                className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]"
+              >
                 {t('management.knowledge.typeLabel')}
               </label>
               <select
+                id={typeFilterId}
                 aria-label={t('management.knowledge.typeLabel')}
                 value={itemTypeFilter}
                 onChange={(event) => setItemTypeFilter(event.target.value as ItemTypeFilter)}

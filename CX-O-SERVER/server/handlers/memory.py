@@ -167,7 +167,7 @@ def register_memory_handlers(manager: "WebSocketManager"):
                 message=str(e)
             ))
 
-    manager.register_handler(MemoryActions.LIST, handle_memory_list)
-    manager.register_handler(MemoryActions.CREATE, handle_memory_create)
-    manager.register_handler(MemoryActions.DELETE, handle_memory_delete)
-    manager.register_handler(MemoryActions.SEARCH, handle_memory_search)
+    manager.register_action_handler(MemoryActions.LIST, handle_memory_list)
+    manager.register_action_handler(MemoryActions.CREATE, handle_memory_create)
+    manager.register_action_handler(MemoryActions.DELETE, handle_memory_delete)
+    manager.register_action_handler(MemoryActions.SEARCH, handle_memory_search)

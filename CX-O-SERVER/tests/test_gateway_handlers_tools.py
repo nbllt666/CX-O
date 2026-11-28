@@ -36,7 +36,7 @@ class FakeManager:
         self.handlers = {}
         self.sent = []
 
-    def register_handler(self, action, handler):
+    def register_action_handler(self, action, handler):
         self.handlers[action] = handler
 
     async def send_message(self, client_id, message):

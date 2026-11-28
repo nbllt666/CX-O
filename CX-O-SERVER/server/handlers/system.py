@@ -118,5 +118,5 @@ def register_system_handlers(manager: "WebSocketManager"):
                 message=str(e)
             ))
 
-    manager.register_handler(SystemActions.HEALTH, handle_system_health)
-    manager.register_handler(SystemActions.STATUS, handle_system_status)
+    manager.register_action_handler(SystemActions.HEALTH, handle_system_health)
+    manager.register_action_handler(SystemActions.STATUS, handle_system_status)

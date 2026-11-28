@@ -32,6 +32,7 @@ import {
   toDanmakuItem,
 } from '@/components/danmaku/danmakuFeed';
 import { cn } from '@/lib/utils';
+import { ConfirmDialog } from '@/components/ui-v2';
 
 /** 推流密钥 localStorage 持久化键 */
 const STREAM_KEY_STORAGE = 'cxo-push-stream-key';
@@ -116,6 +117,8 @@ export default function LiveConsolePage() {
   const [client, setClient] = useState<LiveClientInfo | null>(null);
   const [clientFailed, setClientFailed] = useState(false);
   const [disconnectFailed, setDisconnectFailed] = useState(false);
+  // 断开直播客户端会中断弹幕链路，先确认再执行
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const refreshBackend = useCallback(async () => {
     setHealthFailed(false);
@@ -265,7 +268,7 @@ export default function LiveConsolePage() {
               </span>
               <button
                 type="button"
-                onClick={() => void handleDisconnectClient()}
+                onClick={() => setConfirmDisconnect(true)}
                 className="ml-auto flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs text-red-400 transition-opacity hover:opacity-85"
               >
                 <Unplug className="h-3 w-3" />
@@ -280,6 +283,22 @@ export default function LiveConsolePage() {
           )}
         </div>
       </section>
+
+      <ConfirmDialog
+        open={confirmDisconnect}
+        tone="danger"
+        title={t('management.liveConsole.disconnectConfirmTitle')}
+        description={t('management.liveConsole.disconnectConfirmDesc', {
+          clientId: client?.clientId ?? '-',
+        })}
+        confirmLabel={t('management.liveConsole.disconnectConfirm')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={() => {
+          setConfirmDisconnect(false);
+          void handleDisconnectClient();
+        }}
+        onCancel={() => setConfirmDisconnect(false)}
+      />
 
       {/* 推流信息 */}
       <section className="glass-panel shrink-0 space-y-4 p-5">

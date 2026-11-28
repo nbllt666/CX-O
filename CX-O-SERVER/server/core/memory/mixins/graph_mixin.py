@@ -1,7 +1,16 @@
 """MemoryManager mixin: Graph store integration (sync, entity extraction).
 
 Extracted from manager.py as part of H5 mixin split.
+
+启用条件（双重闸门）：
+1. 配置 ``graph.enabled`` 为 True（``Settings().config.graph``）
+2. 显式调用 ``enable_graph_sync()``（main.py 装配处接线），或用 ``attach_graph_store()``
+   注入已装配的图存储
+
+降级策略：图库不可用/任何图操作异常时仅 ``logger.warning(..., exc_info=True)``，
+记忆写入/删除主流程不失败；图存储解析失败一次后关闭后续尝试，避免重复阻塞。
 """
+import hashlib
 from typing import Dict, List, Optional, TYPE_CHECKING
 
 from server.config import Settings
@@ -9,16 +18,82 @@ from server.config import Settings
 from ._common import logger
 
 if TYPE_CHECKING:
-    pass
+    from server.core.memory.graph_store import Entity, GraphStoreBase
 
 
 class _GraphIntegrationMixin:
     """Graph integration mixin: graph store sync and entity extraction."""
 
     def _init_graph_stores(self) -> None:
+        """初始化图谱同步状态（默认关闭，不在此阶段构造任何图数据库）。
+
+        初始化阶段不创建图数据库：避免服务/测试启动即拉起 Weaviate 探测与
+        data/graph.db 落盘。图存储按 agent 在首次同步时惰性获取
+        （``_resolve_graph_store``）或由 ``attach_graph_store`` 显式注入。
+        """
+        self._graph_stores: Dict[str, "GraphStoreBase"] = {}
+        self._graph_sync_configured = False
         self._graph_enabled = False
-        self._graph_stores = {}
-        logger.info("图数据库已移至独立模块（server/core/graph），MemoryManager 不再管理图存储")
+        logger.info("记忆→图谱同步默认关闭（需 graph.enabled=True 且 enable_graph_sync() 显式启用）")
+
+    def enable_graph_sync(self) -> bool:
+        """开启记忆→图谱同步（配置闸门）。
+
+        只有配置 ``graph.enabled`` 为 True 时才真正启用；返回是否启用成功。
+        启用后图存储仍按 agent 惰性创建，不在本方法内构造数据库。
+        """
+        try:
+            configured = bool(Settings().config.graph.enabled)
+        except Exception:
+            logger.warning("读取 graph.enabled 配置失败，记忆→图谱同步保持关闭", exc_info=True)
+            return False
+        if not configured:
+            logger.info("graph.enabled=False，记忆→图谱同步保持关闭")
+            return False
+        self._graph_sync_configured = True
+        self._graph_enabled = True
+        logger.info("记忆→图谱同步已启用（图存储按 agent 惰性创建）")
+        return True
+
+    def attach_graph_store(self, store: "GraphStoreBase", agent_id: str = "default") -> bool:
+        """注入已装配的图存储（配合 enable_graph_sync 使用；测试可注入临时库）。
+
+        未启用图同步时忽略注入并返回 False，配置闸门不可绕过。
+        """
+        if store is None:
+            return False
+        if not self._graph_sync_configured:
+            logger.warning("记忆→图谱同步未启用（enable_graph_sync 未生效），忽略图存储注入")
+            return False
+        self._graph_stores[agent_id or "default"] = store
+        self._graph_enabled = True
+        return True
+
+    def _resolve_graph_store(self, agent_id: str = "default") -> Optional["GraphStoreBase"]:
+        """按 agent 获取图存储：已注入直接用，否则经 dependencies 惰性创建。
+
+        图库装配失败（Weaviate/SQLite 初始化异常）时关闭后续尝试并返回 None，
+        使记忆主流程快速降级，不会每次写入都重复阻塞。
+        """
+        key = agent_id or "default"
+        store = self._graph_stores.get(key)
+        if store is not None:
+            return store
+        if not self._graph_sync_configured:
+            return None
+        try:
+            from server.dependencies import _get_or_create_graph_store
+
+            store = _get_or_create_graph_store(key)
+        except Exception:
+            logger.warning(
+                f"图存储不可用，关闭记忆→图谱同步: agent_id={key}", exc_info=True
+            )
+            self._graph_sync_configured = False
+            self._graph_enabled = False
+            return None
+        self._graph_stores[key] = store
+        return store
 
     def _sync_to_graph(
         self,
@@ -26,87 +101,114 @@ class _GraphIntegrationMixin:
         content: str,
         tags: Optional[List[str]] = None,
         metadata: Optional[Dict] = None,
+        agent_id: str = "default",
     ) -> None:
-        if not self._graph_enabled or not self._graph_stores:
+        """把记忆关联到图谱实体（实体 upsert + memory_ids 追加 + 实体间关系）。
+
+        性能：单条写入只做「实体名 + 类型」等值查重（命中 nodes.type 索引）+
+        必要的创建/更新，不引入全表扫描；关系去重走 depth=1 邻居查询。
+        所有图操作均为本地同步 SQLite 调用，任一步异常即 warning 带栈返回，
+        不阻塞、不使记忆主流程失败。
+        """
+        if not self._graph_enabled:
             logger.debug("图同步功能当前未启用，跳过同步")
+            return
+
+        store = self._resolve_graph_store(agent_id)
+        if store is None:
             return
 
         try:
             from server.core.memory.graph_store import (
+                ENTITY_TYPE_TO_LIBRARY,
                 Entity,
                 GraphLibrary,
-                ENTITY_TYPE_TO_LIBRARY,
+                Relation,
             )
 
             extracted_entities = self._extract_entities_from_content(content)
+            if not extracted_entities:
+                return
+
+            memory_id_str = str(memory_id)
+            # (实体名, 图库) -> 实体 ID，供关系阶段复用已落库的真实 ID
+            entity_ids: Dict[tuple, str] = {}
 
             for entity_info in extracted_entities:
-                entity_type = entity_info.get("type", "concept")
-                entity_name = entity_info.get("name", "")
-
+                entity_name = (entity_info.get("name") or "").strip()
+                entity_type = entity_info.get("type") or "concept"
                 if not entity_name:
                     continue
 
                 library = ENTITY_TYPE_TO_LIBRARY.get(entity_type, GraphLibrary.CONCEPT)
-                library_key = library.value
-
-                if library_key not in self._graph_stores:
-                    continue
-
-                import hashlib
-                entity_id = hashlib.md5(f"{entity_name}:{entity_type}".encode()).hexdigest()[:16]
-
-                entity = Entity(
-                    entity_id=entity_id,
-                    name=entity_name,
-                    entity_type=entity_type,
-                    properties={"memory_id": memory_id},
-                    memory_ids=[str(memory_id)],
-                )
-
                 try:
-                    self._graph_stores[library_key].create_entity(entity, library)
-                except Exception as e:
-                    logger.warning(f"创建图实体失败: {entity_name}, error={e}")
+                    existing = store.find_entity(entity_name, entity_type, library)
+                    if existing is not None:
+                        # 已存在实体：追加 memory_id，避免重复建同名实体
+                        if memory_id_str not in existing.memory_ids:
+                            store.update_entity(
+                                existing.entity_id,
+                                {"memory_ids": [*existing.memory_ids, memory_id_str]},
+                                library,
+                            )
+                        entity_ids[(entity_name, library)] = existing.entity_id
+                        continue
 
-            for i, entity_a in enumerate(extracted_entities):
-                for entity_b in extracted_entities[i + 1:]:
-                    entity_type_a = entity_a.get("type", "concept")
-                    entity_type_b = entity_b.get("type", "concept")
+                    entity = Entity(
+                        entity_id=hashlib.md5(
+                            f"{entity_name}:{entity_type}".encode()
+                        ).hexdigest()[:16],
+                        name=entity_name,
+                        entity_type=entity_type,
+                        properties={"memory_id": memory_id},
+                        memory_ids=[memory_id_str],
+                    )
+                    created = store.create_entity(entity, library)
+                    entity_ids[(entity_name, library)] = created.entity_id
+                except Exception:
+                    logger.warning(
+                        f"图实体同步失败: name={entity_name}, type={entity_type}, "
+                        f"memory_id={memory_id}",
+                        exc_info=True,
+                    )
 
-                    library_a = ENTITY_TYPE_TO_LIBRARY.get(entity_type_a, GraphLibrary.CONCEPT)
-                    library_b = ENTITY_TYPE_TO_LIBRARY.get(entity_type_b, GraphLibrary.CONCEPT)
-
+            keys = list(entity_ids.keys())
+            for i, (name_a, library_a) in enumerate(keys):
+                for name_b, library_b in keys[i + 1:]:
                     if library_a != library_b:
                         continue
 
-                    library_key = library_a.value
-
-                    if library_key not in self._graph_stores:
+                    entity_id_a = entity_ids[(name_a, library_a)]
+                    entity_id_b = entity_ids[(name_b, library_b)]
+                    if entity_id_a == entity_id_b:
                         continue
 
-                    from server.core.memory.graph_store import Relation
-
-                    entity_id_a = hashlib.md5(f"{entity_a['name']}:{entity_type_a}".encode()).hexdigest()[:16]
-                    entity_id_b = hashlib.md5(f"{entity_b['name']}:{entity_type_b}".encode()).hexdigest()[:16]
-
-                    relation = Relation(
-                        from_entity=entity_id_a,
-                        to_entity=entity_id_b,
-                        relation_type="related_to",
-                        strength=0.5,
-                        evidence_memory_ids=[str(memory_id)],
-                    )
-
                     try:
-                        self._graph_stores[library_key].create_relation(relation, library_a)
-                    except Exception as e:
-                        logger.warning(f"创建图关系失败: {entity_a['name']} -> {entity_b['name']}, error={e}")
+                        # 去重：同向关系已存在则不再新建（evidence 维持首次写入值）
+                        related = store.find_related_entities(
+                            entity_id_a, "related_to", library_a, depth=1
+                        )
+                        if any(item.entity_id == entity_id_b for item in related):
+                            continue
+
+                        relation = Relation(
+                            from_entity=entity_id_a,
+                            to_entity=entity_id_b,
+                            relation_type="related_to",
+                            strength=0.5,
+                            evidence_memory_ids=[memory_id_str],
+                        )
+                        store.create_relation(relation, library_a)
+                    except Exception:
+                        logger.warning(
+                            f"创建图关系失败: {name_a} -> {name_b}, memory_id={memory_id}",
+                            exc_info=True,
+                        )
 
         except ImportError:
-            logger.warning("图数据库模块未安装")
-        except Exception as e:
-            logger.warning(f"图同步失败: memory_id={memory_id}, error={e}")
+            logger.warning("图数据库模块未安装，跳过图同步", exc_info=True)
+        except Exception:
+            logger.warning(f"图同步失败: memory_id={memory_id}", exc_info=True)
 
     def _extract_entities_from_content(self, content: str) -> List[Dict]:
         """从内容中提取实体
@@ -228,41 +330,49 @@ JSON响应："""
 
         return unique_entities[:Settings().config.limits.memory.max_entities]
 
-    def _update_graph_on_delete(self, memory_id: int) -> None:
-        if not self._graph_enabled or not self._graph_stores:
+    def _update_graph_on_delete(self, memory_id: int, agent_id: str = "default") -> None:
+        """删除记忆后清理图实体上的 memory_ids 引用。
+
+        按 ``properties.memory_ids`` 反查实体（不再把 memory_id 当 entity_id 用）。
+        反查为库内范围扫描（删除低频，可接受）；单个图库失败仅 warning 跳过，
+        不影响记忆删除主流程。
+        """
+        if not self._graph_enabled:
             logger.debug("图同步功能当前未启用，跳过删除同步")
+            return
+
+        store = self._resolve_graph_store(agent_id)
+        if store is None:
             return
 
         try:
             from server.core.memory.graph_store import GraphLibrary
+        except ImportError:
+            logger.warning("图数据库模块未安装，跳过删除同步", exc_info=True)
+            return
 
-            for library_key, store in self._graph_stores.items():
-                try:
-                    library = GraphLibrary[library_key.upper()]
-                except KeyError:
+        memory_id_str = str(memory_id)
+        for library in GraphLibrary:
+            try:
+                entities = store.find_entities_by_memory_id(memory_id_str, library)
+            except Exception:
+                logger.warning(
+                    f"按 memory_id 反查图实体失败: library={library.value}, memory_id={memory_id}",
+                    exc_info=True,
+                )
+                continue
+
+            for entity in entities:
+                remaining = [mid for mid in entity.memory_ids if str(mid) != memory_id_str]
+                if remaining == entity.memory_ids:
                     continue
-
                 try:
-                    entities = store.find_related_entities(
-                        entity_id=str(memory_id),
-                        relation_type=None,
-                        library=library,
-                        depth=1,
+                    store.update_entity(
+                        entity.entity_id, {"memory_ids": remaining}, library
                     )
                 except Exception:
-                    continue
-
-                for entity in entities:
-                    if str(memory_id) in entity.memory_ids:
-                        new_memory_ids = [mid for mid in entity.memory_ids if mid != str(memory_id)]
-                        if new_memory_ids != entity.memory_ids:
-                            store.update_entity(
-                                entity.entity_id,
-                                {"memory_ids": new_memory_ids},
-                                library,
-                            )
-
-        except ImportError:
-            logger.warning("图数据库模块未安装")
-        except Exception as e:
-            logger.warning(f"更新图数据库失败: memory_id={memory_id}, error={e}")
+                    logger.warning(
+                        f"清理图实体 memory_ids 失败: entity_id={entity.entity_id}, "
+                        f"library={library.value}, memory_id={memory_id}",
+                        exc_info=True,
+                    )

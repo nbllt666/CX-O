@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional
 
 from server.config import Settings
 from server.core.logging_config import get_contextual_logger
+from server.core.utils import agent_storage_slug, resolve_agent_slug
 
 if TYPE_CHECKING:
     from .vector_store import SyncResult
@@ -74,6 +75,8 @@ class WeaviateVectorStore:
 
         self._client = None
         self._lock = threading.Lock()
+        # per-agent collection 名解析缓存（同一 agent 恒定落到同一 collection）
+        self._collection_name_cache: Dict[str, str] = {}
         self._initialize_client()
 
     def _initialize_client(self):
@@ -125,18 +128,43 @@ class WeaviateVectorStore:
     def _collection_name_for_agent(self, agent_id: str = "default") -> str:
         """根据 agent_id 生成 per-agent collection 名。
 
-        - agent_id 为 "default" 时返回 ``self.schema_class``（默认 ``CXOMemory``），保持向后兼容
-        - 其他 agent_id 返回 ``{schema_class}_{agent_id}``（如 ``CXOMemory_abc123``）
-        - agent_id 中的非字母数字字符会被替换为 ``_`` 以满足 Weaviate collection 命名规范
+        - agent_id 为 "default" / 空值时返回 ``self.schema_class``（默认
+          ``CXOMemory``），保持向后兼容
+        - 其他返回 ``{schema_class}_{可读前缀}_{sha1(agent_id)[:8]}``
+          （如 ``CXOMemory_abc123_1a2b3c4d``）。旧规则把 ``a-b`` 与 ``a_b``、
+          中文名等统一替换为 ``_`` 后同名，导致不同 agent 共用同一 collection。
+        - 存量兼容：首次解析时若新 collection 不存在而旧规则 collection 存在，
+          沿用旧名（只读复用，不迁移、不删除），并记录一条 INFO。
 
         迁移自 CXHMS: backend/core/memory/weaviate_store.py:L100-L112
         """
         if not agent_id or agent_id == "default":
             return self.schema_class
-        import re
 
-        safe_id = re.sub(r"[^a-zA-Z0-9_]", "_", agent_id)
-        return f"{self.schema_class}_{safe_id}"
+        key = str(agent_id)
+        cached = self._collection_name_cache.get(key)
+        if cached:
+            return cached
+
+        slug = agent_storage_slug(key)
+        if self._client is None:
+            # 未连接时不做存在性探测（也无法探测），保持新规则命名且不落缓存
+            return f"{self.schema_class}_{slug}"
+
+        slug, _using_legacy = resolve_agent_slug(key, self._collection_exists)
+        collection_name = f"{self.schema_class}_{slug}"
+        self._collection_name_cache[key] = collection_name
+        return collection_name
+
+    def _collection_exists(self, slug: str) -> bool:
+        """探测按后缀拼出的 collection 是否存在（探测失败按不存在处理）。"""
+        if self._client is None:
+            return False
+        try:
+            return bool(self._client.collections.exists(f"{self.schema_class}_{slug}"))
+        except Exception as e:  # noqa: BLE001 - 探测失败只降级，不阻断业务
+            logger.debug(f"探测 Weaviate collection 是否存在失败 ({slug}): {e}")
+            return False
 
     def _ensure_collection_for_agent(self, agent_id: str = "default") -> None:
         """按需为指定 agent 创建 collection（懒创建）。

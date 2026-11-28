@@ -10,6 +10,7 @@ fixture 中重置单例并禁用后台线程，使用 pytest tmp_path 独立临�
 import pytest
 
 from server.core.memory.manager import MemoryManager
+from server.core.utils import agent_storage_slug
 
 
 @pytest.fixture
@@ -68,13 +69,17 @@ class TestTableName:
         assert mgr._get_table_name("") == "memories"
 
     def test_agent_prefixed(self, mgr):
-        assert mgr._get_table_name("agent_x") == "memories_agent_x"
+        assert mgr._get_table_name("agent_x") == f"memories_{agent_storage_slug('agent_x')}"
 
     def test_agent_illegal_chars_sanitized(self, mgr):
-        assert mgr._get_table_name("a-b/c") == "memories_a_b_c"
+        # 旧规则会把 a-b/c 与 a_b_c 塌缩为同一张表；新规则追加 sha1 短哈希区分
+        name = mgr._get_table_name("a-b/c")
+        assert name.startswith("memories_a_b_c_")
+        assert name != mgr._get_table_name("a_b_c")
 
     def test_agent_digit_prefix_gets_prefix(self, mgr):
-        assert mgr._get_table_name("123") == "memories_agent_123"
+        assert mgr._get_table_name("123") == f"memories_{agent_storage_slug('123')}"
+        assert mgr._get_table_name("123").startswith("memories_agent_123_")
 
 
 class TestWriteGet:
@@ -245,7 +250,10 @@ class TestAgentIsolation:
 
     def test_agent_table_name_created(self, mgr):
         _write(mgr, "x", agent_id="custom-agent")
-        assert mgr._get_table_name("custom-agent") == "memories_custom_agent"
+        assert mgr._get_table_name("custom-agent") == (
+            f"memories_{agent_storage_slug('custom-agent')}"
+        )
+        assert mgr._get_table_name("custom-agent").startswith("memories_custom_agent_")
 
 
 class TestRowToMemory:

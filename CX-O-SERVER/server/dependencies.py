@@ -46,6 +46,8 @@ class ServiceState:
         self.cluster_bridge: Optional[Any] = None
         # 会话清理后台任务是否由本 worker 启动（非 leader 为 None，shutdown 据此跳过）
         self.session_cleanup_started: Optional[bool] = None
+        # 保留期巡检任务（audit_logs 等只增表清理，非 leader 为 None）
+        self.retention_sweeper: Optional[Any] = None
         # 模块11 独立知识库：per-agent 管理器注册表与共享嵌入模型（未装配时 None → 503）
         self.knowledge_registry: Optional[Any] = None
         self.embedding_model: Optional[Any] = None

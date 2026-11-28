@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react';
 import LiveConsolePage from './LiveConsolePage';
 import i18n from '../../i18n';
 import { healthApi } from '@/api/clients/health';
@@ -103,6 +103,40 @@ describe('LiveConsolePage 直播控制台页', () => {
     // 清屏：累计归零
     fireEvent.click(screen.getByText('清屏'));
     expect(screen.getByText('0')).toBeInTheDocument();
+  });
+
+  it('断开直播客户端：点击不立即调用 API，确认后才调用', async () => {
+    mockedHealth.getLiveClientStatus.mockResolvedValue({
+      status: 'connected',
+      connected: true,
+      client_id: 'cli-1',
+    } as unknown as { status: string });
+    render(<LiveConsolePage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '断开客户端' }));
+    // 仅打开确认框，未调用断开接口
+    expect(mockedHealth.disconnectLiveClient).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveTextContent('cli-1');
+    expect(screen.getByRole('dialog')).toHaveTextContent('后果');
+
+    fireEvent.click(screen.getByRole('button', { name: '确认断开' }));
+    await waitFor(() =>
+      expect(mockedHealth.disconnectLiveClient).toHaveBeenCalledWith('cli-1'),
+    );
+  });
+
+  it('断开直播客户端：取消确认不调用 API', async () => {
+    mockedHealth.getLiveClientStatus.mockResolvedValue({
+      status: 'connected',
+      connected: true,
+      client_id: 'cli-2',
+    } as unknown as { status: string });
+    render(<LiveConsolePage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '断开客户端' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(mockedHealth.disconnectLiveClient).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('后端查询失败时优雅降级展示「查询失败」', async () => {

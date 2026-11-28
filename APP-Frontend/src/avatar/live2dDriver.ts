@@ -4,6 +4,7 @@
  * 行为口径对齐 CX-O-Frontend avatar-driver.ts 的 Live2DAvatarDriver：
  * - 情绪经表达式混合（setExpressionMix）作用于参数层
  * - 直接 BlendShape（标签 [blend:]）合并进 parameterOverrides
+ * - 动作标签（[action:]）映射到模型 motion group 播放，无对应组时静默跳过
  * - 骨骼旋转 / 姿态保持 / 风场为 VRM 专属能力，Live2D 侧为空实现
  */
 import type {
@@ -161,8 +162,23 @@ export class Live2DDriver implements IAvatarDriver {
   /** 风场为 VRM 弹簧骨专属，空实现 */
   setWind(_params: Partial<WindParams>): void {}
 
-  /** 动作动画为 VRM 专属，Live2D 不支持，空实现 */
-  playAction(_action: string, _crossFadeTime?: number): void {}
+  /**
+   * 动作动画：把 `[action:name]` 映射到 Live2D motion group 播放（最小可用映射）。
+   *
+   * Live2D 无骨骼动画与交叉淡入参数，crossFadeTime 在引擎侧无对应能力，忽略。
+   * 模型无对应动作组时由 Live2DMotion 静默跳过（debug 留痕），不抛错、不打断 idle。
+   */
+  playAction(action: string, _crossFadeTime?: number): void {
+    if (!action?.trim()) {
+      console.debug('[live2d] 动作名为空，跳过');
+      return;
+    }
+    if (!this.motion) {
+      console.debug('[live2d] 驱动未绑定运行时，忽略动作:', action);
+      return;
+    }
+    this.motion.triggerActionMotion(action);
+  }
 
   /** 交互风为 VRM 专属，Live2D 不支持，空实现 */
   triggerInteractionWind(_intensity: number): void {}

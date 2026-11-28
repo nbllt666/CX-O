@@ -1,5 +1,6 @@
 """WebSocket 连接与消息管理器——管理客户端连接生命周期、消息路由与广播。"""
 import asyncio
+import inspect
 import json
 import logging
 import threading
@@ -119,6 +120,16 @@ class WebSocketManager:
     def __init__(self):
         self.connections: Dict[str, WebSocketConnection] = {}
         self.channels: Dict[str, Set[str]] = {}  # 频道 -> 客户端ID集合
+        # 双表职责划分（禁止混用，统一 action 注册表为 _action_handlers）：
+        # - _action_handlers：唯一的 action 注册表。server/handlers/* 下所有 action
+        #   处理器一律通过 register_action_handler 注册到这里，签名统一为
+        #   (websocket, message, client_id)；由 gateway 的 get_handler(action) 与
+        #   handle_action_message 分发。
+        # - message_handlers：仅承载 legacy type 路由的处理器（目前只有
+        #   ChatWebSocketHandler 的内部 type 处理器 chat/chat_stream/subscribe/
+        #   unsubscribe/ping/cancel/config），签名为 (client_id, message)，由
+        #   handle_message 按 message["type"] 分发。action 不得注册到此表，
+        #   否则 handle_action_message / get_handler 永远命中不到。
         self.message_handlers: Dict[str, Callable] = {}
         self._action_handlers: Dict[str, Callable] = {}
         self._cleanup_task: Optional[asyncio.Task] = None
@@ -449,18 +460,76 @@ class WebSocketManager:
                 del self.channels[channel]
 
     def register_handler(self, message_type: str, handler: Callable):
-        """注册消息处理器（基于 type 路由）"""
+        """注册消息处理器（legacy type 路由，签名 (client_id, message)）
+
+        仅用于按 message["type"] 分发的处理器（ChatWebSocketHandler 内部实现）。
+        action 处理器必须使用 ``register_action_handler``，否则 action 路由
+        （``get_handler`` / ``handle_action_message``）永远命中不到。
+        """
         self.message_handlers[message_type] = handler
         logger.debug(f"注册消息处理器: {message_type}")
 
     def register_action_handler(self, action: str, handler: Callable):
-        """注册 action 处理器（基于 action 路由）"""
+        """注册 action 处理器（签名必须为 (websocket, message, client_id)）"""
         self._action_handlers[action] = handler
         logger.debug(f"注册 action 处理器: {action}")
 
     def get_handler(self, action: str) -> Optional[Callable]:
         """获取 action 对应的处理器"""
         return self._action_handlers.get(action)
+
+    def validate_action_handlers(self) -> Dict[str, Any]:
+        """注册完成后自检：比对 protocol/actions.py 声明的 action 与已注册处理器。
+
+        校验两项（均只记 warning，不抛异常，避免阻断启动）：
+        1. ACTION_HANDLERS 中声明但 ``_action_handlers`` 未注册的 action；
+        2. 已注册处理器形参不足以接收 ``(websocket, message, client_id)`` 的签名错位。
+
+        Returns:
+            {"missing": [...], "signature_mismatch": [...], "registered": int}
+        """
+        from server.protocol.actions import ACTION_HANDLERS
+
+        missing = sorted(set(ACTION_HANDLERS) - set(self._action_handlers))
+
+        signature_mismatch = []
+        for action, handler in self._action_handlers.items():
+            try:
+                params = list(inspect.signature(handler).parameters.values())
+            except (TypeError, ValueError):
+                continue
+            has_var_positional = any(p.kind is p.VAR_POSITIONAL for p in params)
+            if has_var_positional:
+                continue
+            positional = [
+                p for p in params
+                if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+            ]
+            if len(positional) != 3:
+                signature_mismatch.append(action)
+
+        registered = len(self._action_handlers)
+        if missing:
+            logger.warning(
+                f"[WS-ACTION-SELFCHECK] {len(missing)}/{len(ACTION_HANDLERS)} 个声明 action "
+                f"未注册 handler（不阻断启动）: {', '.join(missing)}"
+            )
+        if signature_mismatch:
+            logger.warning(
+                f"[WS-ACTION-SELFCHECK] {len(signature_mismatch)} 个 action handler 签名不是 "
+                f"(websocket, message, client_id)（调用将 TypeError）: "
+                f"{', '.join(sorted(signature_mismatch))}"
+            )
+        logger.info(
+            f"[WS-ACTION-SELFCHECK] 已注册 action handler {registered} 个，"
+            f"声明 action {len(ACTION_HANDLERS)} 个，缺失 {len(missing)} 个，"
+            f"签名错位 {len(signature_mismatch)} 个"
+        )
+        return {
+            "missing": missing,
+            "signature_mismatch": sorted(signature_mismatch),
+            "registered": registered,
+        }
 
     def set_offline_callback(self, callback: Callable):
         """设置离线回调函数

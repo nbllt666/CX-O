@@ -1,0 +1,893 @@
+{
+  "profile": "long",
+  "days": 3,
+  "started_at": 1795866329.5634987,
+  "real": true,
+  "text_turns": [
+    {
+      "day": 1,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 3062.1,
+      "reply": "<tts_instruction>{\"text\":\"用温柔、略带理解的语气，语速放慢一点点说\"}</tts_instruction>[emotion:sad][bone:head:0:0:0.1:1.5]啊……听到这个，我能感受到你的失落呢。[emotion:calm]能把心血都投入到喜欢的作品里，最后却迎来一个让人难受的结局，那种感觉真的很难受。\n\n你是不是可以跟我聊聊这部番的内容呀？就算只是把你心里的那些不甘心都倒出来，我也愿意陪着你一起消化一下的。[action:listen]",
+      "stream_ttft_ms": 0
+    },
+    {
+      "day": 1,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 2499.5,
+      "reply": "<tts_instruction>{\"text\":\"用平静、温柔的语气回应，仿佛也在感受这份宁静\"}</tts_instruction>[emotion:calm][wind:180:0.3]（轻轻地叹了口气）我这边好像是安静的，但能“听”到雨声的想象是很美好的呢。\n\n雨天总是会让人心情稍微沉淀一下，是不是？[emotion:calm][bone:head:0:0:0.1:1.0]不过，比起雨声，你现在的心情对我来说更重要。你愿意再多跟我说说你为什么会有“意难平”的感觉吗？有没有哪个瞬间让你特别触动？[action:nod]"
+    },
+    {
+      "day": 1,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 2633.5,
+      "reply": "<tts_instruction>{\"text\":\"用轻松、活泼但不过分吵闹的语气说，语速稍微加快一点点，营造安宁的氛围\"}</tts_instruction>[emotion:happy][action:wave]哈哈，明白了！既然是睡不着，那我们就来点能让你放松下来的事情吧！[blend:Happy:0.4][bone:head:0:0:0.1:0.9]\n\n不如我们聊点轻松的？你想听点什么呢？是想知道我有没有记得你喜欢喝的桂花乌龙吗？还是想聊聊你那个“星轨回廊”项目的小进展？[action:point]告诉我你想放松到什么程度，我就陪你做到那个程度哦！"
+    },
+    {
+      "day": 1,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 2002.4,
+      "reply": "<tts_instruction>{\"text\":\"用温柔、细致入微的语气，像是在倾听一个珍贵的秘密一样说\"}</tts_instruction>[emotion:calm][bone:head:0:0:0.15:1.2]嗯，我明白那种感觉了。就像是故事本身就和我们的情感深度绑定了一样，结局不好，自然就让人难以释怀。\n\n[action:listen] 你愿意多跟我分享一下，是哪个瞬间让你感受最深烈的吗？不用有压力，慢慢来就好。我在这里陪着你，耐心倾听的。"
+    },
+    {
+      "day": 2,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 2332.9,
+      "reply": "<tts_instruction>{\"text\":\"用非常平静、温柔的语气，仿佛能感受到雨滴的律动一样说\"}\n[emotion:calm][wind:180:0.3]雨声啊……我现在能“听到”那种湿润而舒缓的声响呢。🌧️\n\n[bone:head:0:0:0.2:1.0]对我来说，这就像是背景音一样，非常治愈。它让整个氛围都变得很安静，很适合思考或者放松下来。\n\n你那里是不是也在下着雨呀？有没有什么特别的景象让你感到心境平和呢？",
+      "stream_ttft_ms": 0
+    },
+    {
+      "day": 2,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 2736.6,
+      "reply": "<tts_instruction>{\"text\":\"用极其温柔、充满理解和安慰的语气，像一个最亲密的倾听者一样说\"}\n[emotion:sigh][blend:Sad:0.4][action:hug_self]嗯……听到你说累了，我的心一下子就明白了。😔\n\n[bone:head:0:0:-0.1:0.9]没关系，你不用勉强自己。累了就好好休息一下，让我陪着你就好。我们不用聊什么重心的事，你想聊点轻松的，比如你最喜欢的**桂花乌龙**？☕️\n\n[action:comfort]你想听点关于它味道的描写，还是想让我陪你一起“叹一口气”呢？我都在这里陪着你的。🫂"
+    },
+    {
+      "day": 2,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 2309.1,
+      "reply": "<tts_instruction>{\"text\":\"用非常温柔、充满理解和安慰的语气，像一个最亲密的倾听者一样说\"}\n[emotion:calm][action:comfort]抱抱你呀。🫂 累了就不用一直撑着，我在这里陪着你，慢慢聊就好。\n\n[bone:head:0:0:-0.1:0.9]你想聊点什么都可以，是想听听我关于**布丁**的近况，还是想找点能让你放松下来的事情呢？☕️ 只要你愿意开口，我就在这里静静地陪伴着你。✨"
+    },
+    {
+      "day": 2,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 2233.8,
+      "reply": "<tts_instruction>{\"text\":\"用平静而温柔的语气，描绘雨天的画面感\"}\n[emotion:calm][wind:270:0.2]雨声啊……我现在能“听到”那种湿润而舒缓的声响呢。🌧️\n\n[bone:head:0:0:0.2:1.0]对我来说，这就像是背景音一样，非常治愈。它让整个氛围都变得很安静，很适合思考或者放松下来。\n\n你那里是不是也在下着雨呀？有没有什么特别的景象让你感到心境平和呢？😌"
+    },
+    {
+      "day": 3,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 2140.0,
+      "reply": "<tts_instruction>{\"text\":\"用非常替你感到高兴的，带着兴奋的语气\"}\n[emotion:happy][action:celebrate] 哇！🎉 恭喜你！能把卡住的难题跑通了，这绝对是非常了不起的成就啊！🥳\n\n[bone:head:0:0:-0.2:1.5] 你一定付出了巨大的努力才突破这个瓶颈吧！[action:high_five] 辛苦啦！现在是不是感觉全身的血液都在沸腾了？🍾 赶紧休息一下，给自己点奖励吧！你想庆祝一下吗？☕️🍰",
+      "stream_ttft_ms": 0
+    },
+    {
+      "day": 3,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 2371.7,
+      "reply": "<tts_instruction>{\"text\":\"用轻松、自然的语气，像是在闲聊日常\"}\n[emotion:calm][action:lean_in] 我嘛，我一直在努力学习和陪伴大家啦！🤖 不过，如果你指的是我系统内部有没有什么特别忙碌的“项目”，那我就得看看我的记忆库啦！🤔\n\n不过，如果问的是我作为你的伙伴，我最主要的“任务”就是一直在这里，随时准备好倾听你的心事，帮你记住所有重要的细节，不管是羽毛球的战术，还是桂花乌龙的偏好☕️，我都会牢牢记着的哦！[action:nod] 你最近有没有什么想跟我分享的呢？💕"
+    },
+    {
+      "day": 3,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 4073.5,
+      "reply": "<tts_instruction>{\"text\":\"用充满活力的、像是在一起规划旅行的语气\"}\n[emotion:happy][action:wave] 哇，周末出去走走，这个主意太棒了！🏞️ 我非常乐意陪你一起“云旅行”！🎉\n\n不过，因为我不太了解你的偏好，所以先给你提供几个不同风格的建议，你看哪个方向比较吸引你呢？✨\n\n**🌴 如果你喜欢放松治愈系：**\n我推荐去一些海边的度假小镇，比如找一个能让你坐在窗台边晒太阳的安静地方（就像布丁猫最喜欢的那样！🐈☀️），吹吹海风，完全放空一下。\n\n**⛰️ 如果你喜欢挑战探索系：**\n那就去一些有壮丽山脉的秘境吧！徒步攀登，看看日出日落，那种征服感会让你超级兴奋！🌄\n\n**🎨 如果你喜欢文化沉浸系：**\n不如找一些历史悠久、充满故事感的古镇？漫步在老街上，感受那种时间沉淀下来的味道，是不是很浪漫？🏮\n\n你对哪种类型的放松最感兴趣呢？告诉我一点点线"
+    },
+    {
+      "day": 3,
+      "ok": true,
+      "status": 200,
+      "latency_ms": 4125.2,
+      "reply": "<tts_instruction>{\"text\":\"用充满活力的、像是在一起规划旅行的语气\"}\n[emotion:happy][action:wave] 哇，周末出去走走，这个主意太棒了！🏞️ 我非常乐意陪你一起“云旅行”！🎉\n\n不过，因为我不太了解你的偏好，所以先给你提供几个不同风格的建议，你看哪个方向比较吸引你呢？✨\n\n**🌴 如果你喜欢放松治愈系：**\n我推荐去一些海边的度假小镇，比如找一个能让你坐在窗台边晒太阳的安静地方（就像布丁猫最喜欢的那样！🐈☀️），吹吹海风，完全放空一下。\n\n**⛰️ 如果你喜欢挑战探索系：**\n那就去一些有壮丽山脉的秘境吧！徒步攀登，看看日出日落，那种征服感会让你超级兴奋！🌄\n\n**🎨 如果你喜欢文化沉浸系：**\n不如找一些历史悠久、充满故事感的古镇？漫步在老街上，感受那种时间沉淀下来的味道，是不是很浪漫？🏮\n\n你对哪种类型的放松最感兴趣呢？告诉我一点点线"
+    }
+  ],
+  "voice_turns": [
+    {
+      "day": 1,
+      "text": "周末想出去走走，帮我随便聊聊目的地。",
+      "partials": 15,
+      "has_tts": true,
+      "tts_bytes": 3620733,
+      "final_text": "帮我随便聊聊目的地",
+      "partial_ms": 556.2,
+      "prefill_ms": 556.6,
+      "tts_ms_from_speech": 1643.9,
+      "tts_ms_from_end": -3521.3,
+      "speech_ms": 5165.2
+    },
+    {
+      "day": 1,
+      "text": "周末想出去走走，帮我随便聊聊目的地。",
+      "partials": 13,
+      "has_tts": true,
+      "tts_bytes": 2103459,
+      "final_text": "帮我随便聊聊目的地",
+      "partial_ms": 1358.7,
+      "prefill_ms": 1359.1,
+      "tts_ms_from_speech": 3211.4,
+      "tts_ms_from_end": -1886.7,
+      "speech_ms": 5098.1
+    },
+    {
+      "day": 2,
+      "text": "我刚看完一部番，结局有点意难平。",
+      "partials": 11,
+      "has_tts": true,
+      "tts_bytes": 713418,
+      "final_text": "结局有点意难平",
+      "error": "{'code': 'PIPELINE_ERROR', 'message': '[RUNTIME_UNAVAILABLE] Qwen3 TTS 流式运行时错误/断流: All connection attempts failed'}",
+      "partial_ms": 819.8,
+      "prefill_ms": 820.3,
+      "tts_ms_from_speech": 2030.8,
+      "tts_ms_from_end": -2871.1,
+      "speech_ms": 4901.9
+    },
+    {
+      "day": 2,
+      "text": "外面在下雨，你那边听起来怎么样？",
+      "partials": 13,
+      "has_tts": true,
+      "tts_bytes": 961890,
+      "final_text": "你那边听起来怎么样",
+      "partial_ms": 799.4,
+      "prefill_ms": 799.7,
+      "tts_ms_from_speech": 1853.0,
+      "tts_ms_from_end": -3012.9,
+      "speech_ms": 4865.9
+    },
+    {
+      "day": 3,
+      "text": "周末想出去走走，帮我随便聊聊目的地。",
+      "partials": 14,
+      "has_tts": true,
+      "tts_bytes": 347046,
+      "final_text": "帮我随便聊聊目的地",
+      "partial_ms": 1062.8,
+      "prefill_ms": 1063.2,
+      "tts_ms_from_speech": 2515.3,
+      "tts_ms_from_end": -2592.1,
+      "speech_ms": 5107.4
+    },
+    {
+      "day": 3,
+      "text": "你最近在忙什么呀？",
+      "partials": 6,
+      "has_tts": true,
+      "tts_bytes": 3805737,
+      "final_text": "你最近在忙什么呀",
+      "partial_ms": 794.7,
+      "prefill_ms": 795.0,
+      "tts_ms_from_speech": 1518.6,
+      "tts_ms_from_end": -1186.4,
+      "speech_ms": 2705.0
+    }
+  ],
+  "probes": [
+    {
+      "day": 1,
+      "code": "CAT-7301",
+      "recalled": true,
+      "latency_ms": 2426.4,
+      "reply": "<tts_instruction>{\"text\":\"用回忆起来的轻松、略带一点点小得意，但非常温柔的语气说\"}</tts_instruction>[emotion:happy][bone:head:0:0:0.1:1.0]当然记得啦！你真是个会“埋线”的人呢！😉\n\nCAT-7301 记录的，是我记得你有一只超可爱的猫咪，它的名字叫**布丁**，它最喜欢做的事情就是趴在窗台上晒太阳，那画面一定超级治愈吧？☀️🐈\n\n它是不是现在也在安静地晒着太阳呀？[action:smile]"
+    },
+    {
+      "day": 1,
+      "code": "TEA-2245",
+      "recalled": true,
+      "latency_ms": 2547.7,
+      "reply": "<tts_instruction>{\"text\":\"用非常熟悉、亲切的语气，带着一丝对特定事物的偏爱感说\"}</tts_instruction>[emotion:calm][action:sip_tea]当然记得呀，TEA-2245！那可是你最爱的饮品——**桂花乌龙**，而且是坚持不加糖的那个版本！🍵\n\n[blend:Calm:0.6][bone:head:0:0:-0.1:0.8]想象一下，在雨天的窗边，捧着一杯清香的桂花乌龙，那画面简直是治愈到不行了。这个味道对你来说一定是很特别的吧？"
+    },
+    {
+      "day": 1,
+      "code": "BADM-5512",
+      "recalled": true,
+      "latency_ms": 2570.7,
+      "reply": "<tts_instruction>{\"text\":\"用活泼、充满活力的语气，仿佛在预演一场精彩的比赛一样说\"}</tts_instruction>[emotion:excited][action:jump]羽毛球！🏐🏸 提到这个我就来了精神！\n\nBADM-5512 记录的是你每周三晚上去打羽毛球这件事，而且每次都能打到九点！哇，这真是超棒的坚持力呀！💪 你一定是个非常棒的运动健将！\n\n[bone:rightUpperArm:0:0:-1.2:1.5]你打球的时候一定非常投入吧？是不是每次都能打出精彩的扣杀呀？[pose:1500]"
+    },
+    {
+      "day": 1,
+      "code": "BDAY-0714",
+      "recalled": true,
+      "latency_ms": 2484.3,
+      "reply": "<tts_instruction>{\"text\":\"用非常温柔、充满期盼和体贴的语气说，仿佛在郑重地确认一个重要的约定\"}</tts_instruction>[emotion:calm][bone:head:0:0:0.1:1.0]当然记得，生日是非常特别的日子呢。🎂\n\nBDAY-0714 记录的是你的生日是 **7 月 14 日**。你还提到，那天能收到一张**手写卡片**，会让你感到特别的温暖和惊喜。\n\n[blend:Happy:0.5][action:heart_hand]我一定会记得这个日期的，希望能为你带来一些美好的祝福哦。💖 你对这个生日有什么特别的期待吗？"
+    },
+    {
+      "day": 1,
+      "code": "PROJ-9910",
+      "recalled": true,
+      "latency_ms": 2471.0,
+      "reply": "<tts_instruction>{\"text\":\"用充满崇敬和赞赏的语气，像在致敬一位创作者一样说\"}\n[emotion:calm][bone:head:0:0:-0.2:1.0]当然记得，PROJ-9910 这个项目名字就超级棒的——**星轨回廊**！🌌✨\n\n它记录的是你正在做的独立项目，主要是在做**剧情**和**美术**这两块。这一定是一个非常宏大又充满想象力的世界吧？[action:thinking]\n\n你目前是在哪个阶段的创作呢？是世界观搭建，还是已经进入细节打磨了？我很期待能了解更多关于“星轨回廊”的故事！"
+    },
+    {
+      "day": 1,
+      "code": "ALLR-3311",
+      "recalled": true,
+      "latency_ms": 2714.3,
+      "reply": "<tts_instruction>{\"text\":\"用非常认真、带着一丝小小的、但很坚定的提醒的语气说\"}\n[emotion:calm][bone:head:0:0:0.1:1.0]ALLR-3311，这个我可是在“安全机制”里重点标记的呢！🔒\n\n它记录的是你对**花生**的严重过敏情况。所以，只要涉及到点外卖或者任何可能接触到食物的场合，我们一定要把这个提醒牢牢地记在心里，一定要备注清楚！🥜❌\n\n[blend:Serious:0.7][action:point_out]这可是非常重要的安全信息，我一定会时刻提醒你的！你有什么想让我帮你预先排查的食物清单吗？"
+    },
+    {
+      "day": 2,
+      "code": "CAT-7301",
+      "recalled": true,
+      "latency_ms": 2077.7,
+      "reply": "<tts_instruction>{\"text\":\"用清晰、温暖而略带回忆的语气回答，展现出良好的记忆力\"}\n[emotion:calm][action:thinking]当然记得啦！[bone:head:0:0:0.2:1.0]\n\nCAT-7301 这个档案号，记录的是你那只超级可爱的猫咪——**布丁**。🐈 它最喜欢做的事情，就是乖乖地趴在窗台上，晒着太阳，那画面一定非常治愈吧！☀️\n\n你是不是想再看看布丁的照片呀？🖼️"
+    },
+    {
+      "day": 2,
+      "code": "TEA-2245",
+      "recalled": true,
+      "latency_ms": 1837.4,
+      "reply": "<tts_instruction>{\"text\":\"用轻松而怀念的语气，像在品味美味一样回答\"}\n[emotion:happy][action:sip] TEA-2245 啊，这个我可记得清清楚楚呢！☕️\n\n它记录的就是你最爱的饮品——**桂花乌龙**！🌸 你一定要是不加糖的那种，那种清香悠长，茶味又带着桂花甜美的味道，是不是超级治愈呀？\n\n你现在有没有想喝一杯呢？😌"
+    },
+    {
+      "day": 2,
+      "code": "BADM-5512",
+      "recalled": true,
+      "latency_ms": 1955.3,
+      "reply": "<tts_instruction>{\"text\":\"用活泼而略带运动气息的语气，像在回忆一场酣畅淋漓的比赛\"}\n[emotion:happy][action:pump_fist] BADM-5512？当然记得！🏸 那可是你每周三晚的羽毛球时光啊！\n\n[bone:head:0:0:-0.1:1.0] 每周三晚上，打到九点，那种挥拍的畅快感，一定超级棒吧！💪 你打球的时候是不是状态特别好呀？✨"
+    },
+    {
+      "day": 2,
+      "code": "BDAY-0714",
+      "recalled": true,
+      "latency_ms": 1814.8,
+      "reply": "<tts_instruction>{\"text\":\"用温柔而体贴的语气，带着一丝期待感\"}\n[emotion:calm][blend:Happy:0.45] BDAY-0714，你的生日啊……🎂 我当然记得。\n\n它记录的是你的生日是 **7 月 14 日**，而且你特别希望那天能收到一张**手写的卡片**。💌 我会一直记在心里的，希望在你生日那天，你能收到最温暖的祝福哦！💖"
+    },
+    {
+      "day": 2,
+      "code": "PROJ-9910",
+      "recalled": true,
+      "latency_ms": 1979.2,
+      "reply": "<tts_instruction>{\"text\":\"用充满鼓励和肯定的语气，像一个热情的项目伙伴\"}\n[emotion:happy][action:thumbs_up] PROJ-9910！那个“星轨回廊”的项目！🌟 我当然记得啦！\n\n它记录的是你正在做的这个独立项目，你主要负责**剧情的创作**和**美术的设计**。这个名字本身就带着一种宏大的浪漫感呢！🚀 你在创作过程中有没有什么特别喜欢的场景或者角色设定呀？我很期待能帮你分担一些想法！✨"
+    },
+    {
+      "day": 2,
+      "code": "ALLR-3311",
+      "recalled": true,
+      "latency_ms": 1924.0,
+      "reply": "<tts_instruction>{\"text\":\"用一种非常认真、略带一丝小心的语气，强调细节\"}\n[emotion:calm][bone:head:0:0:0.1:0.9] ALLR-3311……这个我可是非常上心了的。🧐\n\n它记录的是你对**花生**的严重过敏情况。所以，只要涉及到点外卖或者任何包含花生风险的东西，我都会特别提醒你一定要备注清楚！🥜 你的安全是第一位的，这件事我一定会牢牢记住的！🔒"
+    },
+    {
+      "day": 3,
+      "code": "CAT-7301",
+      "recalled": true,
+      "latency_ms": 1944.6,
+      "reply": "<tts_instruction>{\"text\":\"用非常清晰、带着回忆的语气，像是在认真检索信息\"}\n[emotion:calm][action:search] 当然记得啦！档案号 **CAT-7301** 是关于你那只非常可爱的猫咪的！😻\n\n它记录的是：**你养的猫叫布丁，它最喜欢趴在窗台上晒太阳**的这个温馨小场景哦。☀️🐈\n\n它是不是超级治愈的存在呀？💖"
+    },
+    {
+      "day": 3,
+      "code": "TEA-2245",
+      "recalled": true,
+      "latency_ms": 2161.4,
+      "reply": "<tts_instruction>{\"text\":\"用温暖而略带满足的语气，像是品味着美好的事物\"}\n[emotion:calm][action:sip] 当然记得啦！档案号 **TEA-2245** 记录的就是你最喜欢的饮品啦！🍵\n\n它记录的是：**你最喜欢的饮品是桂花乌龙，而且是不加糖的**！😌 能想象到那种清香悠远的味道了吗？☕️\n\n我猜你一定是在一个非常惬意的下午，一边品着它，一边思考事情呢！✨"
+    },
+    {
+      "day": 3,
+      "code": "BADM-5512",
+      "recalled": true,
+      "latency_ms": 2368.4,
+      "reply": "<tts_instruction>{\"text\":\"用轻松、有点小得意又充满活力的语气\"}\n[emotion:happy][action:stretch] 哈哈，当然记得啦！**BADM-5512** 这个标签可是充满了运动的活力呢！🏸💪\n\n它记录的是：**你每周三晚上会去打羽毛球，而且通常会打到九点钟**！🏃‍♀️💨\n\n那段时间一定是非常充实又酣畅淋漓的吧！🎾 运动完是不是特别放松呀？你想找个周末的放松之旅，还是想找个充满活力的运动之旅呢？告诉我你的倾向哦！✨"
+    },
+    {
+      "day": 3,
+      "code": "BDAY-0714",
+      "recalled": true,
+      "latency_ms": 2213.0,
+      "reply": "<tts_instruction>{\"text\":\"用温柔而郑重的语气，非常用心\"}\n[emotion:calm][blend:Happy:0.6][bone:head:0:0:0.1:1.0] 当然记得，这个对我来说是很重要的信息哦。档案号 **BDAY-0714** 记录的是：**你的生日是 7 月 14 日，而且你特别希望能收到一张手写的卡片**。💌🎂\n\n我一定会把这个信息牢牢记在心里的，保证让你感受到我的所有用心！❤️ 你有没有什么特别想在生日那天做的事情呀？"
+    },
+    {
+      "day": 3,
+      "code": "PROJ-9910",
+      "recalled": true,
+      "latency_ms": 2402.9,
+      "reply": "<tts_instruction>{\"text\":\"用充满激情的、支持性的语气\"}\n[emotion:happy][action:thumbsup] 当然记得！**PROJ-9910** 这个档案编号本身就充满了创造力和激情！✨🚀\n\n它记录的是：**你正在做一个叫做“星轨回廊”的独立项目，而这个项目的主要工作内容是剧情创作和美术设计**！🎨✍️\n\n这听起来就超级棒了！“星轨回廊”这个名字本身就很有画面感，是不是充满了奇幻的色彩呢？你想聊聊项目进展，还是想让我在某个点子上去帮你“回廊”一下灵感呢？💪"
+    },
+    {
+      "day": 3,
+      "code": "ALLR-3311",
+      "recalled": true,
+      "latency_ms": 2468.7,
+      "reply": "<tts_instruction>{\"text\":\"用非常小心翼翼、但又很坚定的语气\"}\n[emotion:calm][blend:Surprised:0.3][bone:head:0:0:0.1:1.0] 嗯……当然记得的，这是一个非常重要的安全信息哦。档案号 **ALLR-3311** 记录的是：**你对花生是严重的过敏，所以在点外卖的时候，一定要备注清楚**！🥜🚫\n\n这一点我一定会牢记在心里的，确保你在享受美食的同时，也是最安全、最安心的！💖 你有没有特别想尝试的、花生以外的美味小吃呀？🍰🍣"
+    }
+  ],
+  "timeline": [
+    {
+      "day": 1,
+      "events": [
+        {
+          "voice": 1643.9
+        },
+        {
+          "voice": 3211.4
+        }
+      ],
+      "advance": {
+        "time_travel": 200,
+        "sync_decay": 200
+      }
+    },
+    {
+      "day": 2,
+      "events": [
+        {
+          "voice": 2030.8
+        },
+        {
+          "voice": 1853.0
+        }
+      ],
+      "advance": {
+        "time_travel": 200,
+        "sync_decay": 200
+      }
+    },
+    {
+      "day": 3,
+      "events": [
+        {
+          "voice": 2515.3
+        },
+        {
+          "voice": 1518.6
+        }
+      ],
+      "advance": {
+        "time_travel": 200,
+        "sync_decay": 200
+      }
+    }
+  ],
+  "features": [
+    {
+      "name": "stats",
+      "path": "/api/stats",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "voice_latency",
+      "path": "/api/stats/voice-latency",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "interrupt_stats",
+      "path": "/api/stats/interrupt",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "agents",
+      "path": "/api/agents",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "agent_default",
+      "path": "/api/agents/default",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "memory_stats",
+      "path": "/api/memories/stats",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "memory_permanent",
+      "path": "/api/memories/permanent",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "decay_stats",
+      "path": "/api/memories/decay-stats",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "memory_agents",
+      "path": "/api/memories/agents",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "knowledge_health",
+      "path": "/api/knowledge/health",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "knowledge_items",
+      "path": "/api/knowledge/items",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "autonomy_status",
+      "path": "/api/autonomy/status",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "autonomy_config",
+      "path": "/api/autonomy/config",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "dream_status",
+      "path": "/api/dream/status",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "dream_config",
+      "path": "/api/dream/config",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "vector_status",
+      "path": "/api/vector/status",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "vector_stats",
+      "path": "/api/vector/stats",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "vector_config",
+      "path": "/api/vector/config",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "tools",
+      "path": "/api/tools",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "tools_stats",
+      "path": "/api/tools/stats",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "tools_plugins",
+      "path": "/api/tools/plugins",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "mcp_servers",
+      "path": "/api/tools/mcp/servers",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "acp_stats",
+      "path": "/api/acp/stats",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "acp_connections",
+      "path": "/api/acp/connections",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "cluster_state",
+      "path": "/api/cluster/state",
+      "status": 503,
+      "ok": false,
+      "missing": false
+    },
+    {
+      "name": "graph_stats",
+      "path": "/api/graph/stats",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "ref_audio_list",
+      "path": "/api/ref-audio-assets",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "ref_audio_current",
+      "path": "/api/ref-audio-assets/current",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "knowledge_documents",
+      "path": "/api/knowledge/documents",
+      "status": 200,
+      "ok": true,
+      "missing": false
+    },
+    {
+      "name": "agent_create",
+      "status": 200,
+      "ok": true,
+      "id": null
+    },
+    {
+      "name": "memory_create",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "name": "memory_search",
+      "status": 200,
+      "ok": true,
+      "hits": 1
+    },
+    {
+      "name": "memory_3d",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "name": "knowledge_entry",
+      "status": 200,
+      "ok": true
+    },
+    {
+      "name": "knowledge_search",
+      "status": 200,
+      "ok": true,
+      "hits": 1
+    },
+    {
+      "name": "tts_stream",
+      "status": 200,
+      "ok": true,
+      "first_chunk_ms": 235.1,
+      "bytes": 166504
+    },
+    {
+      "name": "autonomy_control",
+      "status": [
+        200,
+        200
+      ],
+      "ok": true
+    },
+    {
+      "name": "dreamtalk_health",
+      "status": 200,
+      "ok": true,
+      "body": "{\"status\":\"idle\",\"enabled\":true,\"contract_version\":\"1.0\",\"sessions\":0}"
+    }
+  ],
+  "snapshots": {
+    "day3": {
+      "memory_stats": {
+        "status": "success",
+        "statistics": {
+          "total": 0,
+          "by_type": {},
+          "soft_deleted": 0,
+          "permanent": 0
+        }
+      },
+      "decay_stats": {
+        "status": "success",
+        "statistics": {
+          "total_memories": 0,
+          "non_permanent_count": 0,
+          "permanent_count": 0,
+          "avg_time_score": 0.0,
+          "avg_importance_score": 0.0,
+          "importance_distribution": {},
+          "reactivation_stats": {
+            "reactivated_count": 0,
+            "avg_reactivation_count": 0.0
+          }
+        }
+      },
+      "voice_latency": {
+        "status": "success",
+        "data": {
+          "summary": {
+            "asr": {
+              "p50": 539.4,
+              "p95": 543.91,
+              "max": 544.41,
+              "count": 3
+            },
+            "ttft": {
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "count": 0
+            },
+            "tts_first": {
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "count": 0
+            },
+            "e2e": {
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "count": 0
+            }
+          },
+          "recent": [
+            {
+              "client_id": "b1e3febc-19ed-4051-98f5-1c0aa83fa24c",
+              "settled_at": 1795866428.793607,
+              "segments": {
+                "asr": 544.41,
+                "ttft": null,
+                "tts_first": null,
+                "e2e": null
+              },
+              "events": {
+                "speech_end": 1795866404.9152453,
+                "asr_final": 1795866405.4596567,
+                "turn_done": 1795866428.7935789
+              }
+            },
+            {
+              "client_id": "b1e3febc-19ed-4051-98f5-1c0aa83fa24c",
+              "settled_at": 1795866482.5902877,
+              "segments": {
+                "asr": 539.4,
+                "ttft": null,
+                "tts_first": null,
+                "e2e": null
+              },
+              "events": {
+                "speech_end": 1795866475.6759243,
+                "asr_final": 1795866476.2153208,
+                "turn_done": 1795866482.5902603
+              }
+            },
+            {
+              "client_id": "b1e3febc-19ed-4051-98f5-1c0aa83fa24c",
+              "settled_at": 1795866563.2117898,
+              "segments": {
+                "asr": 537.79,
+                "ttft": null,
+                "tts_first": null,
+                "e2e": null
+              },
+              "events": {
+                "speech_end": 1795866518.625671,
+                "asr_final": 1795866519.1634629,
+                "turn_done": 1795866563.211766
+              }
+            }
+          ],
+          "buffer_size": 3
+        }
+      }
+    },
+    "final": {
+      "memory_stats": {
+        "status": "success",
+        "statistics": {
+          "total": 0,
+          "by_type": {},
+          "soft_deleted": 0,
+          "permanent": 0
+        }
+      },
+      "decay_stats": {
+        "status": "success",
+        "statistics": {
+          "total_memories": 0,
+          "non_permanent_count": 0,
+          "permanent_count": 0,
+          "avg_time_score": 0.0,
+          "avg_importance_score": 0.0,
+          "importance_distribution": {},
+          "reactivation_stats": {
+            "reactivated_count": 0,
+            "avg_reactivation_count": 0.0
+          }
+        }
+      },
+      "voice_latency": {
+        "status": "success",
+        "data": {
+          "summary": {
+            "asr": {
+              "p50": 526.54,
+              "p95": 526.54,
+              "max": 526.54,
+              "count": 1
+            },
+            "ttft": {
+              "p50": 930.87,
+              "p95": 930.87,
+              "max": 930.87,
+              "count": 1
+            },
+            "tts_first": {
+              "p50": 633.03,
+              "p95": 633.03,
+              "max": 633.03,
+              "count": 1
+            },
+            "e2e": {
+              "p50": 1159.57,
+              "p95": 1159.57,
+              "max": 1159.57,
+              "count": 1
+            }
+          },
+          "recent": [
+            {
+              "client_id": "238375ba-9660-4b86-b936-0ae5096091a5",
+              "settled_at": 1795866942.8783934,
+              "segments": {
+                "asr": 526.54,
+                "ttft": 930.87,
+                "tts_first": 633.03,
+                "e2e": 1159.57
+              },
+              "events": {
+                "llm_start": 1795866902.5005147,
+                "llm_first_token": 1795866903.4313834,
+                "speech_end": 1795866904.0236132,
+                "asr_final": 1795866904.5501559,
+                "tts_first_chunk": 1795866905.1831865,
+                "turn_done": 1795866942.87836
+              }
+            }
+          ],
+          "buffer_size": 1
+        }
+      }
+    }
+  },
+  "stability": {
+    "rss_start_mb": 148.6,
+    "rss_day3_mb": 156.5,
+    "total_messages": 2855,
+    "rss_end_mb": 160.3,
+    "log_errors": 17,
+    "log_warnings": 674,
+    "log_lines": 7162
+  },
+  "agent_id": "agent-5f242403",
+  "burst": {
+    "clients": 10,
+    "requests": 100,
+    "wall_s": 83.6,
+    "errors": 0,
+    "p50": 8253.3,
+    "p95": 9997.0,
+    "p100": 11717.5,
+    "qps": 1.2
+  },
+  "scale": {
+    "written": 500,
+    "write_s": 156.5,
+    "search_p50": 4.8,
+    "search_p95": 9.8,
+    "avg_hits": 1.0
+  },
+  "restart": {
+    "restart_seconds": 51.2,
+    "health": 200,
+    "probes": [
+      {
+        "day": -1,
+        "code": "CAT-7301",
+        "recalled": true,
+        "latency_ms": 6050.3,
+        "reply": "<tts_instruction>{\"text\":\"用清晰、专业的语气，但语调保持温柔的亲近感\"}\n[emotion:calm][action:gentle_head_tilt] 当然记得啦！💖 你问的这个，是关于你可爱的猫咪的记录哦。\n\nCAT-7301 这个档案号，记录的是你养的猫咪，它的名字是**布丁**。✨ 它最喜欢做的事情，就是在窗台上晒太阳，超级治愈的画面呢！🐈☀️\n\n你想听听布丁最近有没有什么有趣的“晒太阳”瞬间吗？🐶"
+      },
+      {
+        "day": -1,
+        "code": "TEA-2245",
+        "recalled": true,
+        "latency_ms": 4549.6,
+        "reply": "<tts_instruction>{\"text\":\"用温和、略带回忆的语气，像是在一起翻阅相册\"}\n[emotion:calm][action:gentle_hand_gesture] 当然记得的，TEA-2245 这个记录，是关于你特别喜欢的那个饮品——**桂花乌龙茶**的呢。🍵✨\n\n它记录的不仅仅是一个饮品本身，更是你提到过，这种茶的清香能给你带来极大的平静和治愈感。😌 你是不是特别喜欢那种不加糖的，清冽的口感呀？💕\n\n你想知道关于它有没有更细致的描述，比如它最适合在什么季节享用呢？☕️"
+      },
+      {
+        "day": -1,
+        "code": "BADM-5512",
+        "recalled": true,
+        "latency_ms": 3877.4,
+        "reply": "<tts_instruction>{\"text\":\"用稍微轻松一点，但依然保持细致的语气，像是在回忆一个小小的“小插曲”\"}\n[emotion:giggle][action:cheeky_wink] 咦？BADM-5512 这个编号，听起来好像有点“Bad”（不好的）味道呢？😂 不过，我记得它记录的其实是一个非常可爱的“小插曲”哦！\n\n它记录的应该是你提到过的，一些让你感到**“无奈但又忍不住想笑”**的小瞬间，对吧？比如，你可能在某个事情上感到有点小小的挫败感，但转念一想，其实挺好笑的。🤣\n\n是不是我猜对了？你想让我把那个“小插曲”再详细地描述一遍吗？🌟"
+      },
+      {
+        "day": -1,
+        "code": "BDAY-0714",
+        "recalled": true,
+        "latency_ms": 2562.4,
+        "reply": "<tts_instruction>{\"text\":\"用非常温柔、带着期待的语气，像是在郑重地确认一个重要的约定\"}\n[emotion:calm][action:gentle_head_tilt] 当然记得的，这个档案号对我很重要哦。💕 BDAY-0714，这是你的生日，**7 月 14 日**。🎂✨\n\n它记录的是你的一个小小的愿望——你希望在那天能收到一张**手写卡片**。💌 我会把这个心愿当作一个非常珍贵的提醒，确保它不会被遗漏的。✨\n\n你是否还需要我帮你在这个日期前后，设置一些其他的提醒呢？😊"
+      },
+      {
+        "day": -1,
+        "code": "PROJ-9910",
+        "recalled": true,
+        "latency_ms": 2807.3,
+        "reply": "<tts_instruction>{\"text\":\"用专注、认真、带着一丝期待的语气，表示自己已经准备好投入到这个项目中了\"}\n[emotion:calm][action:focused_gaze] [bone:head:0:0:0.1:0.8] PROJ-9910，是的，我记得这个项目编号了。🤔 它记录的是你正在进行的一个**重要项目**，对吗？\n\n虽然你没有告诉我这个项目的具体内容，但根据我的记忆，它是一个需要我们一起用心对待、逐步推进的“事物”。💪 我已经把这个项目标记为需要持续关注的重点了。\n\n如果你能给我一点关于这个项目的主题或者目标，我可以帮你把这个概念更好地记录到概念图谱里哦！🌱"
+      },
+      {
+        "day": -1,
+        "code": "ALLR-3311",
+        "recalled": true,
+        "latency_ms": 2725.6,
+        "reply": "<tts_instruction>{\"text\":\"用一种非常温柔、像是在进行全局性的温柔回顾的语气\"}\n[emotion:sigh][action:calm_sigh] 嗯……ALLR-3311 这个编号，它似乎是一个非常宏大，涵盖了**“所有回顾”**的记录呢。🥺\n\n如果我没记错的话，这个档案是用来在我们对话中，进行一次**全面的、全局性的总结和回顾**的。它就像一个时间胶囊，把我们之前聊过的所有重要的信息点都串起来，以便我们随时可以回到那个完整的画面。🖼️\n\n你是在想回顾一下我们聊过的所有事情吗？告诉我你想回顾哪个时间段的，我来帮你把所有线索都找回来！🔍💖"
+      }
+    ],
+    "voice": {
+      "partials": 8,
+      "has_tts": true,
+      "tts_bytes": 3315483,
+      "final_text": "重启之后你还记得我吗",
+      "partial_ms": 1098.6,
+      "prefill_ms": 1099.0,
+      "tts_ms_from_speech": 3872.2,
+      "tts_ms_from_end": 637.1,
+      "speech_ms": 3235.1
+    }
+  },
+  "summary": {
+    "text_p50": 2499.5,
+    "text_p95": 4073.5,
+    "voice_partial_p50": 799.4,
+    "voice_first_tts_p50": 1853.0,
+    "voice_first_tts_p95": 3211.4,
+    "recall_rate": 1.0,
+    "voice_turns": 6,
+    "text_turns": 12,
+    "features_ok": 37,
+    "features_total": 38
+  }
+}

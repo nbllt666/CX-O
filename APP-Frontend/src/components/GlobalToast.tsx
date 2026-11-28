@@ -42,7 +42,7 @@ function ToastBody({ item }: { item: GlobalToastItem }) {
       message = t('events.clusterGeneric', { topic: item.topic || '-' });
   }
   return (
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 flex-1" data-selectable>
       <p className="text-sm font-medium">{t('events.clusterTitle')}</p>
       <p className="text-sm opacity-90">{message}</p>
     </div>

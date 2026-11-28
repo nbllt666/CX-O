@@ -126,6 +126,6 @@ def register_mcp_handlers(manager: "WebSocketManager"):
                 message=str(e)
             ))
 
-    manager.register_handler(MCPActions.CONNECT, handle_mcp_connect)
-    manager.register_handler(MCPActions.TOOLS, handle_mcp_tools)
-    manager.register_handler(MCPActions.CALL, handle_mcp_call)
+    manager.register_action_handler(MCPActions.CONNECT, handle_mcp_connect)
+    manager.register_action_handler(MCPActions.TOOLS, handle_mcp_tools)
+    manager.register_action_handler(MCPActions.CALL, handle_mcp_call)

@@ -968,6 +968,9 @@
       "clientId": "Client ID",
       "disconnectClient": "Disconnect",
       "disconnectClientFailed": "Disconnect failed",
+      "disconnectConfirmTitle": "Disconnect the live client?",
+      "disconnectConfirmDesc": "Target: live client {{clientId}}. Consequence: the live connection to the backend drops immediately; danmaku and streaming resume only after the client reconnects.",
+      "disconnectConfirm": "Disconnect client",
       "pushInfoTitle": "Push Info",
       "pushServer": "Push Server URL",
       "pushServerHint": "For OBS custom streaming; real push start/stop is done by encoder/backend",
@@ -1263,7 +1266,10 @@
     "title": "Pet Window",
     "subtitle": "Live2D / VRM avatar mounts here",
     "avatar": {
-      "disabled": "No avatar enabled. Pick a Live2D / VRM avatar in Settings."
+      "disabled": "No avatar enabled. Pick a Live2D / VRM avatar in Settings.",
+      "notConfigured": "No avatar model configured. Pick an avatar in Settings.",
+      "fileNotFound": "Avatar model file not found. Check the model path in your avatar settings.",
+      "loadFailed": "Failed to load the avatar. Try again later or pick another avatar."
     },
     "chat": {
       "placeholder": "Send a message...",
@@ -1380,6 +1386,9 @@
       "disconnected": "Disconnected",
       "disconnect": "Disconnect",
       "disconnectFailed": "Failed to disconnect. Please retry.",
+      "disconnectConfirmTitle": "Disconnect the live client?",
+      "disconnectConfirmDesc": "Target: live client {{clientId}}. Consequence: the live connection to the backend drops immediately; danmaku and streaming resume only after the client reconnects.",
+      "disconnectConfirm": "Disconnect client",
       "checkFailed": "Failed to query status"
     },
     "backend": {
@@ -1411,6 +1420,9 @@
       "inputPlaceholder": "Enter admin key (saved value is not shown)",
       "save": "Save",
       "clear": "Clear",
+      "clearConfirmTitle": "Clear the admin key?",
+      "clearConfirmDesc": "Target: the admin key stored on this machine. Consequence: admin and memory endpoints immediately become unauthorized and the key has to be entered again.",
+      "clearConfirm": "Clear key",
       "hint": "The key is stored only in local browser storage (aligned with the backend ADMIN_API_KEY). Without it, memory endpoints and WebSocket connections are rejected; once saved, HTTP requests carry x-api-key and WebSocket URLs append token"
     },
     "audio": {
@@ -1544,6 +1556,9 @@
       "delete": "Delete",
       "deleting": "Deleting...",
       "deleteFailed": "Failed to delete adapter",
+      "deleteConfirmTitle": "Delete this adapter?",
+      "deleteConfirmDesc": "Target: adapter {{name}}. Consequence: the LoRA weights are permanently removed from the server, any applied offset stops working and cannot be recovered.",
+      "deleteConfirm": "Delete adapter",
       "trainingTime": "Trained at",
       "sceneBase": "Base",
       "sceneStreaming": "Streaming",
@@ -1566,6 +1581,12 @@
       "start": "Start service",
       "stop": "Stop",
       "restart": "Restart",
+      "restartConfirmTitle": "Restart the backend service?",
+      "restartConfirmDesc": "Target: local backend service (port {{port}}). Consequence: running chats, voice sessions and training jobs are interrupted, live clients must reconnect, and the service needs a few seconds to come back.",
+      "restartConfirm": "Restart service",
+      "stopConfirmTitle": "Stop the backend service?",
+      "stopConfirmDesc": "Target: local backend service (port {{port}}). Consequence: all AI features in the management UI and pet become unavailable and must be started again manually.",
+      "stopConfirm": "Stop service",
       "logs": "Service logs",
       "noLogs": "No logs",
       "loadLogsFailed": "Failed to load logs. Check the backend service"

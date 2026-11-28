@@ -19,6 +19,7 @@
 
 import json
 import os
+import sqlite3
 import time
 
 import pytest
@@ -33,7 +34,7 @@ from server.api.routers.agents import _cleanup_agent_knowledge
 from server.core.exceptions import CoreException
 from server.core.knowledge import KnowledgeRegistry
 from server.core.knowledge.config import resolve_project_path
-from server.core.knowledge.manager import safe_agent_id
+from server.core.knowledge.manager import legacy_safe_agent_id, safe_agent_id
 from server.core.knowledge.vector_index import KnowledgeVectorIndex
 
 KNOWLEDGE = "/api/knowledge"
@@ -219,15 +220,9 @@ def test_cleanup_protects_default_agent(client):
 # --------------------------------------------------------------------------- #
 # 4. registry 缺失（重启后未访问过的 agent）仍清理 db/文件与 collection
 # --------------------------------------------------------------------------- #
-def test_cleanup_without_registry_still_removes_files_and_collection(
-    tmp_path, monkeypatch
-):
-    db_dir = tmp_path / "data"
-    files_dir = tmp_path / "files"
-    db_dir.mkdir()
-    (files_dir / "agent_orphan").mkdir(parents=True)
-
-    config = {
+def _knowledge_config(db_dir, files_dir) -> dict:
+    """构造清理链路使用的最小知识库配置（关闭向量，保留 FTS）。"""
+    return {
         "db_dir": str(db_dir),
         "db_filename_prefix": "knowledge",
         "files_dir": str(files_dir),
@@ -236,15 +231,64 @@ def test_cleanup_without_registry_still_removes_files_and_collection(
         "fts_enabled": True,
         "max_document_size_mb": 1,
     }
+
+
+def _make_legacy_land(db_dir, files_dir, legacy_slug: str, owner_ids) -> tuple[str, str]:
+    """构造旧规则落点（SQLite 库 + 文件目录），返回 ``(db_path, files_root)``。
+
+    ``owner_ids`` 决定库内 `knowledge_documents.agent_id` 的取值，用于验证
+    「旧落点记录全部归属当前 agent 才清理」的归属校验。
+    """
+    db_path = os.path.join(str(db_dir), f"knowledge_{legacy_slug}.db")
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS knowledge_documents ("
+            "document_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL)"
+        )
+        for index, owner in enumerate(owner_ids):
+            conn.execute(
+                "INSERT INTO knowledge_documents (document_id, agent_id) VALUES (?, ?)",
+                (f"legacy-doc-{index}", owner),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    files_root = os.path.join(str(files_dir), legacy_slug)
+    os.makedirs(files_root, exist_ok=True)
+    with open(os.path.join(files_root, "keep.txt"), "w", encoding="utf-8") as handle:
+        handle.write("legacy")
+    return db_path, files_root
+
+
+def _patch_knowledge_config(monkeypatch, config: dict) -> None:
+    """把清理链路读取的知识库配置指向测试临时目录。"""
     monkeypatch.setattr(
         "server.core.knowledge.config.load_knowledge_config",
         lambda *args, **kwargs: dict(config),
     )
 
-    calls: list[str] = []
 
-    def fake_delete_agent_collection(self, agent_id):
-        calls.append(agent_id)
+def test_cleanup_without_registry_still_removes_files_and_collection(
+    tmp_path, monkeypatch
+):
+    db_dir = tmp_path / "data"
+    files_dir = tmp_path / "files"
+    db_dir.mkdir()
+    files_dir.mkdir()
+    new_slug = safe_agent_id("agent_orphan")
+    legacy_slug = legacy_safe_agent_id("agent_orphan")
+    assert new_slug != legacy_slug  # 新旧落点规则必须不同，否则本用例无意义
+    (files_dir / new_slug).mkdir(parents=True)
+
+    config = _knowledge_config(db_dir, files_dir)
+    _patch_knowledge_config(monkeypatch, config)
+
+    calls: list[tuple[str, bool]] = []
+
+    def fake_delete_agent_collection(self, agent_id, include_legacy=True):
+        calls.append((agent_id, include_legacy))
         return True
 
     monkeypatch.setattr(
@@ -256,21 +300,80 @@ def test_cleanup_without_registry_still_removes_files_and_collection(
     state.knowledge_registry = None
     deps.set_service_state(state)
     try:
-        db_path = os.path.join(str(db_dir), "knowledge_agent_orphan.db")
+        # 新落点后缀为新规则（可读前缀 + sha1 短哈希）
+        db_path = os.path.join(str(db_dir), f"knowledge_{new_slug}.db")
         for suffix in ("", "-wal", "-shm"):
             with open(f"{db_path}{suffix}", "w", encoding="utf-8") as handle:
                 handle.write("orphan")
-        keep_file = files_dir / "agent_orphan" / "keep.txt"
+        keep_file = files_dir / new_slug / "keep.txt"
         keep_file.write_text("orphan", encoding="utf-8")
+        # 旧落点（改造前落点）：库内记录全部归属当前 agent
+        legacy_db, legacy_files = _make_legacy_land(
+            db_dir, files_dir, legacy_slug, ["agent_orphan"]
+        )
 
+        _cleanup_agent_knowledge("agent_orphan")
+
+        # 幂等：重复清理（新/旧落点均已不存在）不得抛 FileNotFoundError
         _cleanup_agent_knowledge("agent_orphan")
     finally:
         deps.set_service_state(deps.ServiceState())
 
     for suffix in ("", "-wal", "-shm"):
         assert not os.path.exists(f"{db_path}{suffix}")
-    assert not os.path.exists(str(files_dir / "agent_orphan"))
-    assert calls == ["agent_orphan"]
+        assert not os.path.exists(f"{legacy_db}{suffix}")
+    assert not os.path.exists(str(files_dir / new_slug))
+    assert not os.path.exists(legacy_files)
+    # 首次清理：旧落点归属当前 agent → collection 连带删旧落点名；
+    # 二次清理：旧落点已不存在 → 只删新落点名（幂等且不误删）
+    assert calls == [("agent_orphan", True), ("agent_orphan", False)]
+
+
+# --------------------------------------------------------------------------- #
+# 4b. 旧落点记录归属其他 agent 时保留（知识库无归属元数据 → 以库内 agent_id 为准）
+# --------------------------------------------------------------------------- #
+def test_cleanup_keeps_legacy_land_owned_by_another_agent(tmp_path, monkeypatch):
+    db_dir = tmp_path / "data"
+    files_dir = tmp_path / "files"
+    db_dir.mkdir()
+    files_dir.mkdir()
+    new_slug = safe_agent_id("agent_orphan")
+    legacy_slug = legacy_safe_agent_id("agent_orphan")
+    (files_dir / new_slug).mkdir(parents=True)
+
+    _patch_knowledge_config(monkeypatch, _knowledge_config(db_dir, files_dir))
+    calls: list[tuple[str, bool]] = []
+
+    def fake_delete_agent_collection(self, agent_id, include_legacy=True):
+        calls.append((agent_id, include_legacy))
+        return True
+
+    monkeypatch.setattr(
+        KnowledgeVectorIndex, "delete_agent_collection", fake_delete_agent_collection
+    )
+
+    state = deps.ServiceState()
+    state.knowledge_registry = None
+    deps.set_service_state(state)
+    try:
+        db_path = os.path.join(str(db_dir), f"knowledge_{new_slug}.db")
+        with open(db_path, "w", encoding="utf-8") as handle:
+            handle.write("orphan")
+        legacy_db, legacy_files = _make_legacy_land(
+            db_dir, files_dir, legacy_slug, ["someone_else"]
+        )
+
+        _cleanup_agent_knowledge("agent_orphan")
+    finally:
+        deps.set_service_state(deps.ServiceState())
+
+    # 新落点照常清理
+    assert not os.path.exists(db_path)
+    assert not os.path.exists(str(files_dir / new_slug))
+    # 旧落点归属他人 → 保留（db/目录 + collection 旧名均不动）
+    assert os.path.exists(legacy_db)
+    assert os.path.isdir(legacy_files)
+    assert calls == [("agent_orphan", False)]
 
 
 # --------------------------------------------------------------------------- #
@@ -289,10 +392,10 @@ def test_cleanup_deletes_collection_when_manager_not_cached(tmp_path, monkeypatc
         embedding_model=None,
     )
 
-    calls: list[str] = []
+    calls: list[tuple[str, bool]] = []
 
-    def fake_delete_agent_collection(self, agent_id):
-        calls.append(agent_id)
+    def fake_delete_agent_collection(self, agent_id, include_legacy=True):
+        calls.append((agent_id, include_legacy))
         return True
 
     monkeypatch.setattr(
@@ -327,7 +430,8 @@ def test_cleanup_deletes_collection_when_manager_not_cached(tmp_path, monkeypatc
         for suffix in ("", "-wal", "-shm"):
             assert not os.path.exists(f"{db_path}{suffix}")
         assert not os.path.exists(files_root)
-        assert calls == ["agent_uncached"]
+        # 旧落点不存在 → 只删新落点 collection 名
+        assert calls == [("agent_uncached", False)]
     finally:
         deps.set_service_state(deps.ServiceState())
         registry.close_all()

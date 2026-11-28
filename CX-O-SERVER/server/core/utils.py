@@ -1,14 +1,16 @@
 """通用工具函数——共享 HTTP 客户端、深度合并、有界 IO 执行器等跨模块复用能力。"""
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -16,6 +18,118 @@ import httpx
 def iso_now() -> str:
     """返回 ISO 8601 带时区（UTC）时间戳。"""
     return datetime.now(timezone.utc).isoformat()
+
+
+# ============================================================================
+# per-agent 存储落点命名（记忆表 / Weaviate collection / 知识库 db+目录）
+# ----------------------------------------------------------------------------
+# 旧规则（v1）把 agent_id 中非 [a-zA-Z0-9_] 字符替换为 `_` 作为落点后缀，存在
+# 跨角色串库：`a-b` 与 `a_b` 清洗后同名；中文名（「张三」「李四」）全部塌缩为
+# `__`，不同 agent 落进同一张表 / 同一个 collection。
+#
+# 新规则（v2）：可读前缀 + sha1(agent_id)[:8]
+#     slug = {cleaned[:24]}_{sha1(raw)[:8]}
+# 同一 agent_id 恒定得到同一后缀（确定性）；不同 agent_id 极难碰撞；
+# 最长 24+1+8=33 字符，叠加 memories_ / schema_class_ / knowledge_ 前缀后仍远低于
+# SQLite 表名、Windows 文件名与 Weaviate collection 命名上限。
+#
+# 存量兼容：`legacy_agent_slug` 保留旧规则，`resolve_agent_slug` 在新落点不存在
+# 而旧落点存在时回退旧名（只读复用；不迁移、不重命名、不删除任何既有数据）。
+# ============================================================================
+
+_AGENT_SLUG_UNSAFE_RE = re.compile(r"[^a-zA-Z0-9_]")
+_AGENT_SLUG_READABLE_MAX = 24
+_AGENT_SLUG_HASH_LEN = 8
+DEFAULT_AGENT_ID = "default"
+
+_agent_slug_logger = logging.getLogger(__name__)
+
+
+def legacy_agent_slug(agent_id: Any) -> str:
+    """旧版（v1）agent_id 清洗规则，仅用于存量落点回退。
+
+    与改造前 memory / knowledge 三处实现逐字符等价：`default` / 空值 →
+    ``default``；非 ``[a-zA-Z0-9_]`` 替换为 ``_``；清洗后不以字母或下划线
+    开头时补 ``agent_`` 前缀。
+
+    Args:
+        agent_id: 原始 agent 标识
+
+    Returns:
+        旧规则后缀；default / 空值返回 ``default``
+    """
+    raw = str(agent_id or "").strip()
+    if not raw or raw == DEFAULT_AGENT_ID:
+        return DEFAULT_AGENT_ID
+    cleaned = _AGENT_SLUG_UNSAFE_RE.sub("_", raw)
+    if not cleaned:
+        return DEFAULT_AGENT_ID
+    if not (cleaned[0].isalpha() or cleaned[0] == "_"):
+        cleaned = f"agent_{cleaned}"
+    return cleaned
+
+
+def agent_storage_slug(agent_id: Any) -> str:
+    """新版（v2）碰撞安全的 agent 落点后缀。
+
+    公式 ``{可读前缀}_{sha1(agent_id)[:8]}``：
+      - 可读前缀：非 ``[a-zA-Z0-9_]`` 替换为 ``_`` 后截断到 24 字符；不以字母
+        或下划线开头时补 ``agent_``；
+      - 哈希：取 ``str(agent_id).strip()`` 原始字节的 sha1 前 8 位十六进制
+        （≈4.3e9 空间，两个不同 agent 碰撞概率可忽略）。
+
+    Args:
+        agent_id: 原始 agent 标识
+
+    Returns:
+        稳定后缀；default / 空值返回空串（调用方保留「无后缀」主落点）
+    """
+    raw = str(agent_id or "").strip()
+    if not raw or raw == DEFAULT_AGENT_ID:
+        return ""
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:_AGENT_SLUG_HASH_LEN]
+    readable = _AGENT_SLUG_UNSAFE_RE.sub("_", raw)[:_AGENT_SLUG_READABLE_MAX]
+    if not readable:
+        readable = "agent"
+    elif not (readable[0].isalpha() or readable[0] == "_"):
+        readable = f"agent_{readable}"
+    return f"{readable}_{digest}"
+
+
+def resolve_agent_slug(agent_id: Any, exists: Callable[[str], bool]) -> Tuple[str, bool]:
+    """解析 agent 落点后缀，必要时回退旧版落点（存量数据可见性）。
+
+    回退条件（同时成立）：旧落点存在（``exists(legacy)`` 为真）且新落点不存在
+    （``exists(new)`` 为假）。命中时返回旧后缀并写一条 INFO，说明沿用旧落点、
+    不做迁移。
+
+    Args:
+        agent_id: 原始 agent 标识
+        exists: 探测「某后缀对应的落点是否已存在」的回调（SQLite 表 /
+            Weaviate collection / 知识库 db 文件各自实现）
+
+    Returns:
+        ``(slug, using_legacy)``；default / 空值返回 ``("", False)``
+    """
+    new_slug = agent_storage_slug(agent_id)
+    if not new_slug:
+        return "", False
+
+    legacy = legacy_agent_slug(agent_id)
+    if legacy != DEFAULT_AGENT_ID and legacy != new_slug:
+        try:
+            legacy_present = bool(exists(legacy))
+            new_present = bool(exists(new_slug))
+        except Exception as exc:  # 探测失败按新规则处理，不阻断业务
+            _agent_slug_logger.debug(f"agent 落点存在性探测失败，按新规则处理: {exc}")
+            legacy_present = new_present = False
+        if legacy_present and not new_present:
+            _agent_slug_logger.info(
+                f"Agent '{agent_id}' 沿用旧版落点后缀 '{legacy}'"
+                f"（新规则后缀 '{new_slug}' 尚不存在，为保证既有数据可见不做迁移）"
+            )
+            return legacy, True
+    return new_slug, False
 
 
 def new_uuid() -> str:
