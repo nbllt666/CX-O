@@ -80,9 +80,13 @@ ADMIN_CONFIG_UPDATE_WHITELIST: Dict[str, Set[str]] = {
     "logging": {"level"},
     # system：仅 debug（host/port/workers/leader_lock_path 等结构性字段不放开）
     "system": {"debug"},
-    # executor：显式 3 字段（asr_infer_workers/spk_engine_workers/spk_inflight_max/
-    # tts_concurrency/tts_backpressure_mode/asr_recv_queue_maxsize 不放开）
-    "executor": {"io_pool_size", "danmaku_concurrency", "interrupt_concurrency"},
+    # executor：全量 9 字段（2026-12-12 人类裁决放开语音并发治理 6 字段，
+    # 数值边界由 _CONFIG_NUMERIC_BOUNDS 与 tts_backpressure_mode 枚举守卫兜底）
+    "executor": {
+        "io_pool_size", "danmaku_concurrency", "interrupt_concurrency",
+        "asr_infer_workers", "spk_engine_workers", "spk_inflight_max",
+        "tts_concurrency", "tts_backpressure_mode", "asr_recv_queue_maxsize",
+    },
     # autonomy：顶层标量 5 字段（rss_sources/platforms 为列表不放开）+ 子节标量
     # 深层路径（schedule.quiet_windows 与 permissions 列表字段不放开）
     "autonomy": {
@@ -115,15 +119,17 @@ ADMIN_CONFIG_UPDATE_WHITELIST: Dict[str, Set[str]] = {
         "sleep_confirmation.timeout_sec", "sleep_confirmation.prompt_template",
         "sleep_confirmation.cooldown_seconds",
     },
-    # dreamtalk：DreamTalk 双 LLM 梦境 16 个顶层字段（DreamTalkSection 全量键）；
+    # dreamtalk：DreamTalk 双 LLM 梦境 17 个顶层字段（DreamTalkSection 全量键）；
     # enabled 布尔、mode_weights / db_dir / db_filename 字符串，均不参与数值区间。
+    # chapters 为嵌套节（T7b 章节拐点，默认关闭）：整体替换后需重启生效，
+    # 合法性由 DreamTalkSection 解析时重新校验。
     "dreamtalk": {
         "enabled", "model", "dreamer_model", "director_model",
         "max_rounds", "context_turns", "mode_weights",
         "director_temperature", "dreamer_temperature",
         "wild_director_temperature", "wild_dreamer_temperature",
         "db_dir", "db_filename", "recall_limit",
-        "summary_title_max_chars", "summary_max_chars",
+        "summary_title_max_chars", "summary_max_chars", "chapters",
     },
 }
 # 兼容旧名：扁平 frozenset 视图（"节.子路径" 展平），既有引用语义零变更
@@ -138,11 +144,19 @@ _CONFIG_NUMERIC_FIELDS = frozenset({"max_tokens", "port", "temperature"})
 _CONFIG_STRING_FIELDS = frozenset({"provider", "model", "host"})
 # 新增节数值上界（GN-004 OBS-1）：(父路径, 字段) → (下界, 上界) 闭区间；
 # 超上界/负值统一复用既有 ADMIN_CONFIG_VALUE_TYPE 错误码
-_CONFIG_NUMERIC_BOUNDS: Dict[Tuple[str, str], Tuple[float, float]] = {
-    # executor：线程池/信号量上界，防超大值重启后线程爆炸/内存膨胀
+# TTS 背压模式枚举（对齐 server/config.py ExecutorConfig.tts_backpressure_mode 契约）
+_TTS_BACKPRESSURE_MODES = frozenset({"wait", "drop"})
+
+_CONFIG_NUMERIC_BOUNDS: Dict[Tuple[str, str], Tuple[float, float]] = {    # executor：线程池/信号量上界，防超大值重启后线程爆炸/内存膨胀
     ("executor", "io_pool_size"): (0, 64),
     ("executor", "danmaku_concurrency"): (0, 256),
     ("executor", "interrupt_concurrency"): (0, 256),
+    # 语音链路并发治理：下界定 1（线程/信号量至少 1），上界防线程/内存膨胀
+    ("executor", "asr_infer_workers"): (1, 32),
+    ("executor", "spk_engine_workers"): (1, 64),
+    ("executor", "spk_inflight_max"): (0, 64),
+    ("executor", "tts_concurrency"): (1, 256),
+    ("executor", "asr_recv_queue_maxsize"): (0, 100000),
     # limits.context：整数计数上界
     ("limits.context", "max_messages"): (0, 100000),
     ("limits.context", "window_size"): (0, 100000),
@@ -230,6 +244,10 @@ def _check_new_section_value(path: str, obj: Any, field: str, value: Any) -> Non
     if (prefix, field) == ("logging", "level") and str(value).upper() not in _LOGGING_LEVELS:
         raise AdminControlError(
             f"ADMIN_CONFIG_VALUE_TYPE: {path} 非法日志级别，可选 {'/'.join(sorted(_LOGGING_LEVELS))}"
+        )
+    if (prefix, field) == ("executor", "tts_backpressure_mode") and str(value) not in _TTS_BACKPRESSURE_MODES:
+        raise AdminControlError(
+            f"ADMIN_CONFIG_VALUE_TYPE: {path} 非法背压模式，可选 {'/'.join(sorted(_TTS_BACKPRESSURE_MODES))}"
         )
     if (
         prefix.endswith(".schedule")
@@ -440,54 +458,62 @@ class AdminControlPlane:
         if not isinstance(params, dict) or not params:
             raise AdminControlError("ADMIN_CONFIG_UPDATE_EMPTY: params 需为非空 {path: value} 映射")
 
-        from server.config import get_settings
+        from server.config import _CONFIG_SAVE_LOCK, get_settings
 
-        cfg = get_settings().config
         touched_sections = set()
-        for path, value in params.items():
-            # 白名单校验：节 → 子路径两级映射（子路径可含点号表达深层路径）
-            segments = path.split(".")
-            section = segments[0]
-            sub = ".".join(segments[1:])
-            allowed = ADMIN_CONFIG_UPDATE_WHITELIST.get(section)
-            if allowed is None or sub not in allowed:
-                raise AdminControlError(f"ADMIN_CONFIG_FIELD_NOT_ALLOWED: {path}（白名单外字段）")
-            # 轻量类型校验（叶子名粒度，llm/models 既有语义）：数值字段拒绝布尔冒充，
-            # 字符串字段拒绝非字符串
-            field = segments[-1]
-            if field in _CONFIG_NUMERIC_FIELDS and (
-                isinstance(value, bool) or not isinstance(value, (int, float))
-            ):
-                raise AdminControlError(
-                    f"ADMIN_CONFIG_VALUE_TYPE: {path} 需为数值（temperature 可为浮点，其余为整数）"
-                )
-            if field in _CONFIG_STRING_FIELDS and not isinstance(value, str):
-                raise AdminControlError(f"ADMIN_CONFIG_VALUE_TYPE: {path} 需为字符串")
-
-            # 定位落点对象：逐段 getattr 走到父对象（兼容 llm.<field>、
-            # models.<slot>.<field> 既有两层路径与 limits.context.<field>、
-            # autonomy.schedule.<field> 等深层路径，保持向后兼容）
-            obj: Any = cfg
-            for seg in segments[:-1]:
-                obj = getattr(obj, seg, None)
-                if obj is None:
+        # 两阶段提交：先全量校验（路径/白名单/类型/边界）到暂存列表，任一失败整体
+        # 拒绝、不产生部分写入；全部通过后再统一 setattr + save_config。整段持
+        # config.py 既有 _CONFIG_SAVE_LOCK（RLock，save_config 内同锁可重入），
+        # 避免校验期间配置被并发改写、内存配置与 config.json 分叉。
+        staged: list = []
+        with _CONFIG_SAVE_LOCK:
+            cfg = get_settings().config
+            for path, value in params.items():
+                # 白名单校验：节 → 子路径两级映射（子路径可含点号表达深层路径）
+                segments = path.split(".")
+                section = segments[0]
+                sub = ".".join(segments[1:])
+                allowed = ADMIN_CONFIG_UPDATE_WHITELIST.get(section)
+                if allowed is None or sub not in allowed:
+                    raise AdminControlError(f"ADMIN_CONFIG_FIELD_NOT_ALLOWED: {path}（白名单外字段）")
+                # 轻量类型校验（叶子名粒度，llm/models 既有语义）：数值字段拒绝布尔冒充，
+                # 字符串字段拒绝非字符串
+                field = segments[-1]
+                if field in _CONFIG_NUMERIC_FIELDS and (
+                    isinstance(value, bool) or not isinstance(value, (int, float))
+                ):
                     raise AdminControlError(
-                        f"ADMIN_CONFIG_FIELD_UNKNOWN: {path}（配置节/槽位不存在）"
+                        f"ADMIN_CONFIG_VALUE_TYPE: {path} 需为数值（temperature 可为浮点，其余为整数）"
                     )
-            # 字段存在性校验：llm.port 等白名单内但配置模型无该字段的路径在此拒绝
-            if not hasattr(obj, field):
-                raise AdminControlError(f"ADMIN_CONFIG_FIELD_UNKNOWN: {path}（字段不存在）")
-            # 新增节路径感知守卫（类型镜像/上界/枚举格式）；llm/models 维持既有校验
-            if section not in ("llm", "models"):
-                _check_new_section_value(path, obj, field, value)
-            setattr(obj, field, value)
-            touched_sections.add(section)
+                if field in _CONFIG_STRING_FIELDS and not isinstance(value, str):
+                    raise AdminControlError(f"ADMIN_CONFIG_VALUE_TYPE: {path} 需为字符串")
 
-        # 原子落盘（save_config 内部持 _CONFIG_SAVE_LOCK，同步写）
-        try:
-            get_settings().save_config()
-        except Exception as e:
-            raise AdminControlError(f"ADMIN_CONFIG_SAVE_FAILED: {e}")
+                # 定位落点对象：逐段 getattr 走到父对象（兼容 llm.<field>、
+                # models.<slot>.<field> 既有两层路径与 limits.context.<field>、
+                # autonomy.schedule.<field> 等深层路径，保持向后兼容）
+                obj: Any = cfg
+                for seg in segments[:-1]:
+                    obj = getattr(obj, seg, None)
+                    if obj is None:
+                        raise AdminControlError(
+                            f"ADMIN_CONFIG_FIELD_UNKNOWN: {path}（配置节/槽位不存在）"
+                        )
+                # 字段存在性校验：llm.port 等白名单内但配置模型无该字段的路径在此拒绝
+                if not hasattr(obj, field):
+                    raise AdminControlError(f"ADMIN_CONFIG_FIELD_UNKNOWN: {path}（字段不存在）")
+                # 新增节路径感知守卫（类型镜像/上界/枚举格式）；llm/models 维持既有校验
+                if section not in ("llm", "models"):
+                    _check_new_section_value(path, obj, field, value)
+                staged.append((obj, field, value))
+                touched_sections.add(section)
+
+            # 全量校验通过后才统一写入并原子落盘（save_config 内同锁可重入）
+            for obj, field, value in staged:
+                setattr(obj, field, value)
+            try:
+                get_settings().save_config()
+            except Exception as e:
+                raise AdminControlError(f"ADMIN_CONFIG_SAVE_FAILED: {e}")
 
         # 缓存失效 1/2：agent_config_cache（agents.json 的 all_agents 读缓存）
         try:

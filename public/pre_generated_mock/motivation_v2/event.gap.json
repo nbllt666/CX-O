@@ -1,0 +1,60 @@
+{
+  "scenario": "event.gap",
+  "input": {
+    "agent_mapping": {"agent-default": 1},
+    "out_of_order_watermark_ms": 2000,
+    "state_version_before": 6,
+    "events": [
+      {
+        "schema_version": 1,
+        "event_id": "evt-gap-1",
+        "cxo_agent_id": "agent-default",
+        "session_id": "session-1",
+        "turn_id": "turn-1",
+        "generation_round": 1,
+        "seq": 1,
+        "ts": "2026-12-12T12:00:00Z",
+        "type": "observation.text",
+        "privacy_class": "sensitive_content",
+        "causation_id": null,
+        "evidence_refs": [],
+        "state_version": 7,
+        "payload": {"text": "seq 1"}
+      },
+      {
+        "schema_version": 1,
+        "event_id": "evt-gap-3",
+        "cxo_agent_id": "agent-default",
+        "session_id": "session-1",
+        "turn_id": "turn-1",
+        "generation_round": 1,
+        "seq": 3,
+        "ts": "2026-12-12T12:00:01Z",
+        "type": "observation.text",
+        "privacy_class": "sensitive_content",
+        "causation_id": null,
+        "evidence_refs": [],
+        "state_version": 8,
+        "payload": {"text": "seq 3，seq 2 缺失"}
+      }
+    ]
+  },
+  "expected": {
+    "within_watermark": {
+      "action": "buffer",
+      "pending_seqs": [2],
+      "state_version_advanced_to": 7,
+      "error_code": null,
+      "http_status": 200
+    },
+    "beyond_watermark": {
+      "action": "reject_gap",
+      "pending_seqs": [2],
+      "error_code": "event_gap_closed",
+      "http_status": 409,
+      "retry": "after_repair",
+      "state_version_advanced_to": 7,
+      "gap_must_be_filled_explicitly": true
+    }
+  }
+}

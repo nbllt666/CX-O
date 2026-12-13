@@ -1,0 +1,46 @@
+{
+  "scenario": "appraisal.invalid_json",
+  "input": {
+    "question": {
+      "question_id": "q-choice-1",
+      "type": "choice",
+      "instructions": "只输出候选的归一化概率，不得输出自由文本。",
+      "candidates": [
+        {"value": "curious", "description": "好奇 / 探索倾向"},
+        {"value": "calm", "description": "平静 / 无明显趋避"}
+      ]
+    },
+    "cases": [
+      {
+        "case_id": "not-json",
+        "raw_model_output": "curious: 0.7 / calm: 0.3",
+        "violation": "不是合法 JSON"
+      },
+      {
+        "case_id": "out-of-range-probability",
+        "raw_model_output": "{\"probabilities\": {\"curious\": 1.7, \"calm\": 0.3}}",
+        "violation": "概率越界，不满足 0~1"
+      },
+      {
+        "case_id": "sum-not-normalized",
+        "raw_model_output": "{\"probabilities\": {\"curious\": 0.9, \"calm\": 0.9}}",
+        "violation": "概率和与 1 偏差 8e-1，超过 1e-5"
+      }
+    ]
+  },
+  "expected": {
+    "error_code": "jev_invalid_output",
+    "http_status": 200,
+    "degraded": true,
+    "retry": "no",
+    "state_written": false,
+    "free_text_used_as_probability": false,
+    "intent_created": false,
+    "all_cases_rejected": true,
+    "per_case_error_code": {
+      "not-json": "jev_invalid_output",
+      "out-of-range-probability": "jev_invalid_output",
+      "sum-not-normalized": "jev_invalid_output"
+    }
+  }
+}

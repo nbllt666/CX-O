@@ -574,23 +574,28 @@ async def delete_permanent_memory(memory_id: int):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"召回记忆失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="召回记忆失败")
+        logger.error(f"删除永久记忆失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="删除永久记忆失败")
 
 
 @router.post("/memories/3d")
 async def search_memories_3d(
     query: str = None,
     memory_type: str = None,
-    tags: List[str] = [],
+    tags: Optional[List[str]] = None,
     limit: int = 10,
-    weights: List[float] = [0.35, 0.25, 0.4],
+    weights: Optional[List[float]] = None,
     workspace_id: str = "default",
+    agent_id: str = "default",
 ):
     from server.dependencies import get_memory_manager
 
     try:
         memory_mgr = get_memory_manager()
+
+        # 可变默认参数避免共享状态：None 时在此处赋默认值
+        if weights is None:
+            weights = [0.35, 0.25, 0.4]
 
         if len(weights) != 3:
             raise HTTPException(status_code=400, detail="权重必须包含3个值")
@@ -605,9 +610,19 @@ async def search_memories_3d(
             if query and embedding_model is not None and vector_store is not None:
                 query_embedding = await embedding_model.get_embedding(query)
                 if query_embedding and any(query_embedding):
-                    hits = await vector_store.search_similar(
-                        query_embedding=query_embedding, limit=500, min_score=0.0
-                    )
+                    # per-agent 相关性：weaviate_store.search_similar 接受 agent_id（按 agent collection 检索），
+                    # 其他后端（chroma / milvus / 基类）签名不含该参数 → TypeError 回退不带 agent_id
+                    try:
+                        hits = await vector_store.search_similar(
+                            query_embedding=query_embedding,
+                            limit=500,
+                            min_score=0.0,
+                            agent_id=agent_id,
+                        )
+                    except TypeError:
+                        hits = await vector_store.search_similar(
+                            query_embedding=query_embedding, limit=500, min_score=0.0
+                        )
                     relevance_map = {
                         h["memory_id"]: h["score"]
                         for h in hits
@@ -627,6 +642,7 @@ async def search_memories_3d(
             weights=tuple(weights),
             workspace_id=workspace_id,
             relevance_map=relevance_map,
+            agent_id=agent_id,
         )
 
         return {

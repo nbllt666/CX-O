@@ -32,6 +32,12 @@ from server.config import get_settings
 
 logger = logging.getLogger(__name__)
 
+# ====================================================================== 动机 v2 注入（G1-c）
+# 单一主注入点：非实时默认分支 + ACP 早退块各一处；实时语音热路径**不注入**
+# （保护 TTFT 与 REALTIME_VOICE_PROMPT_PADDING 的补足策略，登记为已知限制）。
+MOTIVATION_BLOCK_OPEN = "<motivation>"
+MOTIVATION_BLOCK_CLOSE = "</motivation>"
+
 # 实时语音模式历史消息条数（2 user + 2 assistant = 4 条）
 REALTIME_VOICE_HISTORY_LIMIT = 4
 
@@ -310,6 +316,52 @@ def _build_preset_injection(agent_id: Optional[str]) -> Optional[str]:
     return "\n\n".join(sections)
 
 
+def _motivation_section(motivation_context: Optional[dict]) -> Optional[str]:
+    """把动机 v2 仲裁结果压成一段注入文本（不满足注入条件时返回 None）。
+
+    三个条件同时成立才注入，任一不满足即**不产出任何可变段**（shadow/observe/off
+    的出站 messages 必须与基线同一对象、逐字节一致）：
+
+    1. ``effective_mode == "enabled"``（shadow 只写 shadow_report，不注入）；
+    2. ``prompt_context`` 开关为真（四开关独立，FR-12）；
+    3. 至少有一个可注入字段（needs / emotion / reason）。
+    """
+    if not isinstance(motivation_context, dict):
+        return None
+    if str(motivation_context.get("effective_mode") or "off") != "enabled":
+        return None
+    if not bool(motivation_context.get("prompt_context")):
+        return None
+
+    parts: List[str] = []
+    emotion = motivation_context.get("emotion") or {}
+    if isinstance(emotion, dict) and emotion:
+        label = emotion.get("label") or "unknown"
+        detail = ", ".join(
+            f"{key}={emotion[key]}"
+            for key in ("valence", "arousal", "certainty", "confidence")
+            if emotion.get(key) is not None
+        )
+        parts.append(f"当前情绪: {label}" + (f"（{detail}）" if detail else ""))
+
+    needs = motivation_context.get("needs") or []
+    rendered = [
+        f"{item.get('need_id')}={item.get('value')}"
+        for item in needs
+        if isinstance(item, dict) and item.get("need_id")
+    ]
+    if rendered:
+        parts.append("需求状态: " + ", ".join(rendered))
+
+    reason = motivation_context.get("reason")
+    if reason and reason != "ok":
+        parts.append(f"动机依据: {reason}")
+
+    if not parts:
+        return None
+    return f"{MOTIVATION_BLOCK_OPEN}\n" + "\n".join(parts) + f"\n{MOTIVATION_BLOCK_CLOSE}"
+
+
 def build_messages(
     agent_config: dict,
     context_mgr,
@@ -322,6 +374,7 @@ def build_messages(
     include_hidden_prompts: bool = True,
     acp_context: Optional[dict] = None,
     agent_id: Optional[str] = None,
+    motivation_context: Optional[dict] = None,
 ) -> List[dict]:
     """构建发送给 LLM 的消息列表。
 
@@ -343,6 +396,9 @@ def build_messages(
         agent_id: 当前 Agent 标识（可选）。缺省时从 agent_config 的 "id"/"agent_id"
             键推导（agents.json 条目自带 id）；用于注入 per-agent 预设清单与可用
             动作清单段（Task 4.3）。无法确定时不注入。
+        motivation_context: 动机 v2 仲裁结果（``effective_mode`` / ``prompt_context`` /
+            ``needs`` / ``emotion`` / ``reason``）。仅在 ``enabled`` 且开关为真时注入
+            G1-c 段；缺省 None 时行为逐字节不变。
 
     Returns:
         list[dict]: OpenAI 格式的消息列表。
@@ -381,6 +437,10 @@ def build_messages(
                 f"</incoming_message>"
             ),
         })
+        # G1-c 落点 1（ACP 早退块）：ACP 自动回复是用户可见的角色表达，需注入动机
+        motivation_section = _motivation_section(motivation_context)
+        if motivation_section:
+            messages.append({"role": "system", "content": motivation_section})
         return messages
 
     # ====================================================================
@@ -460,6 +520,12 @@ def build_messages(
             messages.append({"role": "system", "content": f"相关记忆:\n{memory_context}"})
 
         _inject_cxfc_skills(messages, user_message)
+
+    # G1-c 落点 2（非实时默认分支）：位于动态记忆之后、预设/历史之前，
+    # 与既有 prefix-cache 策略一致；实时语音分支已早退，不受影响。
+    motivation_section = _motivation_section(motivation_context)
+    if motivation_section:
+        messages.append({"role": "system", "content": motivation_section})
 
     # ── per-agent 预设清单 + 可用动作清单注入（Task 4.3，非实时分支）──
     # 位于历史之前；无数据时返回 None 不注入（不留空段落）。ACP 自动回复分支

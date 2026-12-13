@@ -976,14 +976,19 @@ class KnowledgeStore:
     # 关键词检索
     # ------------------------------------------------------------------ #
     def keyword_search(
-        self, query: str, limit: int = 50, tags: list[str] | None = None
+        self,
+        query: str,
+        limit: int = 50,
+        tags: list[str] | None = None,
+        item_type: str | None = None,
     ) -> list[dict]:
         """关键词检索（FTS5 trigram → 2 字滑窗 → LIKE 降级链）。
 
         Args:
             query: 查询字符串
             limit: 返回上限
-            tags: 标签子集过滤
+            tags: 标签子集过滤（全部命中）
+            item_type: 可选的条目类型过滤（候选阶段生效）
 
         Returns:
             命中字典列表（含 score；命中即 ≥1.0）
@@ -991,10 +996,14 @@ class KnowledgeStore:
         text = str(query or "").strip()
         if not text:
             return []
-        ranked = self._search_ranked(text, [str(tag) for tag in (tags or [])])
+        ranked = self._search_ranked(
+            text, [str(tag) for tag in (tags or [])], item_type
+        )
         return ranked[:max(0, int(limit))]
 
-    def _search_ranked(self, query: str, tags: list[str]) -> list[dict]:
+    def _search_ranked(
+        self, query: str, tags: list[str], item_type: str | None = None
+    ) -> list[dict]:
         """执行检索并返回全量排序命中（分页由调用方负责）。"""
         conn = self._get_conn()
         rows: list[sqlite3.Row] = []
@@ -1028,6 +1037,8 @@ class KnowledgeStore:
 
         hits = []
         for row in rows:
+            if item_type is not None and str(row["item_type"] or "") != str(item_type):
+                continue
             if not _matches_tags(row, tags):
                 continue
             score = self._simple_score(row, query)

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { HashRouter, Routes, Route } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import ManagementLayout from '@/components/management/ManagementLayout';
@@ -21,12 +21,29 @@ const SubtitleSourcePage = lazy(() => import('@/pages/management/SubtitleSourceP
 const AudioSourcePage = lazy(() => import('@/pages/management/AudioSourcePage'));
 
 /**
+ * 订阅 hash 变化：同一窗口把 hash 切到其他 OBS 源后必须重新解析源路由，
+ * 否则画面仍停留在旧源（OBS 采到错误画面）。
+ */
+function subscribeHashChange(onChange: () => void): () => void {
+  window.addEventListener('hashchange', onChange);
+  return () => window.removeEventListener('hashchange', onChange);
+}
+
+function getHashSnapshot(): string {
+  return typeof window === 'undefined' ? '' : window.location.hash;
+}
+
+/** 无 window（SSR/非浏览器环境）时的快照：空 hash，等价非 /source/* */
+function getServerHashSnapshot(): string {
+  return '';
+}
+
+/**
  * 依据当前 hash 判定应渲染的顶层 OBS 源页；非 /source/* 返回 null。
  * 这些页面需跳过后端连接门，保证 OBS 无论后端是否在线都能拉取到源画面。
  */
-function resolveSourceRoute(): React.ReactNode | null {
-  if (typeof window === 'undefined') return null;
-  const hash = window.location.hash;
+function resolveSourceRoute(hash: string): React.ReactNode | null {
+  if (!hash) return null;
   if (hash.startsWith('#/source/live-overlay')) return <LiveOverlayPage />;
   if (hash.startsWith('#/source/avatar-source')) return <AvatarSourcePage />;
   if (hash.startsWith('#/source/danmaku-source')) return <DanmakuSourcePage />;
@@ -111,7 +128,9 @@ export default function App() {
   useBackendFailover();
 
   // 顶层 OBS 浏览器源路由：跳过后端连接门，自包含独立渲染（懒加载）。
-  const sourceRoute = resolveSourceRoute();
+  // hash 经 useSyncExternalStore 订阅 hashchange，同窗切换源时能重新解析。
+  const hash = useSyncExternalStore(subscribeHashChange, getHashSnapshot, getServerHashSnapshot);
+  const sourceRoute = resolveSourceRoute(hash);
   if (sourceRoute) {
     return (
       <HashRouter>
@@ -127,7 +146,6 @@ export default function App() {
 
   // 桌宠窗与弹幕窗独立于后端连接门：即使后端不可达也应正常渲染
   //（对话/ASR 等功能降级，但窗口本身可用）。连接门仅拦截管理界面。
-  const hash = typeof window !== 'undefined' ? window.location.hash : '';
   if (hash.startsWith('#/pet') || hash.startsWith('#/danmaku')) {
     return (
       <HashRouter>

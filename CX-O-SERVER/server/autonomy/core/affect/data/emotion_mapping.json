@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "config_version": "emotion-mapping-v1.0.0-draft",
+  "description": "情绪映射示例：词坐标 (valence, arousal) + 类别先验 + 选择规则。词表首版只放少量高频词，106 词全表由 T5 标定产物补齐；T6c 消费本文件。",
+  "word_coordinates": {
+    "joy": {"valence": 0.85, "arousal": 0.65, "category": "joy"},
+    "gratitude": {"valence": 0.75, "arousal": 0.35, "category": "joy"},
+    "curiosity": {"valence": 0.45, "arousal": 0.6, "category": "interest"},
+    "focused": {"valence": 0.35, "arousal": 0.45, "category": "interest"},
+    "calm": {"valence": 0.3, "arousal": 0.1, "category": "calm"},
+    "sadness": {"valence": -0.7, "arousal": 0.25, "category": "sadness"},
+    "anxiety": {"valence": -0.6, "arousal": 0.75, "category": "fear"},
+    "anger": {"valence": -0.75, "arousal": 0.8, "category": "anger"}
+  },
+  "category_priors": {
+    "joy": 1.0,
+    "interest": 0.9,
+    "calm": 0.8,
+    "sadness": 0.7,
+    "fear": 0.7,
+    "anger": 0.6
+  },
+  "rules": [
+    {
+      "rule_id": "nearest-neighbor-v1",
+      "description": "按 (valence, arousal) 最近邻选词，同距时按类别先验决胜",
+      "when": {"min_intensity": 0.2},
+      "then": {"selection": "nearest", "top_k": 1},
+      "priority": 10
+    },
+    {
+      "rule_id": "softmax-fallback-v1",
+      "description": "强度不足时用 softmax（温度可配）给出候选分布，不强行选词",
+      "when": {"max_intensity": 0.2},
+      "then": {"selection": "softmax", "temperature": 0.5, "top_k": 2},
+      "priority": 20
+    }
+  ]
+}

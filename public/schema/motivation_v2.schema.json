@@ -1,0 +1,325 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cx-s.local/specs/implement-motivation-affect-engine/contracts/core/motivation_v2.schema.json",
+  "title": "MotivationV2Core",
+  "definitions": {
+    "nonEmptyId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "timestamp": {"type": "string", "format": "date-time"},
+    "unitInterval": {"type": "number", "minimum": 0, "maximum": 1},
+    "evidenceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ref"],
+      "properties": {
+        "kind": {"enum": ["event", "episode", "trace", "visual", "request", "export"]},
+        "ref": {"type": "string", "minLength": 1},
+        "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "event_id", "cxo_agent_id", "session_id", "seq", "ts", "type", "privacy_class", "state_version", "payload"],
+      "properties": {
+        "schema_version": {"const": 1},
+        "event_id": {"$ref": "#/definitions/nonEmptyId"},
+        "cxo_agent_id": {"$ref": "#/definitions/nonEmptyId"},
+        "session_id": {"$ref": "#/definitions/nonEmptyId"},
+        "turn_id": {"type": ["string", "null"]},
+        "generation_round": {"type": "integer", "minimum": 1},
+        "seq": {"type": "integer", "minimum": 0},
+        "ts": {"$ref": "#/definitions/timestamp"},
+        "type": {"enum": ["observation.text", "observation.asr", "observation.visual", "action.result", "appraisal.created", "calibration.manual", "lifecycle", "deletion.tombstone", "feedback", "calibration.affect"]},
+        "privacy_class": {"enum": ["ephemeral", "local_metadata", "sensitive_content", "research_authorized"]},
+        "causation_id": {"type": ["string", "null"]},
+        "evidence_refs": {"type": "array", "items": {"$ref": "#/definitions/evidenceRef"}, "maxItems": 64},
+        "state_version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "必填；由 reducer 赋值，客户端不得提供。事件生产者投递时不得自带该字段，append 入口由 reducer 按当前状态赋值后落库；校验（落库 / 回放 / 契约测试）时缺该字段即 motivation_event_invalid（422）。"
+        },
+        "payload": {"type": "object", "description": "按 type 绑定到 ext 的 eventPayload.oneOf 同一批 payload 定义（跨文档 $ref，不复制定义）；10 类 event.type 均有对应 payload 定义。"}
+      },
+      "allOf": [
+        {"if": {"required": ["generation_round"]}, "then": {"required": ["turn_id"]}},
+        {
+          "if": {"properties": {"type": {"const": "observation.text"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/observationTextPayload"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "observation.asr"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/observationAsrPayload"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "observation.visual"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/observationVisualPayload"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "action.result"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/actionResultPayload"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "appraisal.created"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/appraisalCreatedPayload"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "calibration.manual"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/calibrationManualPayload"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "lifecycle"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/lifecyclePayload"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "deletion.tombstone"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/deletionTombstonePayload"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "feedback"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/feedbackPayload"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "calibration.affect"}}, "required": ["type"]},
+          "then": {"properties": {"payload": {"$ref": "motivation_v2_ext.schema.json#/definitions/calibrationAffectPayload"}}}
+        }
+      ]
+    },
+    "need": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["need_id", "value", "confidence", "source", "updated_at"],
+      "properties": {
+        "need_id": {"enum": ["curiosity", "social_need", "creative_drive", "fatigue", "belonging", "competence", "autonomy", "safety"]},
+        "value": {"$ref": "#/definitions/unitInterval"},
+        "confidence": {"$ref": "#/definitions/unitInterval"},
+        "source": {"enum": ["v1_time", "action_success", "action_failure", "manual", "appraisal", "migration"]},
+        "updated_at": {"$ref": "#/definitions/timestamp"}
+      }
+    },
+    "episode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["episode_id", "cxo_agent_id", "state_version", "started_at", "valence", "arousal", "control", "certainty", "confidence", "evidence_refs", "status"],
+      "properties": {
+        "episode_id": {"$ref": "#/definitions/nonEmptyId"},
+        "cxo_agent_id": {"$ref": "#/definitions/nonEmptyId"},
+        "state_version": {"type": "integer", "minimum": 0},
+        "need_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "started_at": {"$ref": "#/definitions/timestamp"},
+        "updated_at": {"$ref": "#/definitions/timestamp"},
+        "ended_at": {"type": ["string", "null"]},
+        "valence": {"type": "number", "minimum": -1, "maximum": 1},
+        "arousal": {"$ref": "#/definitions/unitInterval"},
+        "control": {"$ref": "#/definitions/unitInterval"},
+        "certainty": {"$ref": "#/definitions/unitInterval"},
+        "confidence": {"$ref": "#/definitions/unitInterval"},
+        "appraisal": {"type": "object"},
+        "evidence_refs": {"type": "array", "items": {"$ref": "#/definitions/evidenceRef"}},
+        "status": {"enum": ["active", "decaying", "ended"]}
+      }
+    },
+    "jevQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question_id", "type", "instructions", "candidates"],
+      "properties": {
+        "question_id": {"$ref": "#/definitions/nonEmptyId"},
+        "type": {"enum": ["choice", "score", "noul"]},
+        "instructions": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "candidates": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value", "description"],
+            "properties": {
+              "value": {"type": "string", "minLength": 1},
+              "description": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "jevResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question_id", "type", "probabilities", "model_revision", "prompt_version", "elapsed_ms"],
+      "properties": {
+        "question_id": {"$ref": "#/definitions/nonEmptyId"},
+        "type": {"enum": ["choice", "score", "noul"]},
+        "choice": {"type": "string"},
+        "probabilities": {"type": "object", "minProperties": 2, "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}},
+        "score_expected": {"type": "number"},
+        "temperature": {"type": "number", "exclusiveMinimum": 0},
+        "confidence": {"$ref": "#/definitions/unitInterval"},
+        "model_revision": {"type": "string", "minLength": 1},
+        "head_version": {"type": "string", "minLength": 1},
+        "prompt_version": {"type": "string", "minLength": 1},
+        "calibration_version": {"type": ["string", "null"]},
+        "elapsed_ms": {"type": "number", "minimum": 0},
+        "degraded": {"type": "boolean", "default": false},
+        "degraded_reason": {"enum": ["invalid_json", "out_of_range", "timeout", "schema_mismatch"], "description": "判级降级原因（人类裁决 D-15 双轨映射，2026-12-12）：invalid_json=输出不可解析；out_of_range=概率越界；timeout=评价器超时；schema_mismatch=结构不符。`degraded=true` 时本字段与 probabilities_source 均必填。"},
+        "probabilities_source": {"enum": ["model", "rule", "fallback"], "description": "本结果概率列的来源（D-15）：model=模型自身概率；rule=规则回退；fallback=确定性兜底。`degraded=true` 时必填；与 appraisalCreatedPayload.probabilities_source 的 `deterministic_rule`/`manual` 词表分属两层（内部评价层 vs 事件投影层），不得互相套用。"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"degraded": {"const": true}}, "required": ["degraded"]},
+          "then": {"required": ["degraded_reason", "probabilities_source"]}
+        },
+        {
+          "if": {"properties": {"type": {"const": "choice"}}},
+          "then": {"required": ["choice", "confidence", "model_revision", "head_version", "prompt_version"]}
+        },
+        {
+          "if": {"properties": {"type": {"const": "score"}}},
+          "then": {"required": ["score_expected", "confidence", "model_revision", "head_version", "prompt_version"]}
+        },
+        {
+          "if": {"properties": {"type": {"const": "noul"}}},
+          "then": {
+            "required": ["probabilities", "confidence", "model_revision", "head_version", "prompt_version"],
+            "properties": {"probabilities": {"required": ["yes", "no"]}}
+          }
+        }
+      ]
+    },
+    "bindingCore": {
+      "type": "object",
+      "description": "裸绑定上下文：严格 9 个上下文字段，收口 additionalProperties=false。完整签发态多出 binding_id / candidate_execution_hash / a10_attestation_id / expires_at / status 五个字段，故在本定义处即被拒绝，与 issuedBinding 形成定义级互斥（不依赖根分支的 not() 补丁）。ack 不在此定义内：steerAck 自身必填 binding_id，只可能随完整签发态出现。",
+      "additionalProperties": false,
+      "required": ["cxo_agent_id", "session_id", "turn_id", "generation_round", "steer_request_id", "state_version", "intent_id", "intent_version", "engine_slot"],
+      "properties": {
+        "cxo_agent_id": {"type": "string", "minLength": 1},
+        "session_id": {"type": "string", "minLength": 1},
+        "turn_id": {"type": "string", "minLength": 1},
+        "generation_round": {"type": "integer", "minimum": 1},
+        "steer_request_id": {"type": "integer", "minimum": 1},
+        "state_version": {"type": "integer", "minimum": 0},
+        "intent_id": {"type": "string", "minLength": 1},
+        "intent_version": {"type": "integer", "minimum": 1},
+        "engine_slot": {"type": "integer", "minimum": 0}
+      }
+    },
+    "bindingContext": {
+      "description": "裸绑定上下文的兼容名，语义等价于 bindingCore：仍只表示裸上下文，不含任何签发字段，因此完整签发态不会通过本定义。完整签发态请用 issuedBinding。",
+      "allOf": [{"$ref": "#/definitions/bindingCore"}]
+    },
+    "issuedBinding": {
+      "type": "object",
+      "description": "完整签发态 = bindingCore 的 9 个上下文字段 + 5 个签发字段（binding_id / candidate_execution_hash / a10_attestation_id / expires_at / status）；ack 可选，绑定 ext 的 steerAck。draft-07 的 additionalProperties 只作用于同层 properties，无法在收口的同时 allOf 复用 bindingCore 的属性表，故此处重列这 9 个字段；两处属性表必须逐字段一致，由 fixtures/test_contract_drafts.py 的结构一致用例守护。",
+      "additionalProperties": false,
+      "required": ["cxo_agent_id", "session_id", "turn_id", "generation_round", "steer_request_id", "state_version", "intent_id", "intent_version", "engine_slot", "binding_id", "candidate_execution_hash", "a10_attestation_id", "expires_at", "status"],
+      "properties": {
+        "cxo_agent_id": {"type": "string", "minLength": 1},
+        "session_id": {"type": "string", "minLength": 1},
+        "turn_id": {"type": "string", "minLength": 1},
+        "generation_round": {"type": "integer", "minimum": 1},
+        "steer_request_id": {"type": "integer", "minimum": 1},
+        "state_version": {"type": "integer", "minimum": 0},
+        "intent_id": {"type": "string", "minLength": 1},
+        "intent_version": {"type": "integer", "minimum": 1},
+        "engine_slot": {"type": "integer", "minimum": 0},
+        "binding_id": {"type": "string", "minLength": 1},
+        "candidate_execution_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "a10_attestation_id": {"type": "string", "minLength": 1},
+        "expires_at": {"$ref": "#/definitions/timestamp"},
+        "status": {"enum": ["prepared", "selected", "committed", "rejected", "cancelled", "expired"]},
+        "ack": {"$ref": "motivation_v2_ext.schema.json#/definitions/steerAck"}
+      }
+    },
+    "precheckResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steer_request_id", "candidates", "expires_at"],
+      "properties": {
+        "steer_request_id": {"type": "integer", "minimum": 1},
+        "candidates": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["candidate_id", "candidate_execution_hash", "a10_status"],
+            "properties": {
+              "candidate_id": {"type": "string"},
+              "candidate_execution_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "a10_status": {"enum": ["passed", "unavailable", "coverage_mismatch"]},
+              "direction_ids": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "expires_at": {"$ref": "#/definitions/timestamp"}
+      }
+    },
+    "precheckResponse": {
+      "type": "object",
+      "description": "预检响应信封：候选清单（precheck 内联 precheckResult）+ 本次预检签发的初始 binding 列表（bindings 逐项为 issuedBinding，status 只允许 prepared 语义的初始签发态）。precheckResult 只描述候选与预检过期时间，本身不携带 binding；把结果与初始 binding 分两层是唯一口径，禁止在 precheckResult 内平铺 binding 字段。",
+      "additionalProperties": false,
+      "required": ["precheck", "bindings"],
+      "properties": {
+        "precheck": {"$ref": "#/definitions/precheckResult"},
+        "bindings": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 8,
+          "items": {
+            "allOf": [
+              {"$ref": "#/definitions/issuedBinding"},
+              {"properties": {"status": {"const": "prepared"}}}
+            ]
+          },
+          "description": "与 precheck.candidates 一一对应的初始 binding（每个候选一个）；零候选时为空数组，不得用缺字段或 null 表达空。逐项 status 只允许 prepared（初始签发态）：committed / selected / cancelled / rejected / expired 属预检之后的状态推进，不得出现在预检信封内。"
+        }
+      }
+    },
+    "deletionReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deletion_id", "status", "cxo_delete_ok", "cx_s_delete_ok", "all_old_refs_unreadable", "deletion_epoch", "failures"],
+      "properties": {
+        "deletion_id": {"$ref": "#/definitions/nonEmptyId"},
+        "status": {"enum": ["accepted", "propagating", "deleted", "failed", "pending_retry"]},
+        "cxo_delete_ok": {"type": "boolean"},
+        "cx_s_delete_ok": {"type": "boolean"},
+        "cxo_deleted": {"type": "integer", "minimum": 0},
+        "cx_s_deleted": {"type": "integer", "minimum": 0},
+        "failures": {"type": "array", "items": {"type": "string"}},
+        "all_old_refs_unreadable": {"type": "boolean"},
+        "next_retry_at": {"type": ["string", "null"], "format": "date-time"},
+        "deletion_epoch": {"type": "integer", "minimum": 1}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "deleted"}}},
+          "then": {
+            "properties": {
+              "cxo_delete_ok": {"const": true},
+              "cx_s_delete_ok": {"const": true},
+              "all_old_refs_unreadable": {"const": true},
+              "failures": {"maxItems": 0}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"status": {"enum": ["failed", "pending_retry"]}}},
+          "then": {"required": ["failures", "next_retry_at"]}
+        }
+      ]
+    }
+  },
+  "description": "根判别：九个定义互斥命中，且互斥来自定义本身（收紧的 required 集 + additionalProperties=false），不依赖 not() 补丁。裸 9 字段上下文只命中 bindingContext（= bindingCore 的等价别名）；完整签发态因 bindingCore 收口而无法通过 bindingContext，只命中 issuedBinding；precheckResult 只描述候选与过期时间，预检的完整响应是 precheckResponse（precheck + bindings），二者在 required 集（steer_request_id/candidates/expires_at vs precheck/bindings）与 additionalProperties=false 上互斥，不会互相误命中；episode 与上述定义同样互斥。分流结论由 fixtures/check_root_dispatch.py 实测。",
+  "oneOf": [
+    {"$ref": "#/definitions/event"},
+    {"$ref": "#/definitions/episode"},
+    {"$ref": "#/definitions/jevQuestion"},
+    {"$ref": "#/definitions/jevResult"},
+    {"$ref": "#/definitions/bindingContext"},
+    {"$ref": "#/definitions/issuedBinding"},
+    {"$ref": "#/definitions/precheckResult"},
+    {"$ref": "#/definitions/deletionReceipt"},
+    {"$ref": "#/definitions/precheckResponse"}
+  ]
+}

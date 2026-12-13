@@ -142,9 +142,11 @@ class TestWhitelistStructure:
     def test_logging_system_executor_exact(self):
         assert ADMIN_CONFIG_UPDATE_WHITELIST["logging"] == {"level"}
         assert ADMIN_CONFIG_UPDATE_WHITELIST["system"] == {"debug"}
-        # executor 显式 3 字段（其余 6 字段不放开，防通配误读）
+        # executor 全量 9 字段（2026-12-12 人类裁决放开语音并发治理 6 字段）
         assert ADMIN_CONFIG_UPDATE_WHITELIST["executor"] == {
             "io_pool_size", "danmaku_concurrency", "interrupt_concurrency",
+            "asr_infer_workers", "spk_engine_workers", "spk_inflight_max",
+            "tts_concurrency", "tts_backpressure_mode", "asr_recv_queue_maxsize",
         }
 
     def test_autonomy_dream_scalar_deep_paths(self):
@@ -281,14 +283,39 @@ class TestExecutorUpdate:
         assert "ADMIN_CONFIG_VALUE_TYPE" in str(ei.value)
         assert env.fake.config.executor.danmaku_concurrency == 8
 
-    def test_executor_other_fields_not_allowed(self, env):
-        # 其余 6 字段显式不放开（防通配误读）
-        for path in ("executor.asr_infer_workers", "executor.spk_engine_workers",
-                     "executor.spk_inflight_max", "executor.tts_concurrency",
-                     "executor.tts_backpressure_mode", "executor.asr_recv_queue_maxsize"):
-            with pytest.raises(AdminControlError) as ei:
-                _update(env, {path: 4})
-            assert "ADMIN_CONFIG_FIELD_NOT_ALLOWED" in str(ei.value)
+    def test_executor_voice_fields_writable(self, env):
+        """语音并发治理 6 字段放开后：可写、越界/非法枚举仍拒绝。"""
+        _update(env, {
+            "executor.asr_infer_workers": 4,
+            "executor.spk_engine_workers": 8,
+            "executor.spk_inflight_max": 3,
+            "executor.tts_concurrency": 16,
+            "executor.tts_backpressure_mode": "drop",
+            "executor.asr_recv_queue_maxsize": 1000,
+        })
+        ex = env.fake.config.executor
+        assert ex.asr_infer_workers == 4
+        assert ex.spk_engine_workers == 8
+        assert ex.spk_inflight_max == 3
+        assert ex.tts_concurrency == 16
+        assert ex.tts_backpressure_mode == "drop"
+        assert ex.asr_recv_queue_maxsize == 1000
+
+        # 下界 1：0 个线程不允许
+        with pytest.raises(AdminControlError) as ei:
+            _update(env, {"executor.asr_infer_workers": 0})
+        assert "ADMIN_CONFIG_VALUE_TYPE" in str(ei.value)
+        assert ex.asr_infer_workers == 4
+        # 上界 256：超大并发不允许
+        with pytest.raises(AdminControlError) as ei:
+            _update(env, {"executor.tts_concurrency": 999})
+        assert "ADMIN_CONFIG_VALUE_TYPE" in str(ei.value)
+        assert ex.tts_concurrency == 16
+        # 枚举：背压模式只允许 wait/drop
+        with pytest.raises(AdminControlError) as ei:
+            _update(env, {"executor.tts_backpressure_mode": "bogus"})
+        assert "ADMIN_CONFIG_VALUE_TYPE" in str(ei.value)
+        assert ex.tts_backpressure_mode == "drop"
 
 
 class TestSystemDebug:

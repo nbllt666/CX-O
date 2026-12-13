@@ -9,7 +9,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import httpx
 
@@ -64,17 +64,31 @@ class _ToolCallAccumulator:
 
     def add(self, deltas):
         for delta in deltas:
-            index = delta.get("index", 0)
-            call = self.calls.setdefault(index, {
-                "id": "", "type": "function", "function": {"name": "", "arguments": ""}
-            })
-            if delta.get("id"):
-                call["id"] += delta["id"]
+            index = delta.get("index")
+            if index is None:
+                # 缺省 index 不得并入 0 号桶：并行工具调用会因此合并成一条并污染 id。
+                # 自行分配一个在现有桶之后递增的空闲 index，保持各自独立。
+                index = max(self.calls) + 1 if self.calls else 0
+                call = {
+                    "id": "", "type": "function", "function": {"name": "", "arguments": ""}
+                }
+                self.calls[index] = call
+            else:
+                call = self.calls.setdefault(index, {
+                    "id": "", "type": "function", "function": {"name": "", "arguments": ""}
+                })
+            # id 是完整标识而非增量片段：仅在为空时赋值，避免拼成重复串
+            if delta.get("id") and not call["id"]:
+                call["id"] = delta["id"]
             function = delta.get("function") or {}
-            for field in ("name", "arguments"):
-                value = function.get(field)
-                if value is not None:
-                    call["function"][field] += value
+            name = function.get("name")
+            if name:
+                # name 按增量拼接；已有同名前缀说明是重复下发，不重复追加
+                if not call["function"]["name"].startswith(name):
+                    call["function"]["name"] += name
+            arguments = function.get("arguments")
+            if arguments is not None:
+                call["function"]["arguments"] += arguments
 
     def complete(self, finished):
         if not self.calls:
@@ -95,8 +109,152 @@ class _ToolCallAccumulator:
         return calls
 
 
+# ====================================================================== 动机 v2 传输层
+# 顶层额外字段严格 allowlist：未列名键一律丢弃，不进入 HTTP 体（INV-T4）。
+# 当前唯一合法键是 `steer`（CX-S provider 的 `/v1/chat/completions` 要求每轮显式下发）。
+EXTRA_REQUEST_FIELD_ALLOWLIST = frozenset({"steer"})
+
+# 与 CX-S `cx_steer/adapter.py::FORBIDDEN_STEER_FIELDS` 逐字对齐的系数类字段：
+# 出现即被 CX-S 判 400，因此客户端先拦（INV-T5），降级 `steer=null` 而非把 400 送给用户。
+STEER_FORBIDDEN_INNER_FIELDS = frozenset(
+    {
+        "alpha_norm",
+        "g_raw",
+        "alpha_abs",
+        "g",
+        "kappa",
+        "coeff_override",
+        "mode",
+        "k_add",
+        "opposite",
+        "opposite_id",
+    }
+)
+
+
+@dataclass
+class ExtraFieldAssembly:
+    """一次请求的额外顶层字段装配结果（供调用方审计/断言）。"""
+
+    fields: Dict[str, Any] = field(default_factory=dict)
+    dropped: List[str] = field(default_factory=list)
+    steer_sent: bool = False
+    steer_unsupported: bool = False
+    forbidden: List[str] = field(default_factory=list)
+    #: 本次请求体**未携带任何 steer 载荷**（显式 `null` 或整键缺失）。
+    #:
+    #: 只陈述传输层事实，不判定原因：排除入口（memory/summary/插件上下文等）、
+    #: ``shadow``/``observe``/``off`` 档位、仲裁未出站、非 CX-S provider 均会置真。
+    #: 供排除清单用例与审计取证断言"该请求没有注入"。
+    injection_excluded: bool = False
+
+
+def _find_forbidden_steer_fields(value: Any, *, where: str = "steer") -> List[str]:
+    """递归查找 `steer` 内（顶层 / `layers[]` / `dirs[]`）的系数类字段。"""
+    found: List[str] = []
+    if isinstance(value, Mapping):
+        for key, inner in value.items():
+            if key in STEER_FORBIDDEN_INNER_FIELDS:
+                found.append(f"{where}.{key}")
+            found.extend(_find_forbidden_steer_fields(inner, where=f"{where}.{key}"))
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            found.extend(_find_forbidden_steer_fields(item, where=f"{where}[{index}]"))
+    return found
+
+
+def assemble_extra_request_fields(
+    extra_request_fields: Optional[Mapping[str, Any]], *, supports_steer: bool
+) -> ExtraFieldAssembly:
+    """按 allowlist 装配请求体额外顶层字段（纯函数，唯一口径）。
+
+    Args:
+        extra_request_fields: 调用方下发的候选字段（当前只认 `steer`）。
+        supports_steer: 当前 client 是否为 CX-S provider。
+
+    Returns:
+        :class:`ExtraFieldAssembly`：`fields` 直接合入 HTTP 体。
+
+    Notes:
+        * `supports_steer=True`：**无条件**写 `fields["steer"]`，缺省即 `None`——
+          CX-S 侧顶层缺 `steer` 即 400（`steer: null` ≡ `{"enabled": false}`），
+          "不注入"必须显式 `null`，不能用"缺省"表达。
+        * `supports_steer=False`：一律剥离，并以 `steer_unsupported` 标记该事实；
+          请求体保持与既有实现逐字节一致（不得因此失败）。
+        * allowlist 之外的键无论 provider 一律丢弃并记入 `dropped`。
+        * `injection_excluded` 只描述"该请求体没有 steer 载荷"，不判定原因。
+    """
+    assembly = ExtraFieldAssembly()
+    extra = dict(extra_request_fields or {})
+
+    if supports_steer:
+        steer = extra.get("steer")
+        forbidden = _find_forbidden_steer_fields(steer) if steer is not None else []
+        if forbidden:
+            assembly.forbidden = forbidden
+            steer = None
+        assembly.fields["steer"] = dict(steer) if isinstance(steer, Mapping) else None
+        assembly.steer_sent = True
+        assembly.dropped = [key for key in extra if key != "steer"]
+        assembly.injection_excluded = assembly.fields["steer"] is None
+        return assembly
+
+    for key in extra:
+        if key in EXTRA_REQUEST_FIELD_ALLOWLIST:
+            assembly.steer_unsupported = True
+        assembly.dropped.append(key)
+    assembly.injection_excluded = True
+    return assembly
+
+
 class LLMClient(ABC):
     """LLM 客户端抽象基类：定义聊天、流式聊天、模型名、可用性与嵌入的统一接口。"""
+
+    #: 是否支持动机 v2 的顶层 `steer` 字段（只有 CX-S provider 为 True）。
+    supports_steer: bool = False
+
+    def _apply_extra_request_fields(
+        self, body: Dict[str, Any], kwargs: Mapping[str, Any]
+    ) -> ExtraFieldAssembly:
+        """把 allowlist 内的额外顶层字段合入请求体（`steer` 只能按调用传参）。
+
+        `steer` **不得**挂在 client 实例上：`LLMFactory` 缓存 + `ModelRouter` 单例
+        共享同一实例，实例级缓存会造成跨请求污染（INV-T3）。
+        """
+        assembly = assemble_extra_request_fields(
+            kwargs.get("extra_request_fields"), supports_steer=self.supports_steer
+        )
+        if assembly.fields:
+            body.update(assembly.fields)
+        if assembly.forbidden:
+            logger.warning(
+                "[steer_forbidden_dropped] provider=%s model=%s fields=%s",
+                type(self).__name__,
+                getattr(self, "model", "-"),
+                assembly.forbidden,
+            )
+        if assembly.injection_excluded and self.supports_steer:
+            # CX-S provider 的"不注入"以显式 `steer=null` 出站：该行是可审计事实，
+            # 用于排除清单（summary/memory/记忆二级/打断/插件上下文等）逐项取证。
+            logger.info(
+                "[injection_excluded] provider=%s model=%s steer_sent=%s reason=%s",
+                type(self).__name__,
+                getattr(self, "model", "-"),
+                assembly.steer_sent,
+                "forbidden_field_dropped" if assembly.forbidden else "steer_null",
+            )
+        if assembly.steer_unsupported and not getattr(
+            self, "_steer_unsupported_reported", False
+        ):
+            # 同实例去重：避免每轮刷屏；该事实同时由 `supports_steer=False` 表达
+            self._steer_unsupported_reported = True
+            logger.info(
+                "[steer_unsupported] provider=%s model=%s dropped=%s",
+                type(self).__name__,
+                getattr(self, "model", "-"),
+                assembly.dropped,
+            )
+        return assembly
 
     @abstractmethod
     async def chat(self, messages: List[Dict], stream: bool = False, **kwargs) -> LLMResponse:
@@ -208,6 +366,9 @@ class OllamaClient(LLMClient):
             if tools:
                 request_body["tools"] = tools
 
+            # 额外顶层字段（仅 allowlist 内的 steer；非 CX-S provider 一律剥离）
+            self._apply_extra_request_fields(request_body, kwargs)
+
             # A7: 与 stream_chat 对齐补鉴权头（api_key 存在时加 Authorization）
             headers = {"Content-Type": "application/json"}
             if self.api_key:
@@ -315,6 +476,9 @@ class OllamaClient(LLMClient):
 
             if "tools" in kwargs and kwargs["tools"]:
                 request_body["tools"] = kwargs["tools"]
+
+            # 额外顶层字段（仅 allowlist 内的 steer；非 CX-S provider 一律剥离）
+            self._apply_extra_request_fields(request_body, kwargs)
 
             # 添加 Authorization header 如果提供了 API Key
             headers = {"Content-Type": "application/json"}
@@ -432,6 +596,7 @@ class VLLMClient(LLMClient):
         dimension: int = 768,
         lora_request: Optional[Dict] = None,
         top_p: Optional[float] = None,
+        steer_capable: bool = False,
     ):
         """初始化 VLLM 客户端，并按模型上下文窗口钳制 max_tokens。
 
@@ -442,6 +607,9 @@ class VLLMClient(LLMClient):
             lora_request: 可选 vLLM /v1/chat/completions 的 lora_request 结构
                 （如 {"model": "adapter", "lora_weight": 1.0}）。为 None 或空时
                 恒不附加 lora_request 字段 → 向后兼容。
+            steer_capable: 是否为 CX-S provider（`/v1/chat/completions` 与 vLLM 同为
+                OpenAI 兼容，唯一差异是每轮必须带顶层 `steer`）。默认 False，保持
+                既有 vLLM 请求体逐字节不变。
         """
         self.host = host.rstrip("/")
         self.model = model
@@ -449,6 +617,8 @@ class VLLMClient(LLMClient):
         # 核采样参数：None 表示不启用，请求体中不注入
         self.top_p = top_p
         self.lora_request = lora_request or None
+        # CX-S 能力位：只读属性，不得在实例上缓存 steer 载荷（单例共享）
+        self.supports_steer = bool(steer_capable)
         self.context_window = self._normalize_context_window(context_window)
         # 防御性 clamp：max_tokens 不得超过模型上下文窗口，否则 vLLM 返回 400
         # （max_tokens > max_model_len），stream_chat 的 400 会让 TTS 发空结束标记。
@@ -526,6 +696,8 @@ class VLLMClient(LLMClient):
                 payload["top_p"] = top_p
             if self.lora_request:
                 payload["lora_request"] = self.lora_request
+            # 额外顶层字段（CX-S provider 恒写 steer，可为 null；其余 provider 剥离）
+            self._apply_extra_request_fields(payload, kwargs)
             response = await client.post(
                 f"{self.host}/v1/chat/completions",
                 json=payload,
@@ -535,10 +707,14 @@ class VLLMClient(LLMClient):
             if response.status_code == 200:
                 result = response.json()
                 choice = result["choices"][0]
+                message = choice.get("message") or {}
                 return LLMResponse(
-                    content=choice["message"]["content"],
+                    content=message.get("content") or "",
                     finish_reason=choice.get("finish_reason", "stop"),
                     usage=result.get("usage", {}),
+                    # 工具调用必须随响应回传，否则调用方（routers/chat.py）依赖
+                    # response.tool_calls 的分支永不命中，工具在 vLLM 下静默失效
+                    tool_calls=message.get("tool_calls") or [],
                 )
             else:
                 # 详细的错误处理
@@ -634,6 +810,9 @@ class VLLMClient(LLMClient):
             # 仅当配置了 lora_request 才附加该字段（向后兼容）
             if self.lora_request:
                 request_body["lora_request"] = self.lora_request
+
+            # 额外顶层字段（CX-S provider 恒写 steer，可为 null；其余 provider 剥离）
+            self._apply_extra_request_fields(request_body, kwargs)
 
             # 使用预热好的 shared HTTP client，避免每次调用都重新构造 httpx.AsyncClient
             # （Windows 上首次构造耗 8s，会让 WS 端到端延迟从 ~10ms 飙到 ~8500ms）
@@ -835,15 +1014,18 @@ class TRTLLMClient(LLMClient):
 
             # 使用预热好的 shared HTTP client，避免每次调用都重新构造 httpx.AsyncClient
             client = get_shared_http_client()
+            request_body = {
+                "model": self.model,
+                "messages": messages,
+                "stream": stream,
+                "temperature": kwargs.get("temperature", self.temperature),
+                "max_tokens": kwargs.get("max_tokens", self.max_tokens),
+            }
+            # 额外顶层字段（非 CX-S provider 一律剥离 steer 并记 steer_unsupported）
+            self._apply_extra_request_fields(request_body, kwargs)
             response = await client.post(
                 f"{self.host}/v1/chat/completions",
-                json={
-                    "model": self.model,
-                    "messages": messages,
-                    "stream": stream,
-                    "temperature": kwargs.get("temperature", self.temperature),
-                    "max_tokens": kwargs.get("max_tokens", self.max_tokens),
-                },
+                json=request_body,
                 headers=headers,
                 timeout=120.0,
             )
@@ -851,10 +1033,13 @@ class TRTLLMClient(LLMClient):
             if response.status_code == 200:
                 result = response.json()
                 choice = result["choices"][0]
+                message = choice.get("message") or {}
                 return LLMResponse(
-                    content=choice["message"]["content"],
+                    content=message.get("content") or "",
                     finish_reason=choice.get("finish_reason", "stop"),
                     usage=result.get("usage", {}),
+                    # 与 VLLMClient.chat 对齐：回传 tool_calls，否则工具调用静默失效
+                    tool_calls=message.get("tool_calls") or [],
                 )
             else:
                 error_text = response.text[:500] if response.text else "无响应内容"
@@ -930,6 +1115,9 @@ class TRTLLMClient(LLMClient):
 
             if "tools" in kwargs and kwargs["tools"]:
                 request_body["tools"] = kwargs["tools"]
+
+            # 额外顶层字段（非 CX-S provider 一律剥离 steer 并记 steer_unsupported）
+            self._apply_extra_request_fields(request_body, kwargs)
 
             headers = {"Content-Type": "application/json"}
             if self.api_key:
@@ -1044,7 +1232,7 @@ class LLMFactory:
         """按 provider 创建 LLM 客户端，命中缓存直接返回。
 
         Args:
-            provider: 提供商（ollama / vllm / trtllm）
+            provider: 提供商（ollama / vllm / trtllm / cxs）
             **kwargs: 客户端初始化参数（含 model 用于缓存键）
 
         Returns:
@@ -1075,7 +1263,10 @@ class LLMFactory:
         # 上下文窗口参与键：同一模型配置不同窗口时不得互串缓存
         context_window = kwargs.get("context_window", MIN_CONTEXT_WINDOW)
         api_key = kwargs.get("api_key") or ""
-        key = "{}:{}:{}:{}:{}:{}:{}:{}".format(
+        # CX-S 能力位参与缓存键：同一 host/model 的 vllm 与 cxs 实例不得互串
+        # （两者请求体差异就是顶层 steer 字段，互串会让"是否带 steer"随缓存顺序漂移）
+        steer_capable = provider == "cxs" or bool(kwargs.get("steer_capable", False))
+        key = "{}:{}:{}:{}:{}:{}:{}:{}:{}".format(
             provider,
             kwargs.get("model", "default"),
             kwargs.get("host", "") or "",
@@ -1084,6 +1275,7 @@ class LLMFactory:
             max_tokens,
             context_window,
             api_key,
+            steer_capable,
         )
 
         with cls._lock:
@@ -1094,6 +1286,9 @@ class LLMFactory:
                 client = OllamaClient(**kwargs)
             elif provider == "vllm":
                 client = VLLMClient(**kwargs)
+            elif provider == "cxs":
+                # CX-S 与 vLLM 同为 OpenAI 兼容端点，不新建第 4 个 client 类
+                client = VLLMClient(steer_capable=True, **kwargs)
             elif provider == "trtllm":
                 client = TRTLLMClient(**kwargs)
             else:

@@ -186,6 +186,8 @@ def set_cxfc_discovery(d):
 @router.post("/cxfc/register", response_model=CXFCRegisterAccessResponse)
 async def register_plugin(request: CXFCRegisterRequest):
     cxfc_manager = get_cxfc_manager()
+    if cxfc_manager is None:
+        raise HTTPException(status_code=503, detail="CXFC 管理器不可用")
     try:
         plugin = await cxfc_manager.register_plugin(request)
         # CXFC 数据网关：注册成功即签发 plugin_access_token（明文仅此一次返回，
@@ -354,6 +356,8 @@ async def relay_register(request: CXFCRelayRegisterRequest):
     后端内存代持，供后续调用方使用、不外露）。
     """
     cxfc_manager = get_cxfc_manager()
+    if cxfc_manager is None:
+        raise HTTPException(status_code=503, detail="CXFC 管理器不可用")
     try:
         plugin = await cxfc_manager.register_relay_plugin(
             plugin_id=request.plugin_id or request.name,
@@ -415,6 +419,8 @@ async def embedded_register(request: CXFCEmbeddedRegisterRequest):
     后端内存代持，供后续调用方使用、不外露）。
     """
     cxfc_manager = get_cxfc_manager()
+    if cxfc_manager is None:
+        raise HTTPException(status_code=503, detail="CXFC 管理器不可用")
     try:
         tools = [t.model_dump() for t in request.tools]
         plugin = await cxfc_manager.register_embedded_plugin(

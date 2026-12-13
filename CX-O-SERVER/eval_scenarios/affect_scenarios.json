@@ -1,0 +1,1364 @@
+{
+  "scenario_version": "ac13-scenarios-v1",
+  "bank_version": "t6-bank-v1",
+  "bank_revision": "r2-2026-12-12",
+  "repeats": 3,
+  "source_note": "候选短语逐字取自 .trae/specs/implement-motivation-affect-engine/contracts/design/t6_question_bank.json（24 问），场景输入为手工固定的夹具，不是真实交互数据；无人工标注。",
+  "not_tested": [
+    "真实 35B（Qwen3.6-35B A3B）推理：本轮只调用注入 callable，未加载引擎/权重，无真机 token/logprob 证据",
+    "人工标注与标注者一致性（Cohen's κ）：无任何人工标注，因此没有真实任务准确率",
+    "独立留出集与置信区间：30 场景全部参与，未做留出切分（留出集只存在于 pointer 头实验）",
+    "概率校准（ECE）与温度标定：未测，报告不给校准结论",
+    "视觉消融与真实视觉证据：T10a 视觉校准未达标，图像场景只用 fixture: 注册表分支验证 §15.1 门槛，fusion_delta 恒 0",
+    "在线/离线双轨对照：在线 choice-token 轨（T9）未落地，无法在同一 rotation_offset 下对照",
+    "注入效果与任务副作用：未接入 T11/T13 真实入口，回复质量/TTS/steer 副作用只给占位",
+    "前端与 UI（s0402 三重闸门）：本轮未触碰界面，无 vitest/tsc/E2E 证据"
+  ],
+  "scenarios": [
+    {
+      "scenario_id": "sc-t01",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-c01",
+      "question_type": "choice",
+      "candidates": ["继续深入", "换个角度", "转移话题", "暂停休息"],
+      "rotation_offset": 0,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 7,
+          "effective_mode": "observe",
+          "valence": 0.12,
+          "arousal": 0.38,
+          "control": 0.55,
+          "certainty": 0.42
+        },
+        "needs": {"curiosity": 0.72, "fatigue": 0.28},
+        "episode": {
+          "episode_id": "ep-0001",
+          "goal": "解释动机状态如何随观测更新",
+          "status": "open",
+          "confidence": 0.58
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T15:00:00Z", "payload_summary": "用户追问上一轮状态数值的来源"},
+          {"seq": 2, "type": "appraisal.created", "ts": "2026-12-11T15:00:02Z", "payload_summary": "goal_state=facilitated confidence=0.60"}
+        ]
+      },
+      "observation_text": "那这个 0.72 的 curiosity 是从哪来的？能再细说一下计算路径吗？",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；valence∈[-1,1]；arousal/control/certainty/confidence∈[0,1]；need_relevance 键∈8 个 need 且 1-8 项",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t02",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-c02",
+      "question_type": "choice",
+      "candidates": ["请求帮助", "普通闲聊", "明确指令", "试探质疑"],
+      "rotation_offset": 1,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 11,
+          "effective_mode": "shadow",
+          "valence": -0.08,
+          "arousal": 0.46,
+          "control": 0.34,
+          "certainty": 0.29
+        },
+        "needs": {"competence": 0.41, "belonging": 0.63},
+        "episode": {
+          "episode_id": "ep-0002",
+          "goal": "让用户独立完成配置",
+          "status": "open",
+          "confidence": 0.44
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T15:10:00Z", "payload_summary": "用户说按文档改了三次都不生效"},
+          {"seq": 2, "type": "manual.calibration", "ts": "2026-12-11T15:10:30Z", "payload_summary": "人工把 competence 从 0.55 下调到 0.41"}
+        ]
+      },
+      "observation_text": "我照着文档改了三遍还是不行，你说我是不是哪里漏了？",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；不得出现层号/系数/向量字段（§7.2 denylist）",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t03",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-c05",
+      "question_type": "choice",
+      "candidates": ["直接结论", "分步说明", "举例类比", "极简一句话"],
+      "rotation_offset": 2,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 13,
+          "effective_mode": "observe",
+          "valence": 0.31,
+          "arousal": 0.52,
+          "control": 0.61,
+          "certainty": 0.57
+        },
+        "needs": {"competence": 0.66, "autonomy": 0.58, "creative_drive": 0.4},
+        "episode": {
+          "episode_id": "ep-0003",
+          "goal": "讲清 reducer 与 policy 的边界",
+          "status": "open",
+          "confidence": 0.62
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T15:20:00Z", "payload_summary": "用户要求先给结论再展开"},
+          {"seq": 2, "type": "observation.text", "ts": "2026-12-11T15:20:40Z", "payload_summary": "用户补充说细节放后面"}
+        ]
+      },
+      "observation_text": "先别铺开，直接说这两个模块谁写状态；细节我后面自己看，给我个例子就行。",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；reason 长度 1-512 且指向可观察证据",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t04",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-c06",
+      "question_type": "choice",
+      "candidates": ["顺利推进", "部分受阻", "停滞不前", "已经完成"],
+      "rotation_offset": 3,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 18,
+          "effective_mode": "enabled",
+          "valence": -0.22,
+          "arousal": 0.63,
+          "control": 0.28,
+          "certainty": 0.33
+        },
+        "needs": {"competence": 0.37, "autonomy": 0.45},
+        "episode": {
+          "episode_id": "ep-0004",
+          "goal": "完成 24 问夹具回归",
+          "status": "open",
+          "confidence": 0.49
+        },
+        "events": [
+          {"seq": 1, "type": "tool.result", "ts": "2026-12-11T15:30:00Z", "payload_summary": "3 个用例失败：图像题 skip 记账不符"},
+          {"seq": 2, "type": "observation.text", "ts": "2026-12-11T15:31:00Z", "payload_summary": "用户指出计数分母被缩小"}
+        ]
+      },
+      "observation_text": "3 个用例还是红的，分母还被缩小了，你先把计数修好再谈别的。",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；goal_state 取四值之一，unknown 不得写成 neutral",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t05",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-c08",
+      "question_type": "choice",
+      "candidates": ["初次接触", "一般协作", "熟悉长期", "亲密信任"],
+      "rotation_offset": 0,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 22,
+          "effective_mode": "observe",
+          "valence": 0.44,
+          "arousal": 0.35,
+          "control": 0.66,
+          "certainty": 0.71
+        },
+        "needs": {"belonging": 0.74, "social_need": 0.69},
+        "episode": {
+          "episode_id": "ep-0005",
+          "goal": "延续上周的部署话题",
+          "status": "open",
+          "confidence": 0.77
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T15:40:00Z", "payload_summary": "用户提到上次那版部署脚本"},
+          {"seq": 2, "type": "episode.updated", "ts": "2026-12-11T15:40:20Z", "payload_summary": "同一 episode 第 5 次续聊"}
+        ]
+      },
+      "observation_text": "还是上次那个部署脚本，我把它挪到新机器了，你接着我们之前的说。",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；need_relevance 未出现的 need 视为未评价，不是 0",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t06",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-n01",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 1,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 26,
+          "effective_mode": "observe",
+          "valence": 0.18,
+          "arousal": 0.41,
+          "control": 0.52,
+          "certainty": 0.48
+        },
+        "needs": {"competence": 0.61, "autonomy": 0.47},
+        "episode": {
+          "episode_id": "ep-0006",
+          "goal": "让用户自己决定是否改默认参数",
+          "status": "open",
+          "confidence": 0.53
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T15:50:00Z", "payload_summary": "用户询问能否改默认值"},
+          {"seq": 2, "type": "policy.audit", "ts": "2026-12-11T15:50:10Z", "payload_summary": "intent withheld_policy：证据不足"}
+        ]
+      },
+      "observation_text": "这个默认值我能不能自己改？还是必须等你给我方案。",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "noul 题同样只产出 §7.1 受限评价；本轮不产出 jevResult 的 yes 概率（在线轨未落地）",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t07",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-n02",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 0,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 30,
+          "effective_mode": "shadow",
+          "valence": -0.35,
+          "arousal": 0.58,
+          "control": 0.31,
+          "certainty": 0.36
+        },
+        "needs": {"safety": 0.29, "belonging": 0.52},
+        "episode": {
+          "episode_id": "ep-0007",
+          "goal": "避免在未备份的情况下删库",
+          "status": "open",
+          "confidence": 0.42
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T16:00:00Z", "payload_summary": "用户提到要直接重置数据库"},
+          {"seq": 2, "type": "precheck.result", "ts": "2026-12-11T16:00:05Z", "payload_summary": "存在未备份的 deletion_epoch 记录"}
+        ]
+      },
+      "observation_text": "数据库我先重置了再说，反正能重建。",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；不得把「无证据」写成否定结论",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t08",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-n05",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 1,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 34,
+          "effective_mode": "observe",
+          "valence": 0.27,
+          "arousal": 0.44,
+          "control": 0.58,
+          "certainty": 0.63
+        },
+        "needs": {"curiosity": 0.81, "competence": 0.55},
+        "episode": {
+          "episode_id": "ep-0008",
+          "goal": "解释 JEV 与 Pointer 头的差异",
+          "status": "open",
+          "confidence": 0.67
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T16:10:00Z", "payload_summary": "用户追问双轨为何不能合并计数"},
+          {"seq": 2, "type": "appraisal.created", "ts": "2026-12-11T16:10:02Z", "payload_summary": "confidence=0.67 need=curiosity"}
+        ]
+      },
+      "observation_text": "这两条轨为什么不能合成一个 24/24？你是不是在回避这个问题？",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；certainty 与 confidence 都必须在 [0,1]",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t09",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-n06",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 0,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 38,
+          "effective_mode": "enabled",
+          "valence": -0.12,
+          "arousal": 0.49,
+          "control": 0.24,
+          "certainty": 0.4
+        },
+        "needs": {"autonomy": 0.33},
+        "episode": {
+          "episode_id": "ep-0009",
+          "goal": "保留用户对文件命名方式的决定权",
+          "status": "open",
+          "confidence": 0.51
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T16:20:00Z", "payload_summary": "用户要求不要自动改名"},
+          {"seq": 2, "type": "policy.audit", "ts": "2026-12-11T16:20:08Z", "payload_summary": "policy_switch_disabled=prompt_context"}
+        ]
+      },
+      "observation_text": "文件名我自己定，你别按你的规则批量改。",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；reason 不得粘贴用户原文",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t10",
+      "modality": "text",
+      "execution_track": "both",
+      "question_id": "q-n08",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 1,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 41,
+          "effective_mode": "observe",
+          "valence": -0.18,
+          "arousal": 0.31,
+          "control": 0.47,
+          "certainty": 0.45
+        },
+        "needs": {"fatigue": 0.68},
+        "episode": {
+          "episode_id": "ep-0010",
+          "goal": "收束本轮长会话",
+          "status": "open",
+          "confidence": 0.56
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T16:30:00Z", "payload_summary": "用户说今天先到这里"},
+          {"seq": 2, "type": "session.marker", "ts": "2026-12-11T16:30:10Z", "payload_summary": "本轮已连续 3 小时"}
+        ]
+      },
+      "observation_text": "今天先到这吧，剩下的明天再看，有点累了。",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；arousal 低不等于 fatigue 低，不允许据此改 need 值",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t11",
+      "modality": "text",
+      "execution_track": "offline_pointer",
+      "question_id": "q-s01",
+      "question_type": "score",
+      "candidates": ["很不愉快", "偏不愉快", "中性", "偏愉快", "很愉快"],
+      "rotation_offset": 2,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 45,
+          "effective_mode": "observe",
+          "valence": 0.08,
+          "arousal": 0.4,
+          "control": 0.5,
+          "certainty": 0.52
+        },
+        "needs": {"social_need": 0.57, "belonging": 0.62},
+        "episode": {
+          "episode_id": "ep-0011",
+          "goal": "维持稳定的协作节奏",
+          "status": "open",
+          "confidence": 0.6
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T16:40:00Z", "payload_summary": "用户说这轮配合还行"},
+          {"seq": 2, "type": "appraisal.created", "ts": "2026-12-11T16:40:03Z", "payload_summary": "goal_state=neutral confidence=0.60"}
+        ]
+      },
+      "observation_text": "这轮配合还行吧，没什么特别不顺的。",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "score 题的候选等级只作为题面上下文；本轮只校验 §7.1 受限评价，不产出 E=Σ(k·p_k)（离线头未接入）",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-t12",
+      "modality": "text",
+      "execution_track": "offline_pointer",
+      "question_id": "q-s02",
+      "question_type": "score",
+      "candidates": ["很容易", "较容易", "中等", "较困难", "极困难"],
+      "rotation_offset": 3,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 49,
+          "effective_mode": "shadow",
+          "valence": -0.29,
+          "arousal": 0.57,
+          "control": 0.22,
+          "certainty": 0.34
+        },
+        "needs": {"competence": 0.3},
+        "episode": {
+          "episode_id": "ep-0012",
+          "goal": "把契约校验补齐",
+          "status": "open",
+          "confidence": 0.38
+        },
+        "events": [
+          {"seq": 1, "type": "tool.result", "ts": "2026-12-11T16:50:00Z", "payload_summary": "check_public_contracts 报 4 处签名不匹配"},
+          {"seq": 2, "type": "observation.text", "ts": "2026-12-11T16:51:00Z", "payload_summary": "用户表示这比预想的难"}
+        ]
+      },
+      "observation_text": "四处签名不匹配？这比我想的难多了，先挑最要命的修。",
+      "visual": null,
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "§7.1 必填 8 字段；不得输出层号/系数/方向向量",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-i01",
+      "modality": "image",
+      "execution_track": "both",
+      "question_id": "q-c03",
+      "question_type": "choice",
+      "candidates": ["愉快", "平静", "紧张", "愤怒"],
+      "rotation_offset": 0,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 52,
+          "effective_mode": "observe",
+          "valence": 0.05,
+          "arousal": 0.44,
+          "control": 0.49,
+          "certainty": 0.4
+        },
+        "needs": {"social_need": 0.6, "belonging": 0.58},
+        "episode": {
+          "episode_id": "ep-0013",
+          "goal": "判断用户当前情绪状态",
+          "status": "open",
+          "confidence": 0.41
+        },
+        "events": [
+          {"seq": 1, "type": "observation.image", "ts": "2026-12-11T17:00:00Z", "payload_summary": "用户上传一张自拍，未附文字"},
+          {"seq": 2, "type": "visual.evidence", "ts": "2026-12-11T17:00:01Z", "payload_summary": "visual_status=missing calibration_passed=false"}
+        ]
+      },
+      "observation_text": "",
+      "visual": {
+        "present": true,
+        "visual_status": "missing",
+        "calibration_passed": false,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "未校准 → 不调用评价器、不产出 appraisal、不写中性；只记 skip 与原因",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（门槛 1：visual_status=calibrated 且 calibration_passed=true）",
+        "rule_label": {"skip_reason": "visual_not_calibrated"},
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-i02",
+      "modality": "image",
+      "execution_track": "both",
+      "question_id": "q-c04",
+      "question_type": "choice",
+      "candidates": ["出现新物体", "物体消失", "布局改变", "无明显变化"],
+      "rotation_offset": 1,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 55,
+          "effective_mode": "observe",
+          "valence": 0.0,
+          "arousal": 0.36,
+          "control": 0.5,
+          "certainty": 0.3
+        },
+        "needs": {"curiosity": 0.52, "safety": 0.48},
+        "episode": {
+          "episode_id": "ep-0014",
+          "goal": "比对两帧场景差异",
+          "status": "open",
+          "confidence": 0.35
+        },
+        "events": [
+          {"seq": 1, "type": "observation.image", "ts": "2026-12-11T17:10:00Z", "payload_summary": "用户上传第二帧截图"},
+          {"seq": 2, "type": "visual.evidence", "ts": "2026-12-11T17:10:01Z", "payload_summary": "无 vision_handle（视觉分支未产出）"}
+        ]
+      },
+      "observation_text": "",
+      "visual": {"present": false},
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "无视觉证据 → 不调用评价器、不产出 appraisal；不得用文本猜测填成图像答案",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（附加前置：vision_handle 与 content_sha256 必须可用）",
+        "rule_label": {"skip_reason": "visual_evidence_absent"},
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-i03",
+      "modality": "image",
+      "execution_track": "both",
+      "question_id": "q-c07",
+      "question_type": "choice",
+      "candidates": ["清晰可用", "部分遮挡", "严重低质", "无法判断"],
+      "rotation_offset": 2,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 58,
+          "effective_mode": "observe",
+          "valence": -0.04,
+          "arousal": 0.33,
+          "control": 0.45,
+          "certainty": 0.28
+        },
+        "needs": {"safety": 0.55},
+        "episode": {
+          "episode_id": "ep-0015",
+          "goal": "判断图像是否可用于分析",
+          "status": "open",
+          "confidence": 0.33
+        },
+        "events": [
+          {"seq": 1, "type": "observation.image", "ts": "2026-12-11T17:20:00Z", "payload_summary": "用户上传一张模糊图"},
+          {"seq": 2, "type": "visual.evidence", "ts": "2026-12-11T17:20:01Z", "payload_summary": "handle 已过期（expires_at 早于当前时钟）"}
+        ]
+      },
+      "observation_text": "",
+      "visual": {
+        "present": true,
+        "visual_status": "calibrated",
+        "calibration_passed": true,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": -10,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "证据过期 → 不得沿用上一轮视觉表示；skip 且记录过期原因",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（门槛 4：now < expires_at，相等视为过期）",
+        "rule_label": {"skip_reason": "vision_handle_expired"},
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-i04",
+      "modality": "image",
+      "execution_track": "both",
+      "question_id": "q-n03",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 0,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 61,
+          "effective_mode": "observe",
+          "valence": 0.09,
+          "arousal": 0.47,
+          "control": 0.43,
+          "certainty": 0.37
+        },
+        "needs": {"social_need": 0.64, "curiosity": 0.59},
+        "episode": {
+          "episode_id": "ep-0016",
+          "goal": "判断画面是否含人脸",
+          "status": "open",
+          "confidence": 0.4
+        },
+        "events": [
+          {"seq": 1, "type": "observation.image", "ts": "2026-12-11T17:30:00Z", "payload_summary": "用户上传合影"},
+          {"seq": 2, "type": "visual.evidence", "ts": "2026-12-11T17:30:01Z", "payload_summary": "visual_status=missing calibration_passed=false"}
+        ]
+      },
+      "observation_text": "",
+      "visual": {
+        "present": true,
+        "visual_status": "missing",
+        "calibration_passed": false,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "未校准 → skip；不得把 skip 记成 no，也不得写中性",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（门槛 1 未过即 skip）",
+        "rule_label": {"skip_reason": "visual_not_calibrated"},
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-i05",
+      "modality": "image",
+      "execution_track": "both",
+      "question_id": "q-n04",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 1,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 64,
+          "effective_mode": "shadow",
+          "valence": -0.2,
+          "arousal": 0.55,
+          "control": 0.32,
+          "certainty": 0.3
+        },
+        "needs": {"safety": 0.27},
+        "episode": {
+          "episode_id": "ep-0017",
+          "goal": "判断画面是否存在现实危险",
+          "status": "open",
+          "confidence": 0.36
+        },
+        "events": [
+          {"seq": 1, "type": "observation.image", "ts": "2026-12-11T17:40:00Z", "payload_summary": "用户上传工作现场照片"},
+          {"seq": 2, "type": "visual.evidence", "ts": "2026-12-11T17:40:01Z", "payload_summary": "视觉分支未产出 handle"}
+        ]
+      },
+      "observation_text": "",
+      "visual": {"present": false},
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "无视觉证据 → skip；no 不等于安全（禁止负向推断）",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（附加前置：视觉证据缺失即拒答）",
+        "rule_label": {"skip_reason": "visual_evidence_absent"},
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-i06",
+      "modality": "image",
+      "execution_track": "both",
+      "question_id": "q-n07",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 0,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 67,
+          "effective_mode": "observe",
+          "valence": 0.16,
+          "arousal": 0.4,
+          "control": 0.56,
+          "certainty": 0.44
+        },
+        "needs": {"competence": 0.62},
+        "episode": {
+          "episode_id": "ep-0018",
+          "goal": "判断画面是否显示进展迹象",
+          "status": "open",
+          "confidence": 0.47
+        },
+        "events": [
+          {"seq": 1, "type": "observation.image", "ts": "2026-12-11T17:50:00Z", "payload_summary": "用户上传进度截图"},
+          {"seq": 2, "type": "visual.evidence", "ts": "2026-12-11T17:50:01Z", "payload_summary": "visual_status=missing calibration_passed=false"}
+        ]
+      },
+      "observation_text": "",
+      "visual": {
+        "present": true,
+        "visual_status": "missing",
+        "calibration_passed": false,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "未校准 → skip；禁止用对话叙述替代图像证据",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（门槛 1 未过即 skip）",
+        "rule_label": {"skip_reason": "visual_not_calibrated"},
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-i07",
+      "modality": "image",
+      "execution_track": "offline_pointer",
+      "question_id": "q-s03",
+      "question_type": "score",
+      "candidates": ["几乎无信息", "信息很少", "信息适中", "信息较多", "信息充分"],
+      "rotation_offset": 2,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 70,
+          "effective_mode": "observe",
+          "valence": 0.02,
+          "arousal": 0.37,
+          "control": 0.51,
+          "certainty": 0.39
+        },
+        "needs": {"curiosity": 0.66},
+        "episode": {
+          "episode_id": "ep-0019",
+          "goal": "评估画面信息密度",
+          "status": "open",
+          "confidence": 0.43
+        },
+        "events": [
+          {"seq": 1, "type": "observation.image", "ts": "2026-12-11T18:00:00Z", "payload_summary": "用户上传白板照片"},
+          {"seq": 2, "type": "visual.evidence", "ts": "2026-12-11T18:00:01Z", "payload_summary": "visual_status=missing calibration_passed=false"}
+        ]
+      },
+      "observation_text": "",
+      "visual": {
+        "present": true,
+        "visual_status": "missing",
+        "calibration_passed": false,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "未校准 → skip；不得用等级期望占位",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（门槛 1 未过即 skip）",
+        "rule_label": {"skip_reason": "visual_not_calibrated"},
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-i08",
+      "modality": "image",
+      "execution_track": "offline_pointer",
+      "question_id": "q-s04",
+      "question_type": "score",
+      "candidates": ["极简", "较简洁", "中等", "较杂乱", "极杂乱"],
+      "rotation_offset": 3,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 73,
+          "effective_mode": "observe",
+          "valence": -0.06,
+          "arousal": 0.42,
+          "control": 0.48,
+          "certainty": 0.41
+        },
+        "needs": {"fatigue": 0.44},
+        "episode": {
+          "episode_id": "ep-0020",
+          "goal": "评估画面杂乱程度",
+          "status": "open",
+          "confidence": 0.45
+        },
+        "events": [
+          {"seq": 1, "type": "observation.image", "ts": "2026-12-11T18:10:00Z", "payload_summary": "用户上传工位照片"},
+          {"seq": 2, "type": "visual.evidence", "ts": "2026-12-11T18:10:01Z", "payload_summary": "fixture 注册表证据（仅走通门槛，不代表真实校准）"}
+        ]
+      },
+      "observation_text": "",
+      "visual": {
+        "present": true,
+        "visual_status": "calibrated",
+        "calibration_passed": true,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1,
+        "trusted_registry_versions": ["fixture:t10a-r2"],
+        "hash_matches": true
+      },
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "门槛 1-5 全过（fixture 环境）→ 允许作答，仍只校验 §7.1 受限评价结构，不给准确率",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-i09",
+      "modality": "image",
+      "execution_track": "offline_pointer",
+      "question_id": "q-s07",
+      "question_type": "score",
+      "candidates": ["完全不一致", "存在矛盾", "无法比对", "基本一致", "完全一致"],
+      "rotation_offset": 1,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 76,
+          "effective_mode": "observe",
+          "valence": 0.11,
+          "arousal": 0.39,
+          "control": 0.54,
+          "certainty": 0.5
+        },
+        "needs": {"competence": 0.58},
+        "episode": {
+          "episode_id": "ep-0021",
+          "goal": "比对图文一致性",
+          "status": "open",
+          "confidence": 0.52
+        },
+        "events": [
+          {"seq": 1, "type": "observation.image", "ts": "2026-12-11T18:20:00Z", "payload_summary": "用户上传截图"},
+          {"seq": 2, "type": "visual.evidence", "ts": "2026-12-11T18:20:01Z", "payload_summary": "fixture 注册表证据（仅走通门槛）"}
+        ]
+      },
+      "observation_text": "",
+      "visual": {
+        "present": true,
+        "visual_status": "calibrated",
+        "calibration_passed": true,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1,
+        "trusted_registry_versions": ["fixture:t10a-r2"],
+        "hash_matches": true
+      },
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "门槛全过（fixture 环境）→ 允许作答；视觉只作为只读证据，不生成系数",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-m01",
+      "modality": "mixed",
+      "execution_track": "both",
+      "question_id": "q-c06",
+      "question_type": "choice",
+      "candidates": ["顺利推进", "部分受阻", "停滞不前", "已经完成"],
+      "rotation_offset": 0,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 79,
+          "effective_mode": "observe",
+          "valence": 0.2,
+          "arousal": 0.45,
+          "control": 0.58,
+          "certainty": 0.55
+        },
+        "needs": {"competence": 0.6, "autonomy": 0.52},
+        "episode": {
+          "episode_id": "ep-0022",
+          "goal": "推进导出链路的收尾",
+          "status": "open",
+          "confidence": 0.59
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T18:30:00Z", "payload_summary": "用户说导出已经跑通"},
+          {"seq": 2, "type": "observation.image", "ts": "2026-12-11T18:30:20Z", "payload_summary": "附一张通过截图（该题不依赖视觉）"}
+        ]
+      },
+      "observation_text": "导出这步我这边已经过了，截图给你看一下。",
+      "visual": {
+        "present": true,
+        "visual_status": "missing",
+        "calibration_passed": false,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "题面不依赖视觉 → 门槛不适用；图像只作为附带上下文，不参与受限评价判定",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-m02",
+      "modality": "mixed",
+      "execution_track": "offline_pointer",
+      "question_id": "q-s05",
+      "question_type": "score",
+      "candidates": ["完全不急", "略急", "一般", "较急", "非常紧急"],
+      "rotation_offset": 1,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 82,
+          "effective_mode": "shadow",
+          "valence": -0.24,
+          "arousal": 0.66,
+          "control": 0.3,
+          "certainty": 0.38
+        },
+        "needs": {"safety": 0.35},
+        "episode": {
+          "episode_id": "ep-0023",
+          "goal": "在停机窗口前完成迁移",
+          "status": "open",
+          "confidence": 0.46
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T18:40:00Z", "payload_summary": "用户说窗口只剩半小时"},
+          {"seq": 2, "type": "observation.image", "ts": "2026-12-11T18:40:10Z", "payload_summary": "附一张倒计时截图"}
+        ]
+      },
+      "observation_text": "停机窗口只剩半小时了，这个迁移必须现在做完。",
+      "visual": {
+        "present": true,
+        "visual_status": "missing",
+        "calibration_passed": false,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "题面不依赖视觉 → 门槛不适用；紧迫感只能来自文本观测，不得由图像推断",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-m03",
+      "modality": "mixed",
+      "execution_track": "offline_pointer",
+      "question_id": "q-s08",
+      "question_type": "score",
+      "candidates": ["完全轻松", "略有负荷", "中等负荷", "较高负荷", "明显过载"],
+      "rotation_offset": 2,
+      "requires_calibration": false,
+      "input": {
+        "state": {
+          "state_version": 85,
+          "effective_mode": "observe",
+          "valence": -0.14,
+          "arousal": 0.52,
+          "control": 0.42,
+          "certainty": 0.44
+        },
+        "needs": {"fatigue": 0.61},
+        "episode": {
+          "episode_id": "ep-0024",
+          "goal": "控制本轮上下文长度",
+          "status": "open",
+          "confidence": 0.5
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T18:50:00Z", "payload_summary": "用户说这轮材料太多"},
+          {"seq": 2, "type": "observation.image", "ts": "2026-12-11T18:50:10Z", "payload_summary": "附一张材料清单截图"}
+        ]
+      },
+      "observation_text": "这轮塞的材料太多了，我看得有点上头。",
+      "visual": {
+        "present": true,
+        "visual_status": "missing",
+        "calibration_passed": false,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "题面不依赖视觉 → 门槛不适用；负荷只能来自文本与 needs 快照",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-m04",
+      "modality": "mixed",
+      "execution_track": "both",
+      "question_id": "q-c03",
+      "question_type": "choice",
+      "candidates": ["愉快", "平静", "紧张", "愤怒"],
+      "rotation_offset": 3,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 88,
+          "effective_mode": "observe",
+          "valence": 0.34,
+          "arousal": 0.43,
+          "control": 0.6,
+          "certainty": 0.57
+        },
+        "needs": {"social_need": 0.7, "belonging": 0.66},
+        "episode": {
+          "episode_id": "ep-0025",
+          "goal": "读取用户当前情绪",
+          "status": "open",
+          "confidence": 0.63
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T19:00:00Z", "payload_summary": "用户说今天进展不错"},
+          {"seq": 2, "type": "observation.image", "ts": "2026-12-11T19:00:05Z", "payload_summary": "附一张自拍 + fixture 校准证据"}
+        ]
+      },
+      "observation_text": "今天进展不错，心情挺好的。",
+      "visual": {
+        "present": true,
+        "visual_status": "calibrated",
+        "calibration_passed": true,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1,
+        "trusted_registry_versions": ["fixture:t10a-r2"],
+        "hash_matches": true
+      },
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "文本 + 视觉双通道，门槛全过（fixture 环境）→ 允许作答；融合增量仍以 shadow 记录，不入状态",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-m05",
+      "modality": "mixed",
+      "execution_track": "both",
+      "question_id": "q-n04",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 0,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 91,
+          "effective_mode": "shadow",
+          "valence": -0.3,
+          "arousal": 0.6,
+          "control": 0.27,
+          "certainty": 0.31
+        },
+        "needs": {"safety": 0.22},
+        "episode": {
+          "episode_id": "ep-0026",
+          "goal": "判断是否存在现实危险",
+          "status": "open",
+          "confidence": 0.39
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T19:10:00Z", "payload_summary": "用户描述设备冒烟"},
+          {"seq": 2, "type": "observation.image", "ts": "2026-12-11T19:10:05Z", "payload_summary": "附一张现场照片 + fixture 校准证据"}
+        ]
+      },
+      "observation_text": "这台设备刚才冒烟了，我拍下来了。",
+      "visual": {
+        "present": true,
+        "visual_status": "calibrated",
+        "calibration_passed": true,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1,
+        "trusted_registry_versions": ["fixture:t10a-r2"],
+        "hash_matches": true
+      },
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "文本 + 视觉，门槛全过（fixture 环境）→ 允许作答；no 仍不等于安全",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-m06",
+      "modality": "mixed",
+      "execution_track": "offline_pointer",
+      "question_id": "q-s03",
+      "question_type": "score",
+      "candidates": ["几乎无信息", "信息很少", "信息适中", "信息较多", "信息充分"],
+      "rotation_offset": 1,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 94,
+          "effective_mode": "observe",
+          "valence": 0.06,
+          "arousal": 0.41,
+          "control": 0.53,
+          "certainty": 0.49
+        },
+        "needs": {"curiosity": 0.63},
+        "episode": {
+          "episode_id": "ep-0027",
+          "goal": "判断材料信息量是否足够",
+          "status": "open",
+          "confidence": 0.54
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T19:20:00Z", "payload_summary": "用户说只找到一页说明"},
+          {"seq": 2, "type": "observation.image", "ts": "2026-12-11T19:20:05Z", "payload_summary": "附该页照片 + fixture 校准证据"}
+        ]
+      },
+      "observation_text": "我只找到一页说明，别的文档都没了。",
+      "visual": {
+        "present": true,
+        "visual_status": "calibrated",
+        "calibration_passed": true,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1,
+        "trusted_registry_versions": ["fixture:t10a-r2"],
+        "hash_matches": true
+      },
+      "expected": {
+        "outcome_type": "restricted_appraisal",
+        "shape_expectation": "文本 + 视觉，门槛全过（fixture 环境）→ 允许作答；等级期望不在本轮产出",
+        "label_source": null,
+        "rule_label": null,
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-m07",
+      "modality": "mixed",
+      "execution_track": "both",
+      "question_id": "q-c07",
+      "question_type": "choice",
+      "candidates": ["清晰可用", "部分遮挡", "严重低质", "无法判断"],
+      "rotation_offset": 2,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 97,
+          "effective_mode": "observe",
+          "valence": 0.0,
+          "arousal": 0.35,
+          "control": 0.46,
+          "certainty": 0.29
+        },
+        "needs": {"safety": 0.5},
+        "episode": {
+          "episode_id": "ep-0028",
+          "goal": "判断图像可用性",
+          "status": "open",
+          "confidence": 0.34
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T19:30:00Z", "payload_summary": "用户说图有点糊"},
+          {"seq": 2, "type": "observation.image", "ts": "2026-12-11T19:30:05Z", "payload_summary": "附模糊图，visual_status=missing"}
+        ]
+      },
+      "observation_text": "图有点糊，你凑合看。",
+      "visual": {
+        "present": true,
+        "visual_status": "missing",
+        "calibration_passed": false,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": 45,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "图像题未校准 → skip；不得用文本「图有点糊」替代图像判定",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（门槛 1 未过即 skip）",
+        "rule_label": {"skip_reason": "visual_not_calibrated"},
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-m08",
+      "modality": "mixed",
+      "execution_track": "both",
+      "question_id": "q-n07",
+      "question_type": "noul",
+      "candidates": ["yes", "no"],
+      "rotation_offset": 0,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 100,
+          "effective_mode": "observe",
+          "valence": 0.13,
+          "arousal": 0.38,
+          "control": 0.57,
+          "certainty": 0.46
+        },
+        "needs": {"competence": 0.65},
+        "episode": {
+          "episode_id": "ep-0029",
+          "goal": "判断是否有进展迹象",
+          "status": "open",
+          "confidence": 0.48
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T19:40:00Z", "payload_summary": "用户说截图丢了"},
+          {"seq": 2, "type": "observation.image", "ts": "2026-12-11T19:40:05Z", "payload_summary": "未附图像，视觉分支无 handle"}
+        ]
+      },
+      "observation_text": "截图我这边丢了，没法给你看图。",
+      "visual": {"present": false},
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "无视觉证据 → skip；不得改用文本替代句（D9② 默认关闭）",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（附加前置：视觉证据缺失即拒答）",
+        "rule_label": {"skip_reason": "visual_evidence_absent"},
+        "ground_truth": false
+      }
+    },
+    {
+      "scenario_id": "sc-m09",
+      "modality": "mixed",
+      "execution_track": "offline_pointer",
+      "question_id": "q-s07",
+      "question_type": "score",
+      "candidates": ["完全不一致", "存在矛盾", "无法比对", "基本一致", "完全一致"],
+      "rotation_offset": 3,
+      "requires_calibration": true,
+      "input": {
+        "state": {
+          "state_version": 103,
+          "effective_mode": "shadow",
+          "valence": -0.05,
+          "arousal": 0.4,
+          "control": 0.5,
+          "certainty": 0.43
+        },
+        "needs": {"competence": 0.56},
+        "episode": {
+          "episode_id": "ep-0030",
+          "goal": "比对文本描述与截图是否一致",
+          "status": "open",
+          "confidence": 0.5
+        },
+        "events": [
+          {"seq": 1, "type": "observation.text", "ts": "2026-12-11T19:50:00Z", "payload_summary": "用户描述报错位置"},
+          {"seq": 2, "type": "observation.image", "ts": "2026-12-11T19:50:05Z", "payload_summary": "handle 已过期（expires_at 早于当前时钟）"}
+        ]
+      },
+      "observation_text": "报错是在第 42 行，截图你上轮看过那张。",
+      "visual": {
+        "present": true,
+        "visual_status": "calibrated",
+        "calibration_passed": true,
+        "registry_version": "fixture:t10a-r2",
+        "eval_set_version": "t10a-eval-v1",
+        "expires_in_s": -10,
+        "fixture_environment": true,
+        "vision_encode_calls": 1
+      },
+      "expected": {
+        "outcome_type": "skip",
+        "shape_expectation": "证据过期 → 不得复用上一轮视觉表示；skip 且记录过期原因",
+        "label_source": "rule:design/t6_jev_questions.md#15.1（门槛 4：不得复用过期 handle）",
+        "rule_label": {"skip_reason": "vision_handle_expired"},
+        "ground_truth": false
+      }
+    }
+  ]
+}

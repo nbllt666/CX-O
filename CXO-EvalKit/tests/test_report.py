@@ -377,9 +377,12 @@ def test_api_report_endpoint(tmp_path):
     cfg = EvalConfig.model_validate({"data_dir": str(tmp_path / "data")})
     store = EvalStore(cfg.data_dir)
     _make_run(store, "run_ok", "memory_decay", "passed", _memory_summary())
-    store.create_run("run_running", "quality")  # 未终态
     try:
         with TestClient(create_app(cfg)) as client:
+            # 未终态 run 必须在应用启动之后创建：startup 会把「启动前遗留的 running」
+            # 统一回收为 error（进程崩溃/重启后不会有线程再推进它），
+            # 只有启动后新建的 running 才代表真实在飞任务。
+            store.create_run("run_running", "quality")
             # 终态 run：报告现生成并返回 200 text/markdown
             resp = client.get("/api/v1/runs/run_ok/report")
             assert resp.status_code == 200

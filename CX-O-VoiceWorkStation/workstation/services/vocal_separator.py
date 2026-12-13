@@ -24,6 +24,7 @@ import asyncio
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import uuid
@@ -64,12 +65,55 @@ class SeparationError(Exception):
         super().__init__(f"[{engine}] {message}")
 
 
+def _kill_process_tree(process: asyncio.subprocess.Process) -> None:
+    """结束子进程整棵进程树（demucs/AudioSep 的 dataloader worker 会残留并占显存）。
+
+    - win32：子进程以 CREATE_NEW_PROCESS_GROUP 创建，用 taskkill /T /F /PID 杀树；
+      taskkill 缺失（极简环境）时吞 FileNotFoundError，退化为 process.kill()。
+    - 其它平台：子进程以 start_new_session=True 创建（独立进程组），
+      用 os.killpg(os.getpgid(pid), SIGKILL) 杀整组。
+    - 非真实 asyncio 子进程（测试替身）只做 process.kill()。
+    """
+    pid = getattr(process, "pid", None)
+    if not isinstance(process, asyncio.subprocess.Process) or not isinstance(pid, int) or pid <= 0:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        return
+
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        except FileNotFoundError:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        return
+
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError) as exc:
+        logger.warning(f"killpg 失败（pid={pid}）: {exc}；退化为 process.kill()")
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+
+
 async def _communicate_with_timeout(
     process: asyncio.subprocess.Process, timeout: float
 ) -> tuple[bytes, bytes]:
-    """对 process.communicate() 做超时包装；超时先 terminate 再 kill 兜底。
+    """对 process.communicate() 做超时包装；超时先 terminate，不退则杀整棵进程树。
 
-    模式对齐 CXO-ModelStation sovits_svc_infer._communicate_with_timeout。
+    模式对齐 CXO-ModelStation sovits_svc_infer._communicate_with_timeout；
+    差异点：kill 阶段结束整个进程树（仅杀直接子进程会残留 dataloader worker）。
     超时最终抛 asyncio.TimeoutError，由调用方转 SeparationError。
     """
     try:
@@ -86,12 +130,10 @@ async def _communicate_with_timeout(
             await asyncio.wait_for(process.wait(), timeout=5.0)
         except asyncio.TimeoutError:
             logger.error(
-                f"Separation subprocess did not exit after terminate, killing (pid={process.pid})"
+                f"Separation subprocess did not exit after terminate, killing process tree "
+                f"(pid={process.pid})"
             )
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
+            _kill_process_tree(process)
             try:
                 await asyncio.wait_for(process.wait(), timeout=5.0)
             except asyncio.TimeoutError:
@@ -162,7 +204,7 @@ class VocalSeparator:
     async def _run_subprocess(
         args: list[str], cwd: Path, engine_name: str, timeout: float
     ) -> tuple[bytes, bytes, int]:
-        """创建子进程并等待完成（含超时 terminate→kill 与非0退出转错误）。"""
+        """创建子进程并等待完成（含超时杀进程树与非0退出转错误）。"""
         try:
             process = await asyncio.create_subprocess_exec(
                 *args,
@@ -173,6 +215,8 @@ class VocalSeparator:
                 creationflags=(
                     subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
                 ),
+                # POSIX 独立进程组，超时才能 killpg 杀整棵进程树（dataloader worker）
+                start_new_session=sys.platform != "win32",
             )
         except FileNotFoundError as e:
             raise SeparationError(
@@ -192,9 +236,16 @@ class VocalSeparator:
     # demucs：人声/伴奏分离
     # ------------------------------------------------------------------
     async def separate_vocal_accompaniment(
-        self, audio_path: str | Path
+        self, audio_path: str | Path, *, keep_output: bool = True
     ) -> tuple[Path, Path]:
         """demucs 两轨分离人声/伴奏（模型名默认 htdemucs，config 可换）。
+
+        Args:
+            keep_output: 是否保留本次新建的 data/separation/<uid>/ 目录。
+                默认 True（既有调用方在返回后仍需消费产物，例如 cover 的
+                分离后分析、duet 的复制进任务目录）；传 False 表示调用方
+                不再需要该目录，成功返回前即清理。失败路径一律清理，
+                避免每次失败残留数百 MB 分离产物。
 
         Returns:
             (vocals_path, accompaniment_path)：data/separation/<uid>/ 下的
@@ -210,42 +261,48 @@ class VocalSeparator:
 
         out_dir = self._new_output_dir()
         demucs_out = out_dir / "demucs"
+        succeeded = False
+        try:
+            # CLI 形态（engines/demucs 实码）：python -m demucs --two-stems=vocals
+            #   -n <model> -o <outdir> <track>；device=auto 时省略 -d（引擎默认
+            #   cuda-if-available，separate.py L44），显式 cuda/cpu 才传 -d
+            args = [
+                cfg.demucs_python_path,
+                "-m", "demucs",
+                "--two-stems=vocals",
+                "-n", cfg.demucs_model,
+                "-o", str(demucs_out),
+                str(audio),
+            ]
+            if cfg.device in ("cuda", "cpu"):
+                args.extend(["-d", cfg.device])
 
-        # CLI 形态（engines/demucs 实码）：python -m demucs --two-stems=vocals
-        #   -n <model> -o <outdir> <track>；device=auto 时省略 -d（引擎默认
-        #   cuda-if-available，separate.py L44），显式 cuda/cpu 才传 -d
-        args = [
-            cfg.demucs_python_path,
-            "-m", "demucs",
-            "--two-stems=vocals",
-            "-n", cfg.demucs_model,
-            "-o", str(demucs_out),
-            str(audio),
-        ]
-        if cfg.device in ("cuda", "cpu"):
-            args.extend(["-d", cfg.device])
-
-        logger.info(f"demucs separation start: {audio.name} -> {out_dir}")
-        _stdout, stderr, returncode = await self._run_subprocess(
-            args, cwd=engine_dir, engine_name="demucs",
-            timeout=cfg.subprocess_timeout_seconds,
-        )
-        if returncode != 0:
-            raise SeparationError(
-                "demucs",
-                f"分离子进程失败（exit={returncode}）: {_stderr_tail(stderr)}",
+            logger.info(f"demucs separation start: {audio.name} -> {out_dir}")
+            _stdout, stderr, returncode = await self._run_subprocess(
+                args, cwd=engine_dir, engine_name="demucs",
+                timeout=cfg.subprocess_timeout_seconds,
             )
+            if returncode != 0:
+                raise SeparationError(
+                    "demucs",
+                    f"分离子进程失败（exit={returncode}）: {_stderr_tail(stderr)}",
+                )
 
-        vocals_raw = self._find_demucs_output(demucs_out, _DEMUCS_VOCALS_NAME)
-        other_raw = self._find_demucs_output(demucs_out, _DEMUCS_OTHER_NAME)
+            vocals_raw = self._find_demucs_output(demucs_out, _DEMUCS_VOCALS_NAME)
+            other_raw = self._find_demucs_output(demucs_out, _DEMUCS_OTHER_NAME)
 
-        vocals_path = out_dir / "vocals.wav"
-        accompaniment_path = out_dir / "accompaniment.wav"
-        shutil.move(str(vocals_raw), str(vocals_path))
-        shutil.move(str(other_raw), str(accompaniment_path))
-        shutil.rmtree(demucs_out, ignore_errors=True)
-        logger.info(f"demucs separation done: {vocals_path} + {accompaniment_path}")
-        return vocals_path, accompaniment_path
+            vocals_path = out_dir / "vocals.wav"
+            accompaniment_path = out_dir / "accompaniment.wav"
+            shutil.move(str(vocals_raw), str(vocals_path))
+            shutil.move(str(other_raw), str(accompaniment_path))
+            shutil.rmtree(demucs_out, ignore_errors=True)
+            logger.info(f"demucs separation done: {vocals_path} + {accompaniment_path}")
+            succeeded = True
+            return vocals_path, accompaniment_path
+        finally:
+            if not succeeded or not keep_output:
+                shutil.rmtree(out_dir, ignore_errors=True)
+                logger.info(f"demucs separation 临时目录已清理: {out_dir}")
 
     @staticmethod
     def _find_demucs_output(demucs_out: Path, filename: str) -> Path:
@@ -295,6 +352,8 @@ class VocalSeparator:
         vocals_path: str | Path,
         query_a: str = "the lead vocal",
         query_b: str = "the second vocal singing a different melody",
+        *,
+        keep_output: bool = True,
     ) -> tuple[Path, Path]:
         """AudioSep 文本查询拆分双人声部（wrapper 子进程，调用契约见 pipeline.py L10/L20）。
 
@@ -302,6 +361,9 @@ class VocalSeparator:
             vocals_path: 输入人声 wav（通常为 separate_vocal_accompaniment 的 vocals 产物）
             query_a: A 声部文本查询（默认 lead vocal）
             query_b: B 声部文本查询（默认 second vocal singing a different melody）
+            keep_output: 是否保留本次新建的 data/separation/<uid>/ 目录；默认 True
+                （调用方返回后仍需消费 part_a/part_b）。传 False 表示调用方已自行
+                复制产物，成功返回前清理；失败路径一律清理。
 
         Returns:
             (part_a_path, part_b_path)：data/separation/<uid>/ 下的 part_a.wav 与
@@ -323,38 +385,44 @@ class VocalSeparator:
         out_dir = self._new_output_dir()
         part_a_path = out_dir / "part_a.wav"
         part_b_path = out_dir / "part_b.wav"
+        succeeded = False
+        try:
+            args = [
+                cfg.audiosep_python_path,
+                str(_AUDIODEP_RUNNER),
+                "--engine-dir", str(engine_dir),
+                "--checkpoint", str(checkpoint),
+                "--input", str(audio),
+                "--query-a", query_a,
+                "--query-b", query_b,
+                "--output-a", str(part_a_path),
+                "--output-b", str(part_b_path),
+                "--device", cfg.device,
+            ]
 
-        args = [
-            cfg.audiosep_python_path,
-            str(_AUDIODEP_RUNNER),
-            "--engine-dir", str(engine_dir),
-            "--checkpoint", str(checkpoint),
-            "--input", str(audio),
-            "--query-a", query_a,
-            "--query-b", query_b,
-            "--output-a", str(part_a_path),
-            "--output-b", str(part_b_path),
-            "--device", cfg.device,
-        ]
-
-        logger.info(
-            f"AudioSep duet split start: {audio.name} (queries: {query_a!r} / {query_b!r})"
-        )
-        _stdout, stderr, returncode = await self._run_subprocess(
-            args, cwd=engine_dir, engine_name="audiosep",
-            timeout=cfg.subprocess_timeout_seconds,
-        )
-        if returncode != 0:
-            raise SeparationError(
-                "audiosep",
-                f"分离子进程失败（exit={returncode}）: {_stderr_tail(stderr)}",
+            logger.info(
+                f"AudioSep duet split start: {audio.name} (queries: {query_a!r} / {query_b!r})"
             )
-
-        for label, path in (("part_a.wav", part_a_path), ("part_b.wav", part_b_path)):
-            if not path.exists():
+            _stdout, stderr, returncode = await self._run_subprocess(
+                args, cwd=engine_dir, engine_name="audiosep",
+                timeout=cfg.subprocess_timeout_seconds,
+            )
+            if returncode != 0:
                 raise SeparationError(
                     "audiosep",
-                    f"分离完成但产物缺失（{label}），输出目录: {out_dir}",
+                    f"分离子进程失败（exit={returncode}）: {_stderr_tail(stderr)}",
                 )
-        logger.info(f"AudioSep duet split done: {part_a_path} + {part_b_path}")
-        return part_a_path, part_b_path
+
+            for label, path in (("part_a.wav", part_a_path), ("part_b.wav", part_b_path)):
+                if not path.exists():
+                    raise SeparationError(
+                        "audiosep",
+                        f"分离完成但产物缺失（{label}），输出目录: {out_dir}",
+                    )
+            logger.info(f"AudioSep duet split done: {part_a_path} + {part_b_path}")
+            succeeded = True
+            return part_a_path, part_b_path
+        finally:
+            if not succeeded or not keep_output:
+                shutil.rmtree(out_dir, ignore_errors=True)
+                logger.info(f"AudioSep duet split 临时目录已清理: {out_dir}")

@@ -29,8 +29,11 @@ import asyncio
 import json
 import logging
 import re
+import threading
+import uuid
 from dataclasses import dataclass
-from typing import Any, Callable, List, Optional, Tuple
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from server.qwen3_tts_provider import (
     EmotionInstructionInvalidError,
@@ -46,6 +49,18 @@ __all__ = [
     "strip_instruction",
     "set_instruction_generator",
     "get_supported_legacy_markers",
+    # 动机 v2 通道（T12）
+    "AFFECT_EVENT_CHANNELS",
+    "AFFECT_EVENT_DB_NAME",
+    "AffectChannel",
+    "AffectTtsResult",
+    "get_affect_channel",
+    "set_affect_channel",
+    "reset_affect_channel",
+    "record_affect_event",
+    "record_action_result",
+    "resolve_affect_tts",
+    "resolve_affect_prompt_context",
 ]
 
 # 指令长度上限（契约 emotion_instruction.schema.json text.maxLength=200）
@@ -526,3 +541,648 @@ def validate_explicit_instruction(text: str) -> None:
         raise EmotionInstructionInvalidError(f"情感指令超长（上限 {MAX_INSTRUCTION_LENGTH}）")
     if _is_sensitive(text):
         raise EmotionInstructionInvalidError("情感指令含敏感/注入内容")
+
+
+# ============================================================================
+# 动机 v2 通道接入（T12）
+# ============================================================================
+# 本段是 T12 的唯一通道桥，落三个互不影响的子通道：
+#   1) 事件单点入库（T3 ``EventStore.append``，即设计中的 ``record_event`` 唯一入口）；
+#   2) 自主规划上下文（``prompt_context_enabled``，关闭时调用方拿到 ``None`` 保持 v1）；
+#   3) TTS 独立订阅 episode（``tts_enabled`` 独立开关，关闭/失败不影响文本与 STEER）。
+#
+# 红线（写死）：
+# - 三个子通道任一失败都只能降级为"不接线"，绝不上抛给聊天/ASR/TTS/会议/梦境主路径；
+# - 事件入库只在 ``event_emit_enabled`` 且 effective_mode != off 时发生（默认关＝零采集）；
+# - TTS 在 ``shadow``/``observe``/``off`` 下恒返回基线**同一对象**（不复制、不改键序）；
+# - 不新增常驻采集：只记录调用方已产生的观测（ASR 终稿、既有 frame/clip 摘要、真实行动结果）。
+
+#: 事件通道 → (事件类型, 隐私等级)；逐字对齐 ``motivation_v2.schema.json`` 的 type 枚举。
+AFFECT_EVENT_CHANNELS: Dict[str, Tuple[str, str]] = {
+    "asr_final": ("observation.asr", "sensitive_content"),
+    "asr_acoustic": ("observation.asr", "sensitive_content"),
+    "visual_summary": ("observation.visual", "local_metadata"),
+    "meeting_message": ("observation.text", "sensitive_content"),
+    "dreamtalk_turn": ("observation.text", "sensitive_content"),
+    "live_danmaku": ("observation.text", "sensitive_content"),
+    "live_text": ("observation.text", "sensitive_content"),
+    "action_result": ("action.result", "local_metadata"),
+}
+
+#: episode 情绪标签 → TTS 自然语言指令（T12 本地映射，标签本身取自 T8 policy 的 TTS 候选）。
+_AFFECT_LABEL_TTS_TEXT: Dict[str, str] = {
+    "positive_high": "用愉快、有活力的语气说",
+    "positive_low": "用平静、温和的语气说",
+    "negative_high": "用激动、紧绷的语气说",
+    "negative_low": "用低沉、克制的语气说",
+}
+
+#: 配置读取失败/未装配时的全关闭快照（fail-closed：不采集、不注入、不影响 TTS）。
+_AFFECT_CONFIG_DEFAULT: Dict[str, Any] = {
+    "enabled": False,
+    "auto_start": False,
+    "mode": "shadow",
+    "prompt_context_enabled": False,
+    "tts_enabled": False,
+    "steer_enabled": False,
+    "event_emit_enabled": False,
+    "event_retention_days": 30,
+    "store_path": "",
+}
+
+#: 事件文本上限（对齐 observation payload maxLength，超长截断而非丢事件）。
+_AFFECT_TEXT_MAX = 8000
+
+#: 事件库文件名（置于 autonomy store 目录下）。
+AFFECT_EVENT_DB_NAME = "motivation_v2_events.sqlite3"
+
+
+@dataclass
+class AffectTtsResult:
+    """TTS 通道判定结果（``payload`` 在未应用时是基线**同一对象**）。"""
+
+    payload: Any = None
+    instruction: Optional[Dict[str, Any]] = None
+    candidate: Optional[Dict[str, Any]] = None
+    enabled: bool = False
+    applied: bool = False
+    reason: str = "disabled"
+    mode: str = "off"
+
+    def to_dict(self) -> Dict[str, Any]:
+        """序列化为可审计字典（不含 payload 本体，避免把 TTS 参数写进日志）。"""
+        return {
+            "instruction": dict(self.instruction) if self.instruction else None,
+            "candidate": dict(self.candidate) if self.candidate else None,
+            "enabled": self.enabled,
+            "applied": self.applied,
+            "reason": self.reason,
+            "mode": self.mode,
+        }
+
+
+class AffectChannel:
+    """T12 通道桥：事件入库 + 规划上下文 + TTS 订阅（全部失败自愈）。"""
+
+    def __init__(
+        self,
+        *,
+        store: Any = None,
+        config: Optional[Dict[str, Any]] = None,
+        store_path: Optional[str] = None,
+    ) -> None:
+        """初始化通道桥。
+
+        Args:
+            store: 可注入的 ``EventStore``（测试/装配用）；``None`` 时按配置惰性创建。
+            config: 配置快照覆盖（缺省键回落到默认全关闭；``None`` 时读全局配置）。
+            store_path: 事件库目录覆盖（``None`` 时读配置/autonomy 默认目录）。
+        """
+        self._store = store
+        self._store_failed = False
+        self._config = dict(config) if config is not None else None
+        self._store_path = store_path
+        self._episode: Optional[Dict[str, Any]] = None
+        self._lock = threading.RLock()
+
+    # ------------------------------------------------------------------ 配置
+    def _config_snapshot(self) -> Dict[str, Any]:
+        """取配置快照（注入优先，其次全局配置；任何异常回落全关闭）。"""
+        if self._config is not None:
+            return {**_AFFECT_CONFIG_DEFAULT, **self._config}
+        try:
+            from server.config import get_settings
+
+            autonomy = getattr(get_settings().config, "autonomy", None)
+            mv2 = getattr(autonomy, "motivation_v2", None)
+            affect = getattr(mv2, "affect", None)
+            return {
+                **_AFFECT_CONFIG_DEFAULT,
+                "enabled": bool(getattr(autonomy, "enabled", False)),
+                "auto_start": bool(getattr(autonomy, "auto_start", False)),
+                "mode": str(getattr(mv2, "mode", "shadow") or "shadow"),
+                "prompt_context_enabled": bool(getattr(mv2, "prompt_context_enabled", False)),
+                "tts_enabled": bool(getattr(mv2, "tts_enabled", False)),
+                "steer_enabled": bool(getattr(mv2, "steer_enabled", False)),
+                "event_emit_enabled": bool(getattr(affect, "event_emit_enabled", False)),
+                "event_retention_days": int(getattr(mv2, "event_retention_days", 30) or 30),
+                "store_path": str(getattr(autonomy, "store_path", "") or ""),
+            }
+        except Exception as exc:  # noqa: BLE001 - 配置不可读一律 fail-closed
+            logger.warning("动机 v2 配置读取失败，通道全部关闭: %s", exc)
+            return dict(_AFFECT_CONFIG_DEFAULT)
+
+    def effective_mode(self) -> Tuple[str, str]:
+        """求交启停闸门，返回 ``(effective_mode, cause)``；不可判定时按 ``off``。"""
+        cfg = self._config_snapshot()
+        try:
+            from server.autonomy.core.affect.policy import resolve_effective_mode
+
+            mode, cause, _forced = resolve_effective_mode(
+                bool(cfg["enabled"]), bool(cfg["auto_start"]), str(cfg["mode"])
+            )
+            return mode, cause
+        except Exception as exc:  # noqa: BLE001 - 策略不可用不得影响主路径
+            logger.debug("动机 v2 闸门求交不可用，按 off 处理: %s", exc)
+            return "off", "config_unavailable"
+
+    # ------------------------------------------------------------------ 事件入库
+    def _db_path(self) -> str:
+        """事件库路径：显式覆盖 > 配置 store_path > autonomy 默认目录（绝对路径）。"""
+        base = self._store_path or str(self._config_snapshot().get("store_path") or "")
+        if not base:
+            from server.autonomy.config import resolve_store_dir
+
+            base = resolve_store_dir()
+        from pathlib import Path
+
+        return str(Path(base) / AFFECT_EVENT_DB_NAME)
+
+    def _ensure_store(self) -> Any:
+        """惰性建库（失败只记一次，避免每次调用重试造成日志/IO 风暴）。"""
+        if self._store is not None:
+            return self._store
+        with self._lock:
+            if self._store is not None:
+                return self._store
+            if self._store_failed:
+                return None
+            try:
+                from server.autonomy.core.affect.events import (
+                    EventStore,
+                    load_motivation_v2_config,
+                )
+
+                retention = int(self._config_snapshot().get("event_retention_days") or 30)
+                # 水位/缓冲来自 motivation_v2 配置（AC-1）：注入配置优先，缺键回落 schema 默认
+                self._store = EventStore(
+                    self._db_path(),
+                    retention_days=retention,
+                    config=load_motivation_v2_config(self._config),
+                )
+            except Exception as exc:  # noqa: BLE001 - 建库失败＝该通道静默关闭
+                self._store_failed = True
+                logger.warning("动机 v2 事件库不可用，事件通道关闭: %s", exc)
+            return self._store
+
+    def _build_payload(
+        self,
+        channel: str,
+        *,
+        text: Optional[str],
+        payload: Optional[Dict[str, Any]],
+        turn_id: Optional[str],
+        lang: Optional[str],
+        confidence: Optional[float],
+        duration_ms: Optional[float],
+        is_final: Optional[bool],
+    ) -> Optional[Dict[str, Any]]:
+        """按通道构造最小合法 payload（缺必填返回 ``None``，不写半成品事件）。"""
+        if payload is not None:
+            return dict(payload)
+        if channel in ("asr_final", "asr_acoustic"):
+            body: Dict[str, Any] = {"text": str(text or "")[:_AFFECT_TEXT_MAX]}
+            if lang:
+                body["lang"] = str(lang)[:32]
+            if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+                body["confidence"] = max(0.0, min(1.0, float(confidence)))
+            if isinstance(duration_ms, (int, float)) and not isinstance(duration_ms, bool):
+                body["duration_ms"] = max(0.0, float(duration_ms))
+            body["is_final"] = bool(is_final) if is_final is not None else channel == "asr_final"
+            return body if body["text"].strip() else None
+        if channel == "visual_summary":
+            # 既有 frame/clip 摘要：只做首版视频边界，未校准证据 fusion_delta 恒 0
+            return None
+        if channel == "action_result":
+            return None
+        # 角色可见文本通道（会议 / DreamTalk / 直播）
+        body = {"text": str(text or "")[:_AFFECT_TEXT_MAX], "is_final": True}
+        if turn_id:
+            body["turn_id"] = str(turn_id)[:128]
+        return body if body["text"].strip() else None
+
+    def record_event(
+        self,
+        channel: str,
+        *,
+        agent_id: str,
+        session_id: str,
+        text: Optional[str] = None,
+        payload: Optional[Dict[str, Any]] = None,
+        turn_id: Optional[str] = None,
+        causation_id: Optional[str] = None,
+        event_id: Optional[str] = None,
+        ts: Optional[str] = None,
+        authorized: bool = True,
+        lang: Optional[str] = None,
+        confidence: Optional[float] = None,
+        duration_ms: Optional[float] = None,
+        is_final: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """单点事件入库：数据库唯一写入口（T3 ``append``）之上再加一层降级。
+
+        Args:
+            channel: :data:`AFFECT_EVENT_CHANNELS` 的键。
+            agent_id / session_id: 事件归属（必填，空则丢弃）。
+            text: 观测文本（ASR/会议/DreamTalk/直播）。
+            payload: 完整 payload 覆盖（视觉与 action.result 走此参数）。
+            turn_id / causation_id: 可选 lineage。
+            event_id: 幂等键覆盖（测试用；缺省随机）。
+            ts: RFC3339 时间戳（缺省当前 UTC）。
+            authorized: 该观测是否已获授权（``asr_acoustic`` 未授权即丢弃）。
+            lang / confidence / duration_ms / is_final: ASR 扩展字段。
+
+        Returns:
+            ``{"recorded": bool, "reason": str, "event_id": str|None, "error": str|None,
+            "type": str|None, "seq": int|None}``；任何失败都不抛异常。
+        """
+        out: Dict[str, Any] = {
+            "recorded": False,
+            "reason": "unknown_channel",
+            "event_id": None,
+            "error": None,
+            "type": None,
+            "seq": None,
+        }
+        try:
+            spec = AFFECT_EVENT_CHANNELS.get(str(channel))
+            if spec is None:
+                return out
+            event_type, privacy_class = spec
+            out["type"] = event_type
+            if not str(agent_id or "").strip() or not str(session_id or "").strip():
+                out["reason"] = "missing_identity"
+                return out
+            if channel == "asr_acoustic" and not authorized:
+                out["reason"] = "unauthorized"
+                return out
+            cfg = self._config_snapshot()
+            mode, _cause = self.effective_mode()
+            if not cfg.get("event_emit_enabled") or mode == "off":
+                out["reason"] = "event_emit_disabled" if not cfg.get("event_emit_enabled") else "mode_off"
+                return out
+            body = self._build_payload(
+                channel,
+                text=text,
+                payload=payload,
+                turn_id=turn_id,
+                lang=lang,
+                confidence=confidence,
+                duration_ms=duration_ms,
+                is_final=is_final,
+            )
+            if body is None:
+                out["reason"] = "payload_invalid"
+                return out
+            store = self._ensure_store()
+            if store is None:
+                out["reason"] = "store_unavailable"
+                return out
+
+            envelope = self._envelope(
+                store,
+                event_type=event_type,
+                privacy_class=privacy_class,
+                agent_id=str(agent_id),
+                session_id=str(session_id),
+                body=body,
+                turn_id=turn_id,
+                causation_id=causation_id,
+                event_id=event_id,
+                ts=ts,
+            )
+            result = store.append(envelope)
+            if result.error_code in ("event_sequence_conflict", "event_too_late"):
+                # seq 漂移（多写者/迟到）：按库内连续前缀重算一次后重投，仍失败即放弃
+                envelope = self._envelope(
+                    store,
+                    event_type=event_type,
+                    privacy_class=privacy_class,
+                    agent_id=str(agent_id),
+                    session_id=str(session_id),
+                    body=body,
+                    turn_id=turn_id,
+                    causation_id=causation_id,
+                    event_id=event_id,
+                    ts=ts,
+                )
+                result = store.append(envelope)
+            out["event_id"] = result.event_id or None
+            out["seq"] = result.seq if result.seq >= 0 else None
+            if result.accepted:
+                out["recorded"] = bool(result.persisted)
+                out["reason"] = result.status
+            else:
+                out["reason"] = "rejected"
+                out["error"] = result.error_code
+        except Exception as exc:  # noqa: BLE001 - 事件通道绝不阻断主路径
+            logger.warning("动机 v2 事件入库失败（已隔离）channel=%s: %s", channel, exc)
+            out["reason"] = "error"
+            out["error"] = type(exc).__name__
+        return out
+
+    def _envelope(
+        self,
+        store: Any,
+        *,
+        event_type: str,
+        privacy_class: str,
+        agent_id: str,
+        session_id: str,
+        body: Dict[str, Any],
+        turn_id: Optional[str],
+        causation_id: Optional[str],
+        event_id: Optional[str],
+        ts: Optional[str],
+    ) -> Dict[str, Any]:
+        """按库内当前连续前缀 + 1 组装信封（``seq`` 从 1 起算，``state_version`` 同步递增）。"""
+        try:
+            applied = int(store.checkpoint(agent_id, session_id))
+        except Exception:  # noqa: BLE001 - 前缀不可读时按首事件起算
+            applied = -1
+        applied = max(applied, 0)
+        try:
+            state_version = int(getattr(store, "state_version", 0)) + 1
+        except Exception:  # noqa: BLE001
+            state_version = applied + 1
+        stamp = ts or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        envelope: Dict[str, Any] = {
+            "schema_version": 1,
+            "event_id": event_id or f"evt-{uuid.uuid4().hex}",
+            "cxo_agent_id": agent_id,
+            "session_id": session_id,
+            "seq": applied + 1,
+            "ts": stamp,
+            "type": event_type,
+            "privacy_class": privacy_class,
+            "state_version": state_version,
+            "payload": body,
+        }
+        if turn_id:
+            envelope["turn_id"] = str(turn_id)[:128]
+        if causation_id:
+            envelope["causation_id"] = str(causation_id)
+            envelope["turn_id"] = envelope.get("turn_id") or "turn-unknown"
+        return envelope
+
+    # ------------------------------------------------------------------ episode 订阅
+    def set_episode(self, episode: Optional[Dict[str, Any]]) -> None:
+        """更新当前 episode 快照（T5 产出 → T12 订阅；``None`` 表示无活动 episode）。"""
+        with self._lock:
+            self._episode = dict(episode) if isinstance(episode, dict) else None
+
+    def current_episode(self) -> Optional[Dict[str, Any]]:
+        """读取当前 episode 快照（不存在返回 ``None``）。"""
+        with self._lock:
+            return dict(self._episode) if self._episode else None
+
+    # ------------------------------------------------------------------ TTS
+    def tts(
+        self,
+        baseline: Any = None,
+        *,
+        agent_id: str = "",
+        session_id: str = "",
+    ) -> AffectTtsResult:
+        """TTS 通道：独立订阅 episode，返回情绪补丁（未启用时恒为基线同一对象）。
+
+        ``enabled`` 且开关打开 → 返回合并后的 payload；``shadow``/``observe``/``off``
+        或开关关闭/失败 → ``payload is baseline``（TR-12.2），``candidate`` 仅作审计。
+        """
+        try:
+            cfg = self._config_snapshot()
+            mode, _cause = self.effective_mode()
+            if mode == "off":
+                return AffectTtsResult(payload=baseline, mode=mode, reason="mode_off")
+            if not cfg.get("tts_enabled"):
+                return AffectTtsResult(payload=baseline, mode=mode, reason="switch_disabled")
+            episode = self.current_episode()
+            if not episode:
+                return AffectTtsResult(payload=baseline, mode=mode, reason="no_episode")
+            candidate = self._tts_candidate(episode)
+            if candidate is None:
+                return AffectTtsResult(payload=baseline, mode=mode, reason="no_candidate")
+            if mode != "enabled":
+                return AffectTtsResult(
+                    payload=baseline,
+                    candidate=candidate,
+                    enabled=False,
+                    applied=False,
+                    reason=mode,
+                    mode=mode,
+                )
+            return AffectTtsResult(
+                payload=self._merge_tts(baseline, candidate),
+                instruction=candidate,
+                candidate=candidate,
+                enabled=True,
+                applied=True,
+                reason="applied",
+                mode=mode,
+            )
+        except Exception as exc:  # noqa: BLE001 - TTS 通道失败不得影响文本与 STEER
+            logger.warning("动机 v2 TTS 通道失败（已隔离，沿用基线）: %s", exc)
+            return AffectTtsResult(payload=baseline, reason="error", mode="off")
+
+    @staticmethod
+    def _tts_candidate(episode: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """episode → TTS 候选（情绪标签复用 T8 policy 的单一构造，文本为 T12 本地映射）。"""
+        try:
+            from server.autonomy.core.affect.policy import _tts_instruction  # noqa: WPS450
+
+            instruction = _tts_instruction(episode)
+        except Exception:  # noqa: BLE001 - 候选构造不可用即视为无候选
+            return None
+        if not instruction:
+            return None
+        label = str(instruction.get("emotion") or "")
+        text = _AFFECT_LABEL_TTS_TEXT.get(label)
+        if not text:
+            return None
+        payload = dict(instruction)
+        payload["label"] = label
+        payload["text"] = text
+        payload["intensity"] = float(instruction.get("energy") or 0.0)
+        payload["confidence"] = float(episode.get("confidence") or 0.0)
+        return payload
+
+    @staticmethod
+    def _merge_tts(baseline: Any, candidate: Dict[str, Any]) -> Any:
+        """把候选并入基线 TTS payload（基线为 dict 时保序合并，否则退化为候选本身）。"""
+        if isinstance(baseline, dict):
+            merged = dict(baseline)
+            merged.update(
+                {
+                    "emotion": candidate.get("emotion"),
+                    "energy": candidate.get("energy"),
+                    "steadiness": candidate.get("steadiness"),
+                    "affect_source": candidate.get("source"),
+                    "tts_instruction": {
+                        "text": candidate.get("text"),
+                        "intensity": candidate.get("intensity"),
+                        "confidence": candidate.get("confidence"),
+                    },
+                }
+            )
+            return merged
+        return dict(candidate)
+
+    # ------------------------------------------------------------------ 规划上下文
+    def prompt_context(
+        self,
+        *,
+        agent_id: str = "",
+        session_id: str = "",
+        needs: Any = None,
+        emotion: Any = None,
+        reason: Optional[str] = None,
+    ) -> Optional[str]:
+        """自主规划上下文补充段：``prompt_context_enabled`` 且 ``enabled`` 时返回文本。
+
+        关闭（含 off/observe/shadow/开关 false/无数据）时返回 ``None``，调用方据此
+        保持 v1 行为（TR-12.1：权限与提示词之外的一切不变）。
+        """
+        try:
+            cfg = self._config_snapshot()
+            mode, _cause = self.effective_mode()
+            if mode != "enabled" or not cfg.get("prompt_context_enabled"):
+                return None
+            episode = self.current_episode() if emotion is None else emotion
+            lines: List[str] = []
+            need_items = self._need_items(needs if needs is not None else (episode or {}).get("needs"))
+            if need_items:
+                lines.append(
+                    "需求: " + ", ".join(f"{name}={value:.2f}" for name, value in need_items)
+                )
+            affect_line = self._affect_line(episode if isinstance(episode, dict) else None)
+            if affect_line:
+                lines.append(affect_line)
+            if reason and str(reason).strip():
+                lines.append(f"决策理由: {str(reason).strip()[:400]}")
+            if not lines:
+                return None
+            return "【动机上下文】\n" + "\n".join(lines)
+        except Exception as exc:  # noqa: BLE001 - 上下文不可用即不注入（保持 v1）
+            logger.warning("动机 v2 规划上下文生成失败（已隔离）: %s", exc)
+            return None
+
+    @staticmethod
+    def _need_items(needs: Any) -> List[Tuple[str, float]]:
+        """need 快照归一为 ``[(need_id, value)]``（顺序稳定；未知形状返回空表）。"""
+        items: List[Tuple[str, float]] = []
+        if isinstance(needs, dict):
+            for name, raw in needs.items():
+                value = raw.get("value") if isinstance(raw, dict) else raw
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    items.append((str(name), float(value)))
+        elif isinstance(needs, (list, tuple)):
+            for raw in needs:
+                if not isinstance(raw, dict):
+                    continue
+                value = raw.get("value")
+                if raw.get("need_id") and isinstance(value, (int, float)) and not isinstance(value, bool):
+                    items.append((str(raw["need_id"]), float(value)))
+        return sorted(items, key=lambda row: row[0])
+
+    @staticmethod
+    def _affect_line(episode: Optional[Dict[str, Any]]) -> Optional[str]:
+        """episode → 情绪摘要行（无 episode 返回 ``None``）。"""
+        if not episode:
+            return None
+        try:
+            from server.autonomy.core.affect.policy import _emotion_label  # noqa: WPS450
+
+            label = _emotion_label(
+                float(episode.get("valence") or 0.0), float(episode.get("arousal") or 0.0)
+            )
+        except Exception:  # noqa: BLE001 - 标签不可用即不注入情绪行
+            return None
+        meaning = _AFFECT_LABEL_TTS_TEXT.get(label, label)
+        return (
+            f"情绪: {label}（{meaning}）valence={float(episode.get('valence') or 0.0):.2f}, "
+            f"arousal={float(episode.get('arousal') or 0.0):.2f}, "
+            f"confidence={float(episode.get('confidence') or 0.0):.2f}"
+        )
+
+
+#: 进程级单例（首次使用时创建）
+_AFFECT_CHANNEL: Optional[AffectChannel] = None
+_AFFECT_CHANNEL_LOCK = threading.RLock()
+
+
+def get_affect_channel() -> AffectChannel:
+    """返回进程级通道桥单例（惰性创建）。"""
+    global _AFFECT_CHANNEL
+    with _AFFECT_CHANNEL_LOCK:
+        if _AFFECT_CHANNEL is None:
+            _AFFECT_CHANNEL = AffectChannel()
+        return _AFFECT_CHANNEL
+
+
+def set_affect_channel(channel: Optional[AffectChannel]) -> None:
+    """注入/替换通道桥（测试与装配用；``None`` 等价于重置）。"""
+    global _AFFECT_CHANNEL
+    with _AFFECT_CHANNEL_LOCK:
+        _AFFECT_CHANNEL = channel
+
+
+def reset_affect_channel() -> None:
+    """清除单例，下次访问重新按配置创建。"""
+    set_affect_channel(None)
+
+
+def record_affect_event(channel: str, **kwargs: Any) -> Dict[str, Any]:
+    """事件单点入库的进程级入口（所有调用点只经此函数，绝不直连存储）。"""
+    try:
+        return get_affect_channel().record_event(channel, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - 双保险：单例构造失败也不阻断调用方
+        logger.warning("动机 v2 事件入口不可用（已隔离）: %s", exc)
+        return {"recorded": False, "reason": "error", "event_id": None, "error": type(exc).__name__}
+
+
+def record_action_result(
+    *,
+    action_id: str,
+    outcome: str,
+    agent_id: str,
+    session_id: str,
+    tool_name: Optional[str] = None,
+    error_code: Optional[str] = None,
+    latency_ms: Optional[float] = None,
+    event_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """自主行动结果入库（``outcome`` 只能来自真实执行结果，禁止模型自报）。"""
+    payload: Dict[str, Any] = {"action_id": str(action_id or "unknown"), "outcome": str(outcome)}
+    if tool_name is not None:
+        payload["tool_name"] = str(tool_name)[:128]
+    if error_code is not None:
+        payload["error_code"] = str(error_code)[:128]
+    if isinstance(latency_ms, (int, float)) and not isinstance(latency_ms, bool):
+        payload["latency_ms"] = max(0.0, float(latency_ms))
+    return record_affect_event(
+        "action_result",
+        agent_id=agent_id,
+        session_id=session_id,
+        payload=payload,
+        event_id=event_id,
+    )
+
+
+def resolve_affect_tts(
+    baseline: Any = None, *, agent_id: str = "", session_id: str = ""
+) -> AffectTtsResult:
+    """TTS 通道进程级入口（失败恒返回基线，调用方无需 try/except）。"""
+    try:
+        return get_affect_channel().tts(baseline, agent_id=agent_id, session_id=session_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("动机 v2 TTS 入口不可用（已隔离，沿用基线）: %s", exc)
+        return AffectTtsResult(payload=baseline, reason="error")
+
+
+def resolve_affect_prompt_context(**kwargs: Any) -> Optional[str]:
+    """规划上下文通道进程级入口（失败返回 ``None``，调用方保持 v1 行为）。"""
+    try:
+        return get_affect_channel().prompt_context(**kwargs)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("动机 v2 规划上下文入口不可用（已隔离）: %s", exc)
+        return None

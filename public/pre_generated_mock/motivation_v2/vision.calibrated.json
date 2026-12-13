@@ -1,0 +1,52 @@
+{
+  "scenario": "vision.calibrated",
+  "input": {
+    "fixture": true,
+    "mode": "enabled",
+    "visual_influence_enabled": true,
+    "visual_evidence": {
+      "visual_status": "calibrated",
+      "vision_handle": "vh-calibrated-1",
+      "content_sha256": "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c",
+      "calibration_passed": true,
+      "calibration_registry_version": "fixture:calib-registry-v1",
+      "evaluation_set_version": "fixture:eval-set-v1",
+      "expires_at": "2026-12-12T12:30:00Z",
+      "visual_single_weight": 0.125,
+      "visual_total_weight": 0.25,
+      "half_life_s": 12.0,
+      "fixture": true
+    },
+    "registration_signature": {
+      "algorithm": "ed25519",
+      "key_id": "fixture-test-key-not-for-production",
+      "key_scope": "test_only",
+      "value": "FIXTURE-SIGNATURE-PLACEHOLDER-0000000000000000000000000000000000000000000000000000000000000000",
+      "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"
+    }
+  },
+  "expected": {
+    "calibration_passed": true,
+    "fixture": true,
+    "production_trusted": false,
+    "visual_single_weight_max": 0.2,
+    "visual_total_weight_max": 0.3,
+    "visual_half_life_s": 30,
+    "applied_single_weight": 0.125,
+    "applied_total_weight": 0.25,
+    "applied_half_life_s": 12.0,
+    "within_limits": true,
+    "observed_latent_shape": [1, 1024],
+    "production_validator_must_reject": [
+      "fixture=true",
+      "key_scope=test_only",
+      "key_id=fixture-test-key-not-for-production"
+    ],
+    "trust_requires": [
+      "fixture=false",
+      "production 注册密钥签名",
+      "人类批准的标定记录"
+    ],
+    "error_code": null
+  }
+}

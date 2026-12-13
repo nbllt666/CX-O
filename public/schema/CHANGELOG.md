@@ -2,6 +2,114 @@
 
 > 遵循 AC 范式 v6 rules-3 §六 契约版本化规则。所有契约变更必须记录版本号、变更内容、变更原因、影响范围。
 
+## [1.20.0] - 2026-12-13
+
+### 变更内容
+
+- **数据契约取值域放宽（MINOR）**：`schema/motivation_v2_ext.schema.json#/definitions/directionChoice/properties/dir_slot` 的 `maximum` 由 **15 → 255**（`minimum: 0` 不变）。槽位上限 256 = CX-S 引擎 `kMaxDirs` = `cx_steer.ids.MAX_DIRS`；`255` 为最大合法槽位编号。
+  - 同批同步 `directionChoice.description`（原"dir_slot 上限 16"→"取 0..255"）与 `steerAck.description`（原"方向槽仍受 directionChoice.dir_slot ≤15 与既有 16 槽约束"→"由 directionChoice.dir_slot 约束，取 0..255"），避免契约自描述与 `maximum` 互相矛盾。
+  - 两仓（CX-S / CX-O `public/schema/`）与 CX-S spec `contracts/core/` **三处逐字节相同**：`sha256=8b65f1d1b2ea189e160f240d60e2859839eeb9dcb306365967f043c20e2091f8`（`$id` 不本地化）。
+  - CX-S 侧同批另改两份**仅 CX-S 持有**的方向契约：`direction_registry.schema.json` 的 `directions[].slot` / `slot_neg`、`direction_job.schema.json` 的 `request.slot` / `slot` / `slot_neg`，同样 15 → 255（CX-O 无该两份文件，不影响本仓）。
+- **显式不变项**：`directionSelection.directions.maxItems` 仍为 **16**（单次 intent 最多带多少个方向，非槽位编号）；`steerAck.units.maximum` 仍为 **64**（= `cx_steer.compiler.MAX_UNITS`）；`intent.ttl_s.maximum` / 各 `layers[].minimum` 等其余区间零改动。
+
+### 变更原因
+
+- 171 情绪方向体系（`.trae/specs/expand-emotion-directions-171`）落 106 方向后，`dir_slot` 实测取值 0..105；旧契约 `maximum: 15` 使**真实目录产出的 intent 无法通过自家 public 契约校验**（`cx_serve/affect_decision.py` 原先只能按目录输出真实 `dir_slot` 并留下"现行契约仍写死 `maximum: 15`"的说明）。
+- 人类已批准**扩槽 256 与 public 落盘**；变更影响面、兼容性判定与回退路径见 CX-S `.trae/specs/expand-emotion-directions-171/drafts/public_schema_slot_change_s0601.md`（s0601 草案，6 处 `maximum: 15` 清单）。
+
+### 影响范围
+
+- **MINOR（取值域放宽）**：无字段删除、无类型变更（仍 `integer`）、无必填性反转、无区间收紧。所有既有文档（`slot` / `slot_neg` / `dir_slot` ≤ 15）在放宽后**全部仍然合法**，属于向后兼容的纯放宽。
+- **运行时 BREAKING（下游适配项，不是 schema 破坏）**：把 schema 当"上界即数组长度"用的消费者必须同步适配，否则运行期越界——按 16 预分配槽数组、UI 方向下拉固定 16 项、A10 按 16 绑定 `dir_slot` 等。这些适配点在 CX-S spec `tasks.md` 的 T5/T7 登记；**不得**以"版本号是 MINOR"推断下游已适配。
+- **未放宽的规模口径**：单请求方向数仍 ≤16（`maxItems`）、单次注入 unit 数仍 ≤64（`units.maximum` = `compiler.MAX_UNITS`）；106 方向全注入会超 unit 上限，仍须按请求裁剪——槽位扩容**不得**被读作注入规模扩容。
+- 版本序列：`1.19.0` → `1.20.0`（MINOR）。
+- **待人类追认**：本条目对应 CX-S `contracts/FREEZE_PACKAGE.md` §7.9 登记的"槽位 15→255 扩展"，该文件 §1 第 2 行为已冻结标的，其 sha 同批刷新，属**待追认项**（不静默并入）。
+
+## [1.19.0] - 2026-12-13
+
+### 变更内容
+
+- **数据契约扩展（MINOR，AC-3 载体）**：`schema/motivation_v2_ext.schema.json` 定义数 20 → **22**，`schema/motivation_v2.schema.json` 的 `event.type` 8 → **10**；两文件在两仓（CX-S / CX-O `public/schema/`）与 CX-S spec `contracts/core/` 三处**逐字节相同**（`$id` 不本地化）。
+  - **P1** `appraisalCreatedPayload` 新增四个**可选**字段：`control`（`[0,1]`）/ `target_relevance`（`[-1,1]` ∪ `null`）/ `goal_state`（`promote`/`hinder`/`neutral`/`unknown`）/ `need_relevance`（object-map：键锁 8 项 needs、值 `[0,1]`、1..8 键）。`goal_state` 与 `target_relevance` 的符号一致性由 4 条 `allOf` 强制（promote⇒≥0、hinder⇒≤0、neutral⇒=0、unknown⇒只能 null）。
+  - **P2** `appraisalCreatedPayload.source` 枚举 4 → 5，新增 `independent_llm`（独立语义评价 LLM/VLM）。`probabilities_source` 不变（独立评价仍写 `model`）。
+  - **P3** 新事件类型 `feedback` + 新定义 `feedbackPayload`：必填 `rating`（`appropriate`/`too_strong`/`uncomfortable`）+ `intent_id` + `intent_version`，可选 `episode_id` / `reason` / `state_version`。**不得**塞进 `action.result`。
+  - **P4** 新事件类型 `calibration.affect` + 新定义 `calibrationAffectPayload`：必填 `target`（`valence`/`arousal`）+ `before` + `after` + `confirmed_by_human`（**const true**），可选 `reason` / `cooldown_s` / `state_version`；`arousal` 档位用 `allOf` 拒负值（不夹取），`control`/`certainty` 不开放手动覆盖。
+  - `eventPayload` 判别联合 `oneOf` 8 → **10** 分支，`type` 枚举同步 10 值；`motivation_v2.schema.json` 的 `event.allOf` 8 payload 分支 → **10** 分支（1 条 `generation_round` 规则 + 10 条 payload 绑定 = 11 段）。
+  - 夹具：`pre_generated_mock/motivation_v2/`（spec `mock/scenarios/ext/`）新增 `payload.appraisal_carriers` / `payload.feedback` / `payload.calibration_affect` 三组，均在 `index.json` 登记 `event_payload_projection: required`。
+- **运行时同步（同批，不加新契约版本）**：`CX-O-SERVER/server/autonomy/core/affect/evaluator.py::project_restricted_to_payload` 的 `source` 投影由 `jev` 改为 `independent_llm`（P2 载体落地，`t6` §9.2 的「借用 jev 标签」退场）；`jev_*` 错误码与审计字段保持不变，`_validate_payload` 仍按新契约复核。同一批把 `CX-O-SERVER/server/autonomy/core/affect/models.py` 的闭集随契约同步：`EVENT_TYPES` 增 `feedback` / `calibration.affect`、`PAYLOAD_REQUIRED` 增两类必填集、`_APPRAISAL_SOURCES` 增 `independent_llm`（EventEnvelope 是契约的运行时镜像，漏改即 `MotivationV2Error`）。
+
+### 变更原因
+
+- AC-3（动机/情绪派生与反馈权限）因载体缺失长期 `未闭合`：`control` 只能写死 0.5（`design/t5_reducer.md` §5.2）、`target_relevance` 无落点（`t5` §6.2 / `t6` §12-D7）、独立 LLM 评价被迫借用 `source=jev`（`t6` §9.2 / `t13` §8-U4①）、反馈三档无事件类型（FR-12 / AC-9 #10）、手动情绪调整无 `valence`/`arousal` 载体（`t13` §8-U2）。
+- 人类已批准 `s0601 适配契约变更` 的 **P1–P4 全部四项**（ASK-31）；上游提案 `.trae/specs/implement-motivation-affect-engine/proposals/ac3_affect_carriers.md` 与草案 schema 的正反例（34 条，`mismatch=0`）为本批的依据。
+
+### 影响范围
+
+- **MINOR（纯新增）**：无字段删除、无类型变更、无必填性反转、无区间收紧。旧事件流与旧夹具继续合法（`payload.appraisal_created.json` 原样通过；`source=jev` 仍在枚举内）。
+- **未纳入本批**：`episode.target_relevance`（提案 G1，属 MAJOR）；`feedback` 的状态作用面（提案 A5，仅载体）；**冷却拒绝错误码（A6 未裁决，本批不新增任何错误码，`motivation_v2_error_codes.schema.json` 与 `error_codes.schema.json` 零改动）**。
+- **下游适配**：对 `source` 做穷举 `switch` 的消费者需补 `independent_llm` 分支（通知项，不阻断）；对 `event.type` 做闭集校验的消费者需接受 `feedback` / `calibration.affect`。
+- 版本序列：`1.18.0` → `1.19.0`（MINOR）。
+
+## [1.18.0] - 2026-12-12
+
+### 变更内容
+
+- **数据契约新增（MINOR）**：新增 `schema/motivation_v2.schema.json`（draft-07，15 个 definitions，`$id: https://cx-s.local/specs/implement-motivation-affect-engine/contracts/core/motivation_v2.schema.json`；2026-12-13 起与 CX-S 同字节）
+  - 4 个公共原语：`nonEmptyId` / `timestamp` / `unitInterval` / `evidenceRef`
+  - 11 个 CX-O 侧定义集与 CX-S 侧定义集（`event` / `need` / `episode` / `jevQuestion` / `jevResult` / `issuedBinding` / `precheckResult` / `precheckResponse` / `bindingCore` / `bindingContext` / `deletionReceipt` 等）
+  - 落盘口径：CX-S spec `contracts/core/motivation_v2.schema.json` 的同字节复本，**已与 CX-S 同字节**（`$id` 亦保留 CX-S 口径，不本地化）；跨仓解析靠**本地 store 注册表**（`{$id: 文档}` 注入 `jsonschema.RefResolver`），不依赖 URL 可达。原"按 CX-O 命名空间改写 `$id`"的描述已作废，见本章末尾「2026-12-13 修正」
+- **数据契约新增（MINOR）**：新增 `schema/motivation_v2_ext.schema.json`（draft-07，20 个 definitions，`$id: https://cx-s.local/specs/implement-motivation-affect-engine/contracts/core/motivation_v2_ext.schema.json`；2026-12-13 起与 CX-S 同字节）
+  - 承载 `intent` / `directionChoice` / `directionSelection` / `needsCatalog` / `needDescriptor` / `deletionCounts` / `effectiveMode` / `visualEvidence` / `a10Attestation` / `a10Coverage` / `steerAck` 与 8 类 `eventPayload` 判别联合
+  - 与 `motivation_v2.schema.json` 互为跨文档 `$ref` 目标（主 → ext 9 处、ext → 主 4 处），两份文件必须同批存在且同目录
+- **配置契约新增可选子节（MINOR）**：`schema/autonomy_config.schema.json` 的 `properties` 新增 `motivation_v2` 子对象（11 键）
+  - 9 个共享键：`mode`（`off`/`observe`/`shadow`/`enabled`，默认 `shadow`）/ `prompt_context_enabled` / `tts_enabled` / `steer_enabled` / `visual_influence_enabled` / `cx_agent_mapping`（值整数 ≥ 1，空对象=禁止注入、不回落 1）/ `cx_s_base_url`（**不写 `format: uri`**，允许显式空串）/ `event_retention_days`（1..3650，默认 30）/ `deletion_slo_target_s`（常量 60..60，默认 60，不是可放宽的删除超时）
+  - CX-O 侧新增 2 键：`needs_overrides`（键集限 `need_id` 八值枚举，覆盖体 `minProperties: 1`，12 个覆盖字段按 `needDescriptor` 同名字段展开为字面值域且不设默认值）/ `affect`（`event_emit_enabled` / `appraisal_enabled`，均默认 `false`）
+  - **旧 11 个顶层键与根 `additionalProperties: false` 均未变**（`enabled` / `auto_start` / `agent_id` / `loop_interval_minutes` / `rss_sources` / `search` / `schedule` / `platforms` / `permissions` / `safety` / `store_path`）；子节全部可选，整节缺省等价全默认
+  - 9 个共享键与 `needs_overrides` 的值域在本文件**字面展开**：CX-O 的 `autonomy_config.schema.json` 不得保留指向 CX-S 仓文件的 `$ref`（跨仓 `$ref` 不可解析）
+- **错误码契约新增（MINOR）**：新增 `schema/motivation_v2_error_codes.schema.json`（38 码）
+  - 每码含 `code` / `producer` / `http` / `retry` / `action`，可选 `parent_code`（6 码有父级：`image_invalid` / `image_too_large` / `image_unsupported_type` / `images_unsupported` → `main_visual_unavailable`；`model_mismatch` / `compat_mismatch` → `model_incompatible`）
+  - `retry` 只取六个受控枚举值且**逐码唯一、不按父子继承**：`no` / `same_request_limited` / `after_repair` / `rearbitrate` / `safe_restart_once` / `poll`
+  - **未修改** `schema/error_codes.schema.json`：该文件仍是种子（`_seedStage: true`、`properties: {}`、`required: []`、`_completionSkill: s0201`）。按"种子文件不承载具体实现"口径，本批以独立文件承载 38 码，待 s0201 统一定义全局错误码时再决定是否合并
+- **接口契约新增（MINOR）**：新增 `interface_stub/cxo_motivation_v2.pyi`（38 行）
+  - 5 个类型：`MotivationV2Error`（唯一异常基类，`retry` 取六值，`details` 禁含堆栈/原图原文/API key）/ `AutonomyMotivationV2Config.validate` / `EventStore` / `AffectPolicy` / `CxoAffectClient`
+  - `AffectPolicy.arbitrate` 收 CX-O 求交结果 `effective_mode` + `mode_cause`，**不收配置原文 `mode`**（传原文即违约）
+  - 有意差异：类名加 CX-O 前缀（`CxoAffectClient`）；未声明 `MotivationReducer` / `DecisionRuntime` / `ExecutionHasher` / `JevJudge`（CX-S 侧或纯内核，CX-O 无对端）；配置类只声明 `validate`，不复制 9 字段清单，避免形成第三份字段真相
+- **预生成 Mock 新增**：新增 `pre_generated_mock/motivation_v2/`（33 个夹具 = 主目录 18 + `ext/` 15，另附 `index.json` 汇总表）
+  - 夹具顶键固定 `scenario` / `input` / `expected`；`index.json` 保留场景名 → 文件 / 分组 / 内嵌契约 definition 的映射，并登记 `already_implemented_in_provider`
+  - `a10.ok` / `a10.tampered` 显式带 `is_real_artifact: false` + `artifact_note`，`index.json` 对应条目记 `truth_source: "placeholder"`——**不得据此认定生产 A10 已通过**
+  - 落盘副本的 `index.json` 把 `contract` / `schema` / `ext_schema` 三个指针改指本仓 `schema/` 落点（原值为 spec 目录相对路径，在 `public/` 下会失效），并新增 `landed_from` 记录来源路径
+- **运行时模型同步（同批，不加新契约版本）**：`CX-O-SERVER/server/autonomy/config.py::AutonomyMotivationV2Config`（+ `AutonomyMotivationV2AffectConfig`）与 `CX-O-SERVER/server/config.py::AutonomyMotivationV2Section`（+ `AutonomyMotivationV2AffectSection`）逐字段同构落地，`AutonomyConfig` / `AutonomySection` 各增 1 个 `motivation_v2` 字段
+
+### 变更原因
+
+- spec `implement-motivation-affect-engine` 契约冻结（`HUMAN-CONTRACT-FREEZE`，ASK-15 人类批准）后，按 `contracts/LANDING.md` §4 落盘顺序 ⑤⑥ 执行：先把 CX-S spec `contracts/core/` 与 `contracts/mock/scenarios/` 的已冻结草案落进 CX-O `public/`，再更新本 CHANGELOG。
+- 落盘动机：CX-O 是 `need` / `episode` / `event` / `intent` 的运行期真相（`LANDING.md` §1.1–§1.2），三层契约不落 `public/` 则下游（T3 EventStore / T5 reducer / T8 仲裁 / T11 入口）只能各自脑补边界（rules-3 §四/§五）。
+- `motivation_v2` 采用**子节**而非平铺 9 键：① 不污染 `autonomy` 顶层命名空间（11 → 20 会让前端表单与管理面白名单逐键维护成本翻倍）；② `extra="forbid"` 下子节只增 1 个字段，平铺要增 9 个字段，任一键名拼错即 `UnifiedConfig` 实例化失败、主服务起不来（历史 `budget` 事故同型）；③ 与 CX-S `MotivationV2Config` 同构，后续 13 个同源键可零破坏续加；④ `mode` 与既有 `enabled` / `auto_start` 是两套启停语义，子节隔离避免同名字段散落两处。
+- A1（schema）与 A2/A3（两处 Pydantic 模型）**必须同批**：`tests/test_autonomy_builtin_migration.py::test_sections_mirror_engine_config_fields` 对两侧字段集做双向断言，只改一侧即失败；且"节有、引擎无"会让 `_load_effective_autonomy_config` 的 `ValidationError` 被兜底捕获而**静默回退全默认**（用户 `enabled=true` 一并丢失）。
+
+### 影响范围
+
+- **MINOR（纯新增）**：不阻断既有模块。`autonomy_config.schema.json` 仅追加 1 个可选子节，旧 11 键、`additionalProperties: false`、无 `required` 三项不变量均未变——`{}`、`{"enabled": true}` 等旧实例继续合法。
+- 在盘 `CX-O-SERVER/config.json` **不需要补键**：`Settings._load_config` → `UnifiedConfig(**merged)` 与 `server/autonomy/config.py::load_config` 的 `model_validate` 都会按默认值自动补齐；`save_config` 走 `model_dump()` 全量快照，任意一次保存 / `PUT /autonomy/config` 会把新子节连默认值一起写回，故"不补"只是过渡态。反向注意：手工补键时键名必须与 `extra="forbid"` 模型完全一致，**多一个键即启动失败**。
+- 未接线语义：`mode` / `steer_enabled` / `visual_influence_enabled` / `cx_s_base_url` / `cx_agent_mapping` / `event_retention_days` / `deletion_slo_target_s` 在 CX-O **当前零消费点**，本批只做配置承载，不改任何门控——`setup_autonomy` 仍只看 `enabled`。
+- `ADMIN_CONFIG_UPDATE_WHITELIST["autonomy"]`（`server/core/admin/control_plane.py`）是显式白名单，**未随模型扩张**：`config.update autonomy.motivation_v2.*` 返回 `ADMIN_CONFIG_FIELD_NOT_ALLOWED`；如需热改须另行登记（本批未纳入）。
+- `autonomy.enabled` / `auto_start` 与 `mode` 的求交规则（fail-closed、只压不上抬）已由 `motivation_v2_ext.schema.json#/definitions/effectiveMode` + `contracts/core/compatibility_matrix.md` §5 的 8 组表定义，但 CX-O 侧 `resolve_effective_mode` 实现**未开始**。
+- 版本序列：`1.17.0` → `1.18.0`（MINOR）。
+
+#### 2026-12-13 修正（`$id` 与跨仓解析口径）
+
+> 本节**只修正上方条目中关于 `$id` 的描述**：不改任何 schema 字节、不新增契约版本、不删除上方历史记录。
+
+- **事实**：F-07 修复后（GN-004 阶段审查 `ec42137d` → 复验 `620e8b39`），本仓 `schema/motivation_v2.schema.json`、`schema/motivation_v2_ext.schema.json`、`schema/motivation_v2_error_codes.schema.json` **已与 CX-S 同字节**，`$id` 一律保留 CX-S 口径，不再改写为 `https://cx-o/...` 命名空间。
+- **三对 SHA256（两仓同名文件各自相等，2026-12-13 实测）**：
+  - `motivation_v2.schema.json` = `1d36b29e9d9bd4898f966de627c4cc05cccdfd5ef7bde8510532ab4b7ab5c286`
+  - `motivation_v2_ext.schema.json` = `b3a80d53bc6aafffeb0fd3105cfde047e0d42a1b38b3af31bb809428022dc89d`
+  - `motivation_v2_error_codes.schema.json` = `2b7044ba7a5df60d637a38b62cc6ac0e36a14c39a60ee5cdae1540cf13bbca22`
+- **跨仓解析**：靠**本地 store 注册表**（把 `{$id: 文档}` 注入 `jsonschema.RefResolver` 的 store），ext 中的相对 `$ref` 按引用方 base URI 与 store 键命中；**不依赖 URL 可达、不做网络解析**。store 未注册该 `$id` 时应显式失败（`_RefResolutionError`），不得退化为联网解析。
+- **修正原因**：原描述基于"两仓同 `$id` 会在同一 registry 内冲突"的假设；实际解析走 store 注入而非 URL 解析，改写 `$id` 反而使两仓字节不同、同一契约出现两套身份（详见 CX-S `contracts/LANDING.md` §5.4）。
+- **影响范围**：仅本文档描述。三份 schema 的字段、枚举、必填性、`$ref` 图零变化；`motivation_v2_error_codes.schema.json` 在 CX-O 侧原先缺失的 `motivationV2Error` 包装定义与顶层 `$ref` 已随整文件覆盖一并补齐（属 F-07 修复范围，非本次文本修正）。
+- **回退**：如需回退本节，只恢复上方两处 `$id` 文案即可，不影响任何字节或校验语义。
+
 ## [1.17.0] - 2026-11-22
 
 ### 变更内容

@@ -21,6 +21,13 @@ if TYPE_CHECKING:
     from server.core.memory.graph_store import Entity, GraphStoreBase
 
 
+# 单次同步数量上界：正常取自 config.limits.memory.max_entities / max_relationships，
+# 配置不可读时回退到这两个默认值（与 config.py 默认值一致）。超出即 warning 并
+# 跳过剩余，避免大批量同步时实体/关系创建耗时爆炸。
+_DEFAULT_MAX_ENTITIES = 50
+_DEFAULT_MAX_RELATIONS = 100
+
+
 class _GraphIntegrationMixin:
     """Graph integration mixin: graph store sync and entity extraction."""
 
@@ -106,7 +113,10 @@ class _GraphIntegrationMixin:
         """把记忆关联到图谱实体（实体 upsert + memory_ids 追加 + 实体间关系）。
 
         性能：单条写入只做「实体名 + 类型」等值查重（命中 nodes.type 索引）+
-        必要的创建/更新，不引入全表扫描；关系去重走 depth=1 邻居查询。
+        必要的创建/更新，不引入全表扫描；memory_ids 追加走单条原子 UPDATE；
+        关系去重改为「一轮批量查询本批实体已有关系对」，不再逐对查邻居（避免 O(n²)）。
+        单次同步的实体数/关系数受 config.limits.memory.max_entities / max_relationships
+        约束，超出仅 warning 并跳过剩余（不改变匹配语义）。
         所有图操作均为本地同步 SQLite 调用，任一步异常即 warning 带栈返回，
         不阻塞、不使记忆主流程失败。
         """
@@ -130,6 +140,20 @@ class _GraphIntegrationMixin:
             if not extracted_entities:
                 return
 
+            try:
+                _limits = Settings().config.limits.memory
+                max_entities = int(_limits.max_entities)
+                max_relations = int(_limits.max_relationships)
+            except Exception:
+                logger.warning("读取图同步数量上界配置失败，使用默认上界", exc_info=True)
+                max_entities, max_relations = _DEFAULT_MAX_ENTITIES, _DEFAULT_MAX_RELATIONS
+            if len(extracted_entities) > max_entities:
+                logger.warning(
+                    f"单次图同步实体数超上界，跳过剩余: extracted={len(extracted_entities)}, "
+                    f"limit={max_entities}, memory_id={memory_id}"
+                )
+                extracted_entities = extracted_entities[:max_entities]
+
             memory_id_str = str(memory_id)
             # (实体名, 图库) -> 实体 ID，供关系阶段复用已落库的真实 ID
             entity_ids: Dict[tuple, str] = {}
@@ -144,8 +168,11 @@ class _GraphIntegrationMixin:
                 try:
                     existing = store.find_entity(entity_name, entity_type, library)
                     if existing is not None:
-                        # 已存在实体：追加 memory_id，避免重复建同名实体
-                        if memory_id_str not in existing.memory_ids:
+                        # 已存在实体：原子追加 memory_id（单条 UPDATE，避免并发读改写丢更新）
+                        appender = getattr(store, "append_memory_id", None)
+                        if appender is not None:
+                            appender(existing.entity_id, memory_id_str, library)
+                        elif memory_id_str not in existing.memory_ids:
                             store.update_entity(
                                 existing.entity_id,
                                 {"memory_ids": [*existing.memory_ids, memory_id_str]},
@@ -154,6 +181,14 @@ class _GraphIntegrationMixin:
                         entity_ids[(entity_name, library)] = existing.entity_id
                         continue
 
+                    # 实体 ID = md5(name:type)[:16]，不含 agent 维度。
+                    # 图库已按 agent 物理隔离（graph_store 的 db 路径来自
+                    # config.graph 的 per-agent 文件 data/graph_{agent_id}.db，
+                    # 见 server/core/graph/config.py::get_graph_config +
+                    # server/dependencies.py::_get_or_create_graph_database），
+                    # 不同 agent 不共享同一 nodes 表，故此处无需把 agent_id 混入哈希；
+                    # 若未来改为共享单库，必须在此把 agent_id 一并纳入哈希输入，
+                    # 并同步修改所有按 name/type 反查实体 ID 的读取路径。
                     entity = Entity(
                         entity_id=hashlib.md5(
                             f"{entity_name}:{entity_type}".encode()
@@ -173,7 +208,33 @@ class _GraphIntegrationMixin:
                     )
 
             keys = list(entity_ids.keys())
+            if len(keys) < 2:
+                return
+
+            # 一轮批量查询：先取出本批实体在各图库中已存在的关系对，替代逐对
+            # find_related_entities（原实现为 O(n²) 次查询）。批量接口不可用或失败时
+            # 该图库退化为逐对查询，匹配语义不变。
+            pair_lookup = getattr(store, "find_relation_pairs", None)
+            existing_pairs: Dict[object, Optional[set]] = {}
+            if pair_lookup is not None:
+                for library in {lib for _, lib in keys}:
+                    library_ids = [eid for (_, lib), eid in entity_ids.items() if lib is library]
+                    try:
+                        existing_pairs[library] = pair_lookup(
+                            library_ids, "related_to", library
+                        )
+                    except Exception:
+                        logger.warning(
+                            f"批量查询图关系失败，退化为逐对查询: library={library.value}",
+                            exc_info=True,
+                        )
+                        existing_pairs[library] = None
+
+            created_relations = 0
+            relation_limit_hit = False
             for i, (name_a, library_a) in enumerate(keys):
+                if relation_limit_hit:
+                    break
                 for name_b, library_b in keys[i + 1:]:
                     if library_a != library_b:
                         continue
@@ -183,12 +244,24 @@ class _GraphIntegrationMixin:
                     if entity_id_a == entity_id_b:
                         continue
 
+                    if created_relations >= max_relations:
+                        logger.warning(
+                            f"单次图同步关系数超上界，跳过剩余实体对: "
+                            f"limit={max_relations}, memory_id={memory_id}"
+                        )
+                        relation_limit_hit = True
+                        break
+
                     try:
                         # 去重：同向关系已存在则不再新建（evidence 维持首次写入值）
-                        related = store.find_related_entities(
-                            entity_id_a, "related_to", library_a, depth=1
-                        )
-                        if any(item.entity_id == entity_id_b for item in related):
+                        known_pairs = existing_pairs.get(library_a)
+                        if known_pairs is None:
+                            related = store.find_related_entities(
+                                entity_id_a, "related_to", library_a, depth=1
+                            )
+                            if any(item.entity_id == entity_id_b for item in related):
+                                continue
+                        elif tuple(sorted((entity_id_a, entity_id_b))) in known_pairs:
                             continue
 
                         relation = Relation(
@@ -199,6 +272,7 @@ class _GraphIntegrationMixin:
                             evidence_memory_ids=[memory_id_str],
                         )
                         store.create_relation(relation, library_a)
+                        created_relations += 1
                     except Exception:
                         logger.warning(
                             f"创建图关系失败: {name_a} -> {name_b}, memory_id={memory_id}",

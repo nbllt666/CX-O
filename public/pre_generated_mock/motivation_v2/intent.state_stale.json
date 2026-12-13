@@ -1,0 +1,25 @@
+{
+  "scenario": "intent.state_stale",
+  "input": {
+    "now": "2026-12-12T12:00:00Z",
+    "current_state_version": 9,
+    "intent": {
+      "intent_id": "intent-1",
+      "intent_version": 3,
+      "state_version": 7,
+      "cxo_agent_id": "agent-default",
+      "expires_at": "2026-12-12T12:00:20Z"
+    },
+    "steer_request_id": 1001
+  },
+  "expected": {
+    "error_code": "intent_state_version_stale",
+    "http_status": 409,
+    "retry": "rearbitrate",
+    "bound": false,
+    "binding_issued": false,
+    "requires_rearbitration": true,
+    "min_next_intent_version": 4,
+    "old_binding_replay_allowed": false
+  }
+}

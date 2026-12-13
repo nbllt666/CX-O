@@ -469,9 +469,15 @@ class PluginManager:
 _plugin_manager: Optional[PluginManager] = None
 
 
-def get_plugin_manager(plugins_dir: str = "plugins") -> PluginManager:
-    """获取全局插件管理器实例"""
+def get_plugin_manager(plugins_dir: str = None) -> PluginManager:
+    """获取全局插件管理器实例
+
+    A11 延续修复：默认值由相对路径 "plugins" 改为 None——None 时交由
+    PluginManager.__init__ 的绝对锚点（_DEFAULT_PLUGINS_DIR）解析，
+    避免显式传相对路径被 CWD 解析后在仓库根新建空 plugins/ 目录、
+    真实插件目录不被扫描导致插件全部静默"不存在"。显式传值仍尊重调用方。
+    """
     global _plugin_manager
     if _plugin_manager is None:
-        _plugin_manager = PluginManager(plugins_dir)
+        _plugin_manager = PluginManager(plugins_dir) if plugins_dir else PluginManager()
     return _plugin_manager

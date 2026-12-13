@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "config_version": "motivation-dynamics-v2.0.0-draft-nonlinear",
+  "description": "动力学参数示例：与 dynamics.PRESET_NONLINEAR 一致（logistic 增长 + tanh 耦合 + tanh 冲量）。切 linear 预设时删除本文件或改为 linear/linear/linear。",
+  "coupling_mode": "tanh",
+  "impulse_mode": "tanh",
+  "growth_curve": "logistic",
+  "coupling_scale": 0.25,
+  "impulse_scale": 0.5,
+  "impulse_gain": 1.0,
+  "logistic_k": 1.0,
+  "capacity": 0.9,
+  "max_abs_delta_per_step": 0.5,
+  "coupling": {
+    "curiosity": {"creative_drive": 0.12, "safety": -0.08},
+    "social_need": {"belonging": 0.1, "fatigue": -0.06},
+    "creative_drive": {"curiosity": 0.1, "competence": 0.05},
+    "fatigue": {"social_need": 0.1, "competence": 0.04},
+    "belonging": {"social_need": 0.1},
+    "competence": {"autonomy": 0.06, "fatigue": -0.05},
+    "autonomy": {"competence": 0.05},
+    "safety": {"fatigue": -0.05, "curiosity": 0.02}
+  },
+  "impulse": {
+    "curiosity": {"info_ingestion": -0.3, "novelty": -0.1},
+    "social_need": {"social_interaction": -0.3},
+    "creative_drive": {"creation": -0.5, "material": 0.1},
+    "fatigue": {"activity": 0.15, "rest": -0.15},
+    "belonging": {"social_interaction": -0.2, "replied": -0.1},
+    "competence": {"task_success": 0.05, "task_failure": -0.02},
+    "autonomy": {"user_authorized": 0.03},
+    "safety": {"threat": -0.2, "recover": 0.1}
+  }
+}

@@ -15,7 +15,7 @@ AST 并按路径加载 Mock）。
 2. dreamtalk_service.pyi：ast.parse 可解析；CONTRACT_VERSION == "1.0"；
    DreamTalkService 9 个公开方法（仅 get_status 同步）；6 个端口协议；6 个异常类
    且 status_code 与契约映射一致。
-3. dreamtalk_config.json：16 个 properties、每个含 type 与 default、
+3. dreamtalk_config.json：17 个 properties、每个含 type 与 default、
    additionalProperties is False、model / db_filename 默认值正确。
 4. mock_dreamtalk_service.py：MockDreamTalkService 9 个公开方法且与 .pyi 同名；
    三种模式样例均通过数据契约校验；dreamless 的 turns 为空且 status == "ended"。
@@ -146,6 +146,13 @@ EXPECTED_CONFIG_DEFAULTS = {
     "recall_limit": 20,
     "summary_title_max_chars": 12,
     "summary_max_chars": 120,
+    # T7b 章节拐点子节（嵌套对象，默认关闭）
+    "chapters": {
+        "enabled": False,
+        "turns_per_chapter": 4,
+        "plot_markers": ["忽然", "突然", "猛然", "转身", "坠落", "醒来", "推开门"],
+        "emotion_threshold": 0.45,
+    },
 }
 
 EXPECTED_MOCK_METHODS = EXPECTED_SERVICE_METHODS
@@ -441,7 +448,7 @@ def test_stub_does_not_import_implementation():
 
 
 def test_config_keys_and_defaults():
-    """配置契约 16 个键，每键含 type 与 default，默认值与冻结口径一致。"""
+    """配置契约 17 个键，每键含 type 与 default，默认值与冻结口径一致。"""
     assert _CONFIG_FILE.is_file()
     config = _load_json(_CONFIG_FILE)
     properties = config["properties"]

@@ -387,13 +387,24 @@ class WeaviateVectorStore:
             # 查找并删除
             from weaviate.classes.query import Filter
 
-            result = collection.query.fetch_objects(
-                filters=Filter.by_property("memory_id").equal(memory_id), limit=1
-            )
+            # 同一 memory_id 可能被多次写入（重复 upsert / 历史残留），单次 limit=1 只删一条
+            # 会留下仍可被检索命中的孤儿向量——循环删到该 id 无命中为止，上限 100 次防死循环。
+            deleted = False
+            for _ in range(100):
+                result = collection.query.fetch_objects(
+                    filters=Filter.by_property("memory_id").equal(memory_id), limit=1
+                )
+                if not result.objects:
+                    break
+                collection.data.delete_by_id(result.objects[0].uuid)
+                deleted = True
+            else:
+                logger.warning(
+                    f"Weaviate 向量删除未收敛（可能仍有残留）: memory_id={memory_id}, "
+                    f"collection={collection_name}"
+                )
 
-            if result.objects:
-                uuid = result.objects[0].uuid
-                collection.data.delete_by_id(uuid)
+            if deleted:
                 logger.debug(
                     f"Weaviate 向量已删除: memory_id={memory_id}, collection={collection_name}"
                 )

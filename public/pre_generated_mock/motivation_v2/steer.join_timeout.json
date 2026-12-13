@@ -1,0 +1,38 @@
+{
+  "scenario": "steer.join_timeout",
+  "input": {
+    "decision_join_budget_ms": 100,
+    "t2_elapsed_ms": 100,
+    "ready_at_ms_after_t2": 137,
+    "pending_units": 1,
+    "binding": {
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "steer_request_id": 1001,
+      "state_version": 7,
+      "intent_id": "intent-1",
+      "intent_version": 1,
+      "engine_slot": 0,
+      "binding_id": "binding-1",
+      "candidate_execution_hash": "40b7d0f4b32b043b657a19ea1b049dc4807b2638d805f614436610206de6b919",
+      "a10_attestation_id": "a10-q36-1",
+      "expires_at": "2026-12-12T12:00:05Z",
+      "status": "committed"
+    }
+  },
+  "expected": {
+    "cancelled": true,
+    "cancelled_at_ms_after_t2": 100,
+    "error_code": "decision_deadline_exceeded",
+    "retry": "safe_restart_once",
+    "assume_identity": false,
+    "allowed_next_actions": [
+      "identity_release_confirmed_by_engine",
+      "null_restart_once_after_safe_session_confirm"
+    ],
+    "partial_units_kept": false,
+    "binding_status_after": "cancelled"
+  }
+}

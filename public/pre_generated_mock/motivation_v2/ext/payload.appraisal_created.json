@@ -1,0 +1,46 @@
+{
+  "scenario": "payload.appraisal_created",
+  "input": {
+    "event": {
+      "schema_version": 1,
+      "event_id": "evt-appraisal-1",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "seq": 14,
+      "ts": "2026-12-12T12:00:03Z",
+      "type": "appraisal.created",
+      "privacy_class": "local_metadata",
+      "causation_id": null,
+      "evidence_refs": [{ "kind": "event", "ref": "evt-obs-text-1", "sha256": null }],
+      "state_version": 17,
+      "payload": {
+        "source": "jev",
+        "degraded": false,
+        "reason": null,
+        "question_id": "q-appraisal-1",
+        "probabilities": { "curious": 0.6, "bored": 0.4 },
+        "probabilities_source": "model",
+        "confidence": 0.72,
+        "intent_created": true,
+        "episode_id": "episode-1",
+        "model_revision": "qwen3-4b-instruct@2026-11",
+        "head_version": "head-v1",
+        "prompt_version": "prompt-v3",
+        "calibration_version": null
+      }
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "state_version_advanced_to": 17,
+    "payload_definition": "appraisalCreatedPayload（ext）",
+    "event_payload_union_accepts": true,
+    "intent_created": true,
+    "probabilities_are_numbers_in_unit_interval": true,
+    "degraded_requires_reason_and_probabilities_source": true
+  }
+}

@@ -140,6 +140,8 @@ export const VRMViewer = forwardRef<VRMViewerHandle, VRMViewerProps>(function VR
     let unsubPerformance: (() => void) | null = null;
     // 本地模型读取生成的 blob URL 释放函数（loadModel 内赋值，effect 清理时 revoke）
     let blobRevoke: (() => void) | null = null;
+    // waitForCanvas 自续动画帧句柄（effect 清理时取消，防止卸载/切模型后仍向已脱离的宿主插 canvas）
+    let waitRafId = 0;
     setIsLoading(true);
     setLoadError(null);
 
@@ -159,10 +161,13 @@ export const VRMViewer = forwardRef<VRMViewerHandle, VRMViewerProps>(function VR
         };
         let n = 0;
         const check = () => {
+          waitRafId = 0;
+          // 已卸载/已切模型：不再 resolve（不让后续逻辑向脱离的宿主插入 canvas）
+          if (cancelled) return;
           const host = canvasHostRef.current;
           if (host && host.clientWidth > 0 && host.clientHeight > 0) resolve(createCanvas(host));
           else if (++n >= 200) resolve(createCanvas(host));
-          else requestAnimationFrame(check);
+          else waitRafId = requestAnimationFrame(check);
         };
         check();
       });
@@ -347,6 +352,11 @@ export const VRMViewer = forwardRef<VRMViewerHandle, VRMViewerProps>(function VR
 
     return () => {
       cancelled = true;
+      // 取消 waitForCanvas 的自续帧：否则卸载后仍会跑约 200 帧（≈3s）并向已脱离的宿主插 canvas
+      if (waitRafId) {
+        cancelAnimationFrame(waitRafId);
+        waitRafId = 0;
+      }
       unsubPerformance?.();
       // B5：revoke 幂等化——置 null 防与 loadModel 内补 revoke / catch 分支重复；重复调用本身无害
       blobRevoke?.();

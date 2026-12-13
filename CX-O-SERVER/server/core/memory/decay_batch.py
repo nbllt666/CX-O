@@ -132,7 +132,16 @@ class DecayBatchProcessor:
                     # 衰减值只作为派生缓存写入 metadata，不回写 importance：
                     # importance 是不可变原始基线，回写会导致下一轮以已衰减值
                     # 为起点再次叠乘（不可逆的复利衰减）。
+                    #
+                    # 口径说明：衰减结果写入独立字段 metadata["decay_score"]。
+                    # 早期实现写在 metadata["importance_score"]，与 memories 表
+                    # 同名列互不相干（_row_to_memory 不会把 metadata 展平进记忆
+                    # 字典），评分侧读的是列，导致批处理结果对召回评分零影响。
+                    # 故 decay_score 为权威衰减缓存，评分侧应以其为准、仍以不可变
+                    # importance 为基线。
                     merged_metadata = dict(memory.get("metadata") or {})
+                    merged_metadata["decay_score"] = decayed_value
+                    # 历史兼容键：保留旧键写入以免破坏既有读取方，但不作为评分口径。
                     merged_metadata["importance_score"] = decayed_value
                     merged_metadata["decay_updated_at"] = datetime.now().isoformat()
 

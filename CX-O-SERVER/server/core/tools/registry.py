@@ -14,6 +14,10 @@ from server.core.logging_config import get_contextual_logger
 
 logger = get_contextual_logger(__name__)
 
+# call_tool_async 单次工具调用超时（秒）：来源为模块常量——config.py 无既有
+# tool 调用超时配置项。用于防止挂死工具永久占用 to_thread 线程并冻结该轮工具调用。
+DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 60
+
 # 内置工具名称集合 - 这些工具不会显示在工具管理界面
 BUILTIN_TOOL_NAMES = {
     # 基础工具
@@ -305,12 +309,31 @@ class ToolRegistry:
 
             if tool.function:
                 if inspect.iscoroutinefunction(tool.function):
-                    result = await tool.function(**(arguments or {}))
+                    awaitable = tool.function(**(arguments or {}))
                 else:
                     # F3 修复：同步 handler（如 decide_storage，内含 DecisionCore
                     # LLM 决策 requests.post）直接执行会阻塞事件循环，
                     # 统一卸载到 IO 线程执行。
-                    result = await asyncio.to_thread(tool.function, **(arguments or {}))
+                    awaitable = asyncio.to_thread(tool.function, **(arguments or {}))
+
+                # 超时保护：卡死工具会永久占用线程池线程并冻结该轮工具调用。
+                # 注：wait_for 仅停止等待，to_thread 线程仍可能被卡死工具占用。
+                try:
+                    result = await asyncio.wait_for(
+                        awaitable, timeout=DEFAULT_TOOL_CALL_TIMEOUT_SECONDS
+                    )
+                except asyncio.TimeoutError:
+                    logger.error(
+                        f"调用工具 {name} 超时（>{DEFAULT_TOOL_CALL_TIMEOUT_SECONDS}s）"
+                    )
+                    return {
+                        "success": False,
+                        "error": (
+                            f"工具 {name} 调用超时"
+                            f"（超过 {DEFAULT_TOOL_CALL_TIMEOUT_SECONDS} 秒）"
+                        ),
+                        "tool_name": name,
+                    }
 
                 return {"success": True, "result": result, "tool_name": name}
             else:

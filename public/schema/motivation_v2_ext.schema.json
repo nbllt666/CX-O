@@ -1,0 +1,668 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cx-s.local/specs/implement-motivation-affect-engine/contracts/core/motivation_v2_ext.schema.json",
+  "title": "MotivationV2Ext (draft-v1)",
+  "description": "main schema 的扩展定义集：补齐 intent、视觉证据、A10 报告、引擎回执、needs 目录与事件 payload 联合。公共定义（nonEmptyId/timestamp/unitInterval/evidenceRef/event/need/bindingCore/issuedBinding）一律 $ref motivation_v2.schema.json，不在此重复声明。所有对象 additionalProperties=false；时间一律 RFC3339 UTC；number 禁止 NaN/Infinity（序列化必须 allow_nan=False）。本文件不定义根 oneOf，使用方按 definition 名显式 $ref。",
+  "definitions": {
+    "intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "方向意图。intent_id 是 lineage，intent_version 单调递增；ttl_s 与 expires_at 至少有一个。status 缺省为 active。",
+      "required": ["intent_id", "intent_version", "state_version", "cxo_agent_id"],
+      "anyOf": [{"required": ["ttl_s"]}, {"required": ["expires_at"]}],
+      "properties": {
+        "intent_id": {"$ref": "motivation_v2.schema.json#/definitions/nonEmptyId"},
+        "intent_version": {"type": "integer", "minimum": 1},
+        "state_version": {"type": "integer", "minimum": 0},
+        "cxo_agent_id": {"$ref": "motivation_v2.schema.json#/definitions/nonEmptyId"},
+        "episode_id": {"type": ["string", "null"], "maxLength": 128},
+        "direction_selection": {"$ref": "#/definitions/directionSelection"},
+        "confidence": {"$ref": "motivation_v2.schema.json#/definitions/unitInterval"},
+        "ttl_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 30, "description": "与配置 intent_ttl_s（默认 30s）一致的上限。"},
+        "expires_at": {"$ref": "motivation_v2.schema.json#/definitions/timestamp"},
+        "status": {"enum": ["active", "expired", "superseded", "rejected"], "default": "active"},
+        "reason": {"type": ["string", "null"], "maxLength": 2000},
+        "evidence_refs": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {"$ref": "motivation_v2.schema.json#/definitions/evidenceRef"}
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"enum": ["superseded", "rejected"]}}, "required": ["status"]},
+          "then": {"required": ["reason"]}
+        },
+        {
+          "if": {"properties": {"status": {"const": "expired"}}, "required": ["status"]},
+          "then": {"required": ["expires_at"]}
+        }
+      ]
+    },
+    "directionChoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "单个方向候选；dir_slot 取 0..255（槽位上限 256 = 引擎 kMaxDirs，旧 16 槽为兼容路径）。",
+      "required": ["dir_id"],
+      "properties": {
+        "dir_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "dir_slot": {"type": "integer", "minimum": 0, "maximum": 255},
+        "polarity": {"enum": ["positive", "negative", "none"]},
+        "alpha_abs": {"type": "number", "minimum": 0, "maximum": 1},
+        "weight": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "directionSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "意图的方向选择：mode=none 时 directions 必须为空。",
+      "required": ["mode"],
+      "properties": {
+        "mode": {"enum": ["affect", "needs", "hybrid", "none"]},
+        "directions": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {"$ref": "#/definitions/directionChoice"}
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"mode": {"const": "none"}}, "required": ["mode"]},
+          "then": {"properties": {"directions": {"maxItems": 0}}}
+        }
+      ]
+    },
+    "visualEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "视觉证据。calibration_passed=true 只作为服务端校验后的结果，不得由请求方自封；fixture=true 时注册表版本必须以 fixture: 开头。visual_single_weight ≤ visual_total_weight 由下方 allOf 的阶梯 if-then 近似表达（粒度 0.05，覆盖 0.05/0.10/0.15/0.20 四档）；draft-07 无跨字段大小比较能力，档位之间的精确比较由 T7 运行时校验（校验失败按契约违约拒绝，不回退默认值）。**失败分类（人类裁决 D-09，2026-12-12）**：缺失/失败原因不再只写在夹具 `expected` 里，而由两个可选字段承载——`latent_shape`（视觉编码实际产出的潜在张量形状，供 20 轮统计与 shape 比对）与 `missing_reason`（四值受控枚举，禁止用自由文本当语义）。`missing_reason` 只在 `visual_status` 为 missing/unknown 时允许出现：observed/calibrated 出现即违约（下方 if-then 双向收口）。",
+      "required": ["visual_status"],
+      "properties": {
+        "visual_status": {"enum": ["observed", "missing", "unknown", "uncalibrated", "calibrated"]},
+        "vision_handle": {"type": ["string", "null"], "maxLength": 256},
+        "content_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "calibration_passed": {"type": "boolean", "default": false},
+        "calibration_registry_version": {"type": ["string", "null"], "maxLength": 256},
+        "evaluation_set_version": {"type": ["string", "null"], "maxLength": 256},
+        "visual_single_weight": {"type": "number", "minimum": 0, "maximum": 0.2},
+        "visual_total_weight": {"type": "number", "minimum": 0, "maximum": 0.3},
+        "half_life_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 30},
+        "expires_at": {"$ref": "motivation_v2.schema.json#/definitions/timestamp"},
+        "fixture": {"type": "boolean", "default": false},
+        "latent_shape": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "视觉编码产出的潜在张量形状（D-09 诊断字段，可选）。n_rows = nx·ny；只允许 f32（与 AC-5 的 float32 对拍口径一致），出现其它 dtype 即说明未按 AC-5 转 f32。",
+          "required": ["n_rows", "nx", "ny", "n_embd", "dtype"],
+          "properties": {
+            "n_rows": {"type": "integer", "minimum": 1},
+            "nx": {"type": "integer", "minimum": 1},
+            "ny": {"type": "integer", "minimum": 1},
+            "n_embd": {"type": "integer", "minimum": 1},
+            "dtype": {"enum": ["f32"]}
+          }
+        },
+        "missing_reason": {"enum": ["no_image", "encode_failed", "expired", "handle_missing"], "description": "视觉证据缺失/失败的原因（D-09，可选，四值受控枚举）。只允许出现在 visual_status=missing / unknown 时；no_image=本轮无图；encode_failed=编码器失败；expired=handle/证据过期；handle_missing=SVE 句柄缺失。"},
+        "evidence_refs": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {"$ref": "motivation_v2.schema.json#/definitions/evidenceRef"}
+        }
+      },
+      "allOf": [
+        {
+          "if": {"required": ["missing_reason"]},
+          "then": {"properties": {"visual_status": {"enum": ["missing", "unknown"]}}}
+        },
+        {
+          "if": {"properties": {"visual_status": {"enum": ["observed", "calibrated"]}}, "required": ["visual_status"]},
+          "then": {"properties": {"missing_reason": false}}
+        },
+        {
+          "if": {"properties": {"calibration_passed": {"const": true}}, "required": ["calibration_passed"]},
+          "then": {"required": ["calibration_registry_version", "evaluation_set_version", "expires_at"]}
+        },
+        {
+          "if": {"properties": {"fixture": {"const": true}}, "required": ["fixture"]},
+          "then": {"properties": {"calibration_registry_version": {"type": "string", "pattern": "^fixture:"}}}
+        },
+        {
+          "if": {"properties": {"visual_total_weight": {"maximum": 0.05}}, "required": ["visual_total_weight"]},
+          "then": {"properties": {"visual_single_weight": {"maximum": 0.05}}}
+        },
+        {
+          "if": {"properties": {"visual_total_weight": {"maximum": 0.1}}, "required": ["visual_total_weight"]},
+          "then": {"properties": {"visual_single_weight": {"maximum": 0.1}}}
+        },
+        {
+          "if": {"properties": {"visual_total_weight": {"maximum": 0.15}}, "required": ["visual_total_weight"]},
+          "then": {"properties": {"visual_single_weight": {"maximum": 0.15}}}
+        },
+        {
+          "if": {"properties": {"visual_total_weight": {"maximum": 0.2}}, "required": ["visual_total_weight"]},
+          "then": {"properties": {"visual_single_weight": {"maximum": 0.2}}}
+        }
+      ]
+    },
+    "a10Attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A10 报告摘要。candidate_execution_hash 必须等于实际待发执行制品的 canonical hash（canonicalization.md §4）；coverage 首版只做精确匹配。verdict 是报告自述，a10_status 是该报告对 precheckResult.candidates[].a10_status 词表的显式映射（冻结清单 D-12）；两者由下方 allOf 强制一致，禁止各写各的。",
+      "required": ["candidate_execution_hash", "report_sha256", "verdict", "a10_status", "coverage"],
+      "properties": {
+        "a10_attestation_id": {"$ref": "motivation_v2.schema.json#/definitions/nonEmptyId"},
+        "candidate_execution_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "report_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "verdict": {"enum": ["pass", "fail", "unavailable", "coverage_mismatch"], "description": "A10 报告自述结论。fail 是报告对候选探针未通过的自我判定，不因 precheck 侧无同名值而被删除。"},
+        "a10_status": {"enum": ["passed", "unavailable", "coverage_mismatch"], "description": "与主 schema precheckResult.candidates[].a10_status 完全同词表的显式映射字段（D-12）：pass→passed；fail 与 unavailable→unavailable（主 schema 无 fail 值，两者都不可注入，区分留在 verdict）；coverage_mismatch→coverage_mismatch。"},
+        "coverage": {"$ref": "#/definitions/a10Coverage"},
+        "model_tag": {"type": "string", "minLength": 1, "maxLength": 128},
+        "engine": {"type": "string", "minLength": 1, "maxLength": 64},
+        "dir_registry_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "calib_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "a10_probe_set_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "evaluation_set_version": {"type": "string", "minLength": 1, "maxLength": 256},
+        "attested_at": {"$ref": "motivation_v2.schema.json#/definitions/timestamp"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"verdict": {"const": "pass"}}, "required": ["verdict"]},
+          "then": {"properties": {"coverage": {"properties": {"mode": {"const": "exact"}}}}}
+        },
+        {
+          "if": {"properties": {"verdict": {"const": "pass"}}, "required": ["verdict"]},
+          "then": {"properties": {"a10_status": {"const": "passed"}}}
+        },
+        {
+          "if": {"properties": {"verdict": {"enum": ["fail", "unavailable"]}}, "required": ["verdict"]},
+          "then": {"properties": {"a10_status": {"const": "unavailable"}}}
+        },
+        {
+          "if": {"properties": {"verdict": {"const": "coverage_mismatch"}}, "required": ["verdict"]},
+          "then": {"properties": {"a10_status": {"const": "coverage_mismatch"}}}
+        }
+      ]
+    },
+    "a10Coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A10 覆盖范围：spec_count 必须与被认证的候选数（candidate_ids 长度）一致，禁止用包络覆盖不同执行制品。draft-07 无法表达计数相等，此处用 allOf + if-then 的有限档位覆盖 spec_count=1..8（档位内 candidate_ids 长度被强制为该值；spec_count=1 只约束上界 1，以兼容既有不带 candidate_ids 的夹具）；spec_count>8 或档位之间的精确核对（spec_count == len(candidate_ids)）由 T7 运行时校验。",
+      "required": ["mode", "spec_count", "probe_count"],
+      "properties": {
+        "mode": {"enum": ["exact"]},
+        "spec_count": {"type": "integer", "minimum": 1},
+        "probe_count": {"type": "integer", "minimum": 0},
+        "candidate_ids": {"type": "array", "maxItems": 8, "items": {"type": "string", "minLength": 1}}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"spec_count": {"const": 1}}, "required": ["spec_count"]},
+          "then": {"properties": {"candidate_ids": {"maxItems": 1}}}
+        },
+        {
+          "if": {"properties": {"spec_count": {"const": 2}}, "required": ["spec_count"]},
+          "then": {"required": ["candidate_ids"], "properties": {"candidate_ids": {"minItems": 2, "maxItems": 2}}}
+        },
+        {
+          "if": {"properties": {"spec_count": {"const": 3}}, "required": ["spec_count"]},
+          "then": {"required": ["candidate_ids"], "properties": {"candidate_ids": {"minItems": 3, "maxItems": 3}}}
+        },
+        {
+          "if": {"properties": {"spec_count": {"const": 4}}, "required": ["spec_count"]},
+          "then": {"required": ["candidate_ids"], "properties": {"candidate_ids": {"minItems": 4, "maxItems": 4}}}
+        },
+        {
+          "if": {"properties": {"spec_count": {"const": 5}}, "required": ["spec_count"]},
+          "then": {"required": ["candidate_ids"], "properties": {"candidate_ids": {"minItems": 5, "maxItems": 5}}}
+        },
+        {
+          "if": {"properties": {"spec_count": {"const": 6}}, "required": ["spec_count"]},
+          "then": {"required": ["candidate_ids"], "properties": {"candidate_ids": {"minItems": 6, "maxItems": 6}}}
+        },
+        {
+          "if": {"properties": {"spec_count": {"const": 7}}, "required": ["spec_count"]},
+          "then": {"required": ["candidate_ids"], "properties": {"candidate_ids": {"minItems": 7, "maxItems": 7}}}
+        },
+        {
+          "if": {"properties": {"spec_count": {"const": 8}}, "required": ["spec_count"]},
+          "then": {"required": ["candidate_ids"], "properties": {"candidate_ids": {"minItems": 8, "maxItems": 8}}}
+        }
+      ]
+    },
+    "steerAck": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "引擎 STEER 回执。主 schema 的 issuedBinding.ack 已 $ref 到本定义，本定义是其唯一合法形状；裸 bindingCore 不收 ack（本定义必填 binding_id，只可能随完整签发态出现）。units=0 必须 degraded=true。units 是实际注入的 flat unit 数（independent 对会额外编译反向 unit），上界必须与 cx_steer/compiler.py 的 MAX_UNITS=64 一致；unit 数不等于方向槽数（方向槽由 directionChoice.dir_slot 约束，取 0..255）。",
+      "required": ["applied", "units", "engine_request_id", "binding_id"],
+      "properties": {
+        "applied": {"type": "boolean"},
+        "units": {"type": "integer", "minimum": 0, "maximum": 64, "description": "引擎实际应用的 flat unit 数上界 64，对齐 cx_steer/compiler.py:MAX_UNITS；39 层 × 2 unit = 78 属越界（units_exceeded），64 及以内合法。"},
+        "degraded": {"type": "boolean", "default": false},
+        "degraded_reason": {"type": ["string", "null"], "maxLength": 512},
+        "engine_request_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "t4_ms": {"type": "number", "minimum": 0},
+        "t5_ms": {"type": "number", "minimum": 0},
+        "stream_started": {"type": "boolean", "default": false},
+        "binding_id": {"type": "string", "minLength": 1, "maxLength": 128}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"degraded": {"const": true}}, "required": ["degraded"]},
+          "then": {"required": ["degraded_reason"]}
+        },
+        {
+          "if": {"properties": {"units": {"const": 0}}, "required": ["units"]},
+          "then": {"required": ["degraded"], "properties": {"degraded": {"const": true}}}
+        },
+        {
+          "if": {"properties": {"stream_started": {"const": true}}, "required": ["stream_started"]},
+          "then": {"required": ["t4_ms", "t5_ms"]}
+        }
+      ]
+    },
+    "needsCatalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "needs 目录元数据（初值/上下限/演化/冷却），不是运行期 need 状态；运行期单条 need 见 motivation_v2.schema.json#/definitions/need。default 为 needs_catalog.md 的 draft-v1 初值。needs 固定 8 项且 need_id 必须两两互异：uniqueItems 只拦住完全相同的对象，因此另用 8 条 contains（每个 need_id 枚举值至少出现一次）配合 minItems=maxItems=8，按鸽巢原理等价于“每个 need_id 恰好出现一次”；8 项全 curiosity 之类的重复目录必须被拒。",
+      "required": ["catalog_version", "needs"],
+      "properties": {
+        "catalog_version": {"type": "string", "minLength": 1, "maxLength": 64},
+        "needs": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {"$ref": "#/definitions/needDescriptor"}
+        }
+      },
+      "allOf": [
+        {"properties": {"needs": {"contains": {"properties": {"need_id": {"const": "curiosity"}}, "required": ["need_id"]}}}},
+        {"properties": {"needs": {"contains": {"properties": {"need_id": {"const": "social_need"}}, "required": ["need_id"]}}}},
+        {"properties": {"needs": {"contains": {"properties": {"need_id": {"const": "creative_drive"}}, "required": ["need_id"]}}}},
+        {"properties": {"needs": {"contains": {"properties": {"need_id": {"const": "fatigue"}}, "required": ["need_id"]}}}},
+        {"properties": {"needs": {"contains": {"properties": {"need_id": {"const": "belonging"}}, "required": ["need_id"]}}}},
+        {"properties": {"needs": {"contains": {"properties": {"need_id": {"const": "competence"}}, "required": ["need_id"]}}}},
+        {"properties": {"needs": {"contains": {"properties": {"need_id": {"const": "autonomy"}}, "required": ["need_id"]}}}},
+        {"properties": {"needs": {"contains": {"properties": {"need_id": {"const": "safety"}}, "required": ["need_id"]}}}}
+      ],
+      "default": {
+        "catalog_version": "draft-v1",
+        "needs": [
+          {"need_id": "curiosity", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.05, "success_feedback_ratio": 0.3, "success_feedback_delta": null, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": "curiosity", "steer_mappable": true},
+          {"need_id": "social_need", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.04, "success_feedback_ratio": 0.3, "success_feedback_delta": null, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": "social_need", "steer_mappable": true},
+          {"need_id": "creative_drive", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": -0.02, "success_feedback_ratio": 0.5, "success_feedback_delta": 0.1, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": "creative_drive", "steer_mappable": true},
+          {"need_id": "fatigue", "initial_value": 0.02, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": -0.1, "success_feedback_ratio": null, "success_feedback_delta": 0.15, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": "fatigue", "steer_mappable": false},
+          {"need_id": "belonging", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.01, "success_feedback_ratio": null, "success_feedback_delta": null, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": null, "steer_mappable": true},
+          {"need_id": "competence", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.0, "success_feedback_ratio": null, "success_feedback_delta": 0.05, "failure_feedback_delta": -0.02, "manual_offset_max": 0.2, "cooldown_s": 30, "max_delta_per_min": 0.2, "legacy_field": null, "steer_mappable": true},
+          {"need_id": "autonomy", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.0, "success_feedback_ratio": null, "success_feedback_delta": 0.03, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": null, "steer_mappable": true},
+          {"need_id": "safety", "initial_value": 0.8, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.0, "success_feedback_ratio": null, "success_feedback_delta": null, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 30, "max_delta_per_min": 0.2, "legacy_field": null, "steer_mappable": false, "homeostasis_target": 0.8, "homeostasis_rate_per_hour": 0.02}
+        ]
+      }
+    },
+    "needDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "单个 need 的目录条目。success_feedback_ratio 表示成功时乘以 (1-ratio)；delta 为直接加减量；null 表示该反馈通道不适用。",
+      "required": ["need_id", "initial_value", "min_value", "max_value", "time_evolution_per_hour", "cooldown_s", "max_delta_per_min", "legacy_field", "steer_mappable"],
+      "properties": {
+        "need_id": {"enum": ["curiosity", "social_need", "creative_drive", "fatigue", "belonging", "competence", "autonomy", "safety"]},
+        "initial_value": {"$ref": "motivation_v2.schema.json#/definitions/unitInterval"},
+        "min_value": {"type": "number", "minimum": 0, "maximum": 1},
+        "max_value": {"type": "number", "minimum": 0, "maximum": 1},
+        "time_evolution_per_hour": {"type": "number", "minimum": -1, "maximum": 1},
+        "success_feedback_ratio": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "success_feedback_delta": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
+        "failure_feedback_delta": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
+        "manual_offset_max": {"type": "number", "minimum": 0, "maximum": 1},
+        "cooldown_s": {"type": "integer", "minimum": 0, "maximum": 3600},
+        "max_delta_per_min": {"type": "number", "minimum": 0, "maximum": 1},
+        "legacy_field": {"type": ["string", "null"], "maxLength": 64},
+        "steer_mappable": {"type": "boolean"},
+        "homeostasis_target": {"type": "number", "minimum": 0, "maximum": 1},
+        "homeostasis_rate_per_hour": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"need_id": {"const": "safety"}}, "required": ["need_id"]},
+          "then": {"required": ["homeostasis_target", "homeostasis_rate_per_hour"]}
+        }
+      ]
+    },
+    "observationTextPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "observation.text 的 payload。",
+      "required": ["text"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 100000},
+        "lang": {"type": ["string", "null"], "maxLength": 32},
+        "is_final": {"type": "boolean"},
+        "turn_id": {"type": ["string", "null"], "maxLength": 128}
+      }
+    },
+    "observationAsrPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "observation.asr 的 payload；confidence 是识别置信度，不得伪装成情绪概率。",
+      "required": ["text"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 100000},
+        "lang": {"type": ["string", "null"], "maxLength": 32},
+        "confidence": {"$ref": "motivation_v2.schema.json#/definitions/unitInterval"},
+        "duration_ms": {"type": "number", "minimum": 0},
+        "is_final": {"type": "boolean"}
+      }
+    },
+    "observationVisualPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "observation.visual 的 payload；视觉证据统一走 visualEvidence，未校准或缺失时 fusion_delta 必须为 0。",
+      "required": ["visual_evidence"],
+      "properties": {
+        "visual_evidence": {"$ref": "#/definitions/visualEvidence"},
+        "mode": {"enum": ["observe", "shadow", "enabled"]},
+        "fusion_delta": {"type": "number", "minimum": -1, "maximum": 1}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {"visual_evidence": {"properties": {"visual_status": {"enum": ["missing", "unknown", "uncalibrated"]}}}},
+            "required": ["visual_evidence"]
+          },
+          "then": {"properties": {"fusion_delta": {"const": 0}}}
+        }
+      ]
+    },
+    "actionResultPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "action.result 的 payload；outcome 只能由真实执行结果决定，禁止由模型自报。",
+      "required": ["action_id", "outcome"],
+      "properties": {
+        "action_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "outcome": {"enum": ["success", "failure", "rejected", "unknown"]},
+        "tool_name": {"type": ["string", "null"], "maxLength": 128},
+        "error_code": {"type": ["string", "null"], "maxLength": 128},
+        "result_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "latency_ms": {"type": "number", "minimum": 0},
+        "state_version": {"type": "integer", "minimum": 0}
+      }
+    },
+    "appraisalCreatedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "appraisal.created 的 payload；降级时 source=deterministic_fallback 且 degraded=true，不得把自由文本当概率。AC-3 载体扩展（人类已批准 ASK-31，s0601 MINOR）：新增四个**可选**字段 control / target_relevance / goal_state / need_relevance，全部可缺省（旧生产者与冻结夹具原样合法）；source 枚举扩入 independent_llm（独立语义评价 LLM/VLM，t6 §9.2 的『借用 jev』退场）。**刻意不加 arousal / certainty**：certainty 已有载体 confidence（t5 §5.2），arousal 由 reducer 从 probabilities 派生，再加字段即形成双真相。",
+      "required": ["source"],
+      "properties": {
+        "source": {"enum": ["jev", "deterministic_fallback", "rule", "manual", "independent_llm"], "description": "评价来源。independent_llm = 独立语义评价 LLM/VLM（受限 JSON，t6 §7.1）；落地前 t6 §9.2 曾临时记为 jev，属借用标签，本枚举位让该借用退场。probabilities_source 不变（独立评价仍写 model）。"},
+        "degraded": {"type": "boolean", "default": false},
+        "reason": {"type": ["string", "null"], "maxLength": 512},
+        "question_id": {"type": ["string", "null"], "maxLength": 128},
+        "probabilities": {"type": "object", "additionalProperties": {"$ref": "motivation_v2.schema.json#/definitions/unitInterval"}},
+        "probabilities_source": {"enum": ["model", "deterministic_rule", "manual"]},
+        "confidence": {"$ref": "motivation_v2.schema.json#/definitions/unitInterval"},
+        "intent_created": {"type": "boolean"},
+        "episode_id": {"type": ["string", "null"], "maxLength": 128},
+        "model_revision": {"type": ["string", "null"], "maxLength": 128},
+        "head_version": {"type": ["string", "null"], "maxLength": 128},
+        "prompt_version": {"type": ["string", "null"], "maxLength": 128},
+        "calibration_version": {"type": ["string", "null"], "maxLength": 128},
+        "control": {"$ref": "motivation_v2.schema.json#/definitions/unitInterval", "description": "【P1 可选】控制感 ∈[0,1]，来源 T6（design/t5_reducer.md §12-4 裁决『来源引用 T6』）。落地后 §5.2 的 control=0.5 占位常量必须删除；缺省时才回落 0.5 并记 audit 标记（不得静默等价）。"},
+        "target_relevance": {"type": ["number", "null"], "minimum": -1, "maximum": 1, "description": "【P1 可选】目标相关性 ∈[-1,1]：正值=目标促进、负值=目标受阻、0=无关；同时承载 t5 §6.2 视觉融合的作用面（融合只调整 confidence 与 target_relevance）。"},
+        "goal_state": {"enum": ["promote", "hinder", "neutral", "unknown"], "description": "【P1 可选】T6 原始口径（促进/受阻/中性/未知）。与 target_relevance 的符号一致性由本定义 allOf 强制：promote ⇒ ≥0、hinder ⇒ ≤0、neutral ⇒ =0、unknown ⇒ 只能 null（不得把『不知道』写成 0）。"},
+        "need_relevance": {
+          "type": "object",
+          "propertyNames": {"enum": ["curiosity", "social_need", "creative_drive", "fatigue", "belonging", "competence", "autonomy", "safety"]},
+          "additionalProperties": {"$ref": "motivation_v2.schema.json#/definitions/unitInterval"},
+          "minProperties": 1,
+          "maxProperties": 8,
+          "description": "【P1 可选】结构化需要相关性：键必须 ∈ 8 项 needs，值 ∈[0,1]，1..8 键。选 object-map 而非 array 的原因：draft-07 的 uniqueItems 无法按 need_id 去重，object 键天然唯一且 propertyNames 可锁死键枚举；minProperties=1 拒绝用 {} 冒充『全部无关』。"
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"degraded": {"const": true}}, "required": ["degraded"]},
+          "then": {"required": ["reason", "probabilities_source"]}
+        },
+        {
+          "if": {"properties": {"goal_state": {"const": "promote"}}, "required": ["goal_state"]},
+          "then": {"required": ["target_relevance"], "properties": {"target_relevance": {"type": "number", "minimum": 0}}},
+          "description": "P1：促进 ⇒ 必须给出非负 target_relevance。"
+        },
+        {
+          "if": {"properties": {"goal_state": {"const": "hinder"}}, "required": ["goal_state"]},
+          "then": {"required": ["target_relevance"], "properties": {"target_relevance": {"type": "number", "maximum": 0}}},
+          "description": "P1：受阻 ⇒ 必须给出非正 target_relevance。"
+        },
+        {
+          "if": {"properties": {"goal_state": {"const": "neutral"}}, "required": ["goal_state"]},
+          "then": {"properties": {"target_relevance": {"const": 0}}},
+          "description": "P1：中性 ⇒ target_relevance 若给出必须恰为 0。"
+        },
+        {
+          "if": {"properties": {"goal_state": {"const": "unknown"}}, "required": ["goal_state"]},
+          "then": {"properties": {"target_relevance": {"type": "null"}}},
+          "description": "P1：未知 ⇒ 不得给出数值 target_relevance，只能 null 或缺省。"
+        }
+      ]
+    },
+    "feedbackPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "feedback 事件的 payload（AC-3 载体扩展，人类已批准 ASK-31，s0601 MINOR）：人对『已签发方向』的三档感受（合适/过强/不适）。结构是 t13 §6.4-A7 已冻结 UI 契约 {rating, intent_id, intent_version, reason?} 的**超集**（多出可选 episode_id / state_version），故 UI 侧无需改契约。**不得**塞进 action.result（那是真实执行结果，禁止自报冒用，见 actionResultPayload 与 t13 §3.5）。本 payload 只表达感受，不含任何 need/情绪数值。",
+      "required": ["rating", "intent_id", "intent_version"],
+      "properties": {
+        "rating": {"enum": ["appropriate", "too_strong", "uncomfortable"], "description": "三档，逐字对齐 t13 §6.4-A7 与 i18n 键 affect.feedback.appropriate/tooStrong/uncomfortable；不扩第四档（too_weak 未裁决）。"},
+        "intent_id": {"$ref": "motivation_v2.schema.json#/definitions/nonEmptyId"},
+        "intent_version": {"type": "integer", "minimum": 1, "description": "必填：反馈只对『某一具体决策版本』成立；无 intent 时 UI 已禁用按钮（t13 §3.5），不得用 null 表达无目标。"},
+        "episode_id": {"type": ["string", "null"], "maxLength": 128},
+        "reason": {"type": ["string", "null"], "maxLength": 512, "description": "自由原因，只进审计，不得解析为语义。"},
+        "state_version": {"type": "integer", "minimum": 0, "description": "迟到保护（同 t5 §5.3 口径）。"}
+      }
+    },
+    "calibrationAffectPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "calibration.affect 事件的 payload（AC-3 载体扩展，人类已批准 ASK-31，s0601 MINOR）：手动情绪调整。存在理由：冻结的 calibrationManualPayload 只有 need_id，无 valence/arousal 载体，故 t13 §8-U2 裁决『首版情绪区只读』。confirmed_by_human 用 const true 硬锁——模型/脚本不得自报人工确认（AC-3 权限矩阵）。本定义只给载体，不改 FR-4 的派生语义（人工值优先级/衰减/让位规则由人类另行裁决）。",
+      "required": ["target", "before", "after", "confirmed_by_human"],
+      "properties": {
+        "target": {"enum": ["valence", "arousal"], "description": "只允许调体验维度 valence/arousal。control/certainty 不开放手动覆盖：它们是评价证据的派生量（control←T6、certainty←confidence），覆写会污染 AC-3 证据链。"},
+        "before": {"type": "number", "minimum": -1, "maximum": 1},
+        "after": {"type": "number", "minimum": -1, "maximum": 1},
+        "reason": {"type": ["string", "null"], "maxLength": 512},
+        "confirmed_by_human": {"const": true, "description": "硬锁：非人工确认的写入在结构层即非法。"},
+        "cooldown_s": {"type": "integer", "minimum": 0, "maximum": 3600, "description": "与 calibrationManualPayload.cooldown_s 同区间同语义，支撑 t13 B10『冷却拒绝不回显为已生效』。冷却拒绝复用 motivation_event_invalid（A6 未裁决，本批不新增错误码）。"},
+        "state_version": {"type": "integer", "minimum": 0, "description": "迟到保护。"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"target": {"const": "arousal"}}, "required": ["target"]},
+          "then": {"properties": {"before": {"type": "number", "minimum": 0, "maximum": 1}, "after": {"type": "number", "minimum": 0, "maximum": 1}}},
+          "description": "arousal 是 [0,1] 无符号量：负值必须被拒，不得夹到 0。"
+        },
+        {
+          "if": {"properties": {"target": {"const": "valence"}}, "required": ["target"]},
+          "then": {"properties": {"before": {"type": "number", "minimum": -1, "maximum": 1}, "after": {"type": "number", "minimum": -1, "maximum": 1}}},
+          "description": "valence 是 [-1,1] 有符号量（与 episode.valence 同域）。"
+        }
+      ]
+    },
+    "calibrationManualPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "calibration.manual 的 payload；必须带 before/after 与冷却信息，便于审计与拒绝重复校准。",
+      "required": ["need_id", "before", "after"],
+      "properties": {
+        "need_id": {"enum": ["curiosity", "social_need", "creative_drive", "fatigue", "belonging", "competence", "autonomy", "safety"]},
+        "before": {"$ref": "motivation_v2.schema.json#/definitions/unitInterval"},
+        "after": {"$ref": "motivation_v2.schema.json#/definitions/unitInterval"},
+        "delta": {"type": "number", "minimum": -1, "maximum": 1},
+        "reason": {"type": ["string", "null"], "maxLength": 512},
+        "confirmed_by_human": {"type": "boolean"},
+        "cooldown_s": {"type": "integer", "minimum": 0, "maximum": 3600},
+        "state_version": {"type": "integer", "minimum": 0}
+      }
+    },
+    "lifecyclePayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "lifecycle 事件的 payload（组件生命周期，信封 type=lifecycle）。properties.event 是生命周期子态，不是信封 type；degraded 必须声明 reason，便于与 steerAck.degraded_reason 对照审计。",
+      "required": ["event", "component", "state_version", "ts"],
+      "properties": {
+        "event": {"enum": ["started", "stopped", "degraded", "recovered"]},
+        "reason": {"type": ["string", "null"], "maxLength": 2000},
+        "component": {"type": "string", "minLength": 1, "maxLength": 128},
+        "state_version": {"type": "integer", "minimum": 0},
+        "ts": {"$ref": "motivation_v2.schema.json#/definitions/timestamp"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"event": {"const": "degraded"}}, "required": ["event"]},
+          "then": {"required": ["reason"]}
+        }
+      ]
+    },
+    "deletionCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "双仓删除计数，与主 schema deletionReceipt 的 cxo_deleted / cx_s_deleted 同口径；只记录条数，不记录被删内容。",
+      "required": ["cxo", "cx_s"],
+      "properties": {
+        "cxo": {"type": "integer", "minimum": 0},
+        "cx_s": {"type": "integer", "minimum": 0}
+      }
+    },
+    "deletionTombstonePayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "deletion.tombstone 事件的 payload。deletion_epoch 是回放时区分 redacted 代次的单调计数（≥1），tombstone 写入后旧 ref 必须不可读；只记录聚合计数，不携带原文。failed_counts 非零时必须给出 next_retry_at。",
+      "required": ["deletion_id", "deletion_epoch", "scope", "redacted_counts", "failed_counts", "next_retry_at"],
+      "properties": {
+        "deletion_id": {"$ref": "motivation_v2.schema.json#/definitions/nonEmptyId"},
+        "deletion_epoch": {"type": "integer", "minimum": 1},
+        "scope": {"enum": ["agent", "session", "episode", "export"]},
+        "redacted_counts": {"$ref": "#/definitions/deletionCounts"},
+        "failed_counts": {"$ref": "#/definitions/deletionCounts"},
+        "next_retry_at": {"type": ["string", "null"], "format": "date-time"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "failed_counts": {
+                "anyOf": [
+                  {"required": ["cxo"], "properties": {"cxo": {"minimum": 1}}},
+                  {"required": ["cx_s"], "properties": {"cx_s": {"minimum": 1}}}
+                ]
+              }
+            },
+            "required": ["failed_counts"]
+          },
+          "then": {"required": ["next_retry_at"], "properties": {"next_retry_at": {"type": "string"}}}
+        }
+      ]
+    },
+    "effectiveMode": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "生效档位求交结果（人类裁决 2026-12-12：`autonomy.motivation_v2.mode` 与 CX-O 既有 `autonomy.enabled` / `auto_start` **求交 + fail-closed**）。求交是单点纯函数，**只在 CX-O 侧计算一次**（design/t8_arbitration.md §2.2 `resolve_effective_mode`）；CX-S 侧只接收本对象，**不得**用配置原文 `mode` 重算。`configured_mode` 是配置原值（仅审计用，不参与判定）；`forced_off=true` 表示 gate 强制压平（`enabled=false` 或 `auto_start=false`），`cause=mode_off` 表示用户显式关档（非 gate 强制，故 `forced_off=false`）；`cause=ok` 表示未被压平。`effective_mode=off` 时出站三条（messages / TTS / steer）全关，见 core/compatibility_matrix.md §5。draft-07 无跨字段相等比较能力，`cause=ok ⇒ effective_mode == configured_mode` 与 8 组组合表的逐行核对由 T7/T8 运行时校验（同 visualEvidence / a10Coverage 的档位口径），不得当作 schema 已表达。",
+      "required": ["effective_mode", "configured_mode", "cause", "forced_off"],
+      "properties": {
+        "effective_mode": {"enum": ["off", "observe", "shadow", "enabled"], "description": "求交后的生效档位，唯一可下发给仲裁的档位。"},
+        "configured_mode": {"enum": ["off", "observe", "shadow", "enabled"], "description": "配置原值（审计用）；与 effective_mode 不同即说明被 gate 压平。"},
+        "cause": {"enum": ["enabled_false", "auto_start_false", "mode_off", "ok"], "description": "压平原因。优先级 enabled_false > auto_start_false > mode_off；全部闸门与档位均放行时为 ok。"},
+        "forced_off": {"type": "boolean", "description": "是否被 gate 强制压平（enabled=false 或 auto_start=false）。仅 gate 强制为 true；用户显式 mode=off 为 false。"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"forced_off": {"const": true}}, "required": ["forced_off"]},
+          "then": {"properties": {"effective_mode": {"const": "off"}}}
+        },
+        {
+          "if": {"properties": {"cause": {"const": "ok"}}, "required": ["cause"]},
+          "then": {"properties": {"forced_off": {"const": false}}}
+        },
+        {
+          "if": {"properties": {"cause": {"enum": ["enabled_false", "auto_start_false"]}}, "required": ["cause"]},
+          "then": {"properties": {"forced_off": {"const": true}, "effective_mode": {"const": "off"}}}
+        },
+        {
+          "if": {"properties": {"cause": {"const": "mode_off"}}, "required": ["cause"]},
+          "then": {"properties": {"forced_off": {"const": false}, "effective_mode": {"const": "off"}}}
+        }
+      ]
+    },
+    "eventPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "事件 payload 的判别联合（信封形态 {type, payload}，type 取 event.type），覆盖 event.type 全部 **10 类**。主 schema 的 event.payload 已按 event.type 分支 $ref 到本定义 oneOf 中全部 10 类 payload 定义（单一定义源，无副本）：observation.text / observation.asr / observation.visual / action.result / appraisal.created / calibration.manual / lifecycle / deletion.tombstone / feedback / calibration.affect 均已反向绑定，main→ext 共 10 处 payload $ref（另有 issuedBinding.ack → steerAck 一处，合计 11 处），由 test_contract_drafts.py::test_event_payload_is_bound_to_ext_payload_definitions 与 ::test_event_type_enum_and_payload_union_cover_ten_classes 守护。信封形态供投影或独立校验使用。",
+      "required": ["type", "payload"],
+      "properties": {
+        "type": {"enum": ["observation.text", "observation.asr", "observation.visual", "action.result", "appraisal.created", "calibration.manual", "lifecycle", "deletion.tombstone", "feedback", "calibration.affect"]},
+        "payload": {"type": "object"}
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "type": {"const": "observation.text"},
+            "payload": {"$ref": "#/definitions/observationTextPayload"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": "observation.asr"},
+            "payload": {"$ref": "#/definitions/observationAsrPayload"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": "observation.visual"},
+            "payload": {"$ref": "#/definitions/observationVisualPayload"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": "action.result"},
+            "payload": {"$ref": "#/definitions/actionResultPayload"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": "appraisal.created"},
+            "payload": {"$ref": "#/definitions/appraisalCreatedPayload"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": "calibration.manual"},
+            "payload": {"$ref": "#/definitions/calibrationManualPayload"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": "lifecycle"},
+            "payload": {"$ref": "#/definitions/lifecyclePayload"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": "deletion.tombstone"},
+            "payload": {"$ref": "#/definitions/deletionTombstonePayload"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": "feedback"},
+            "payload": {"$ref": "#/definitions/feedbackPayload"}
+          }
+        },
+        {
+          "properties": {
+            "type": {"const": "calibration.affect"},
+            "payload": {"$ref": "#/definitions/calibrationAffectPayload"}
+          }
+        }
+      ]
+    }
+  }
+}

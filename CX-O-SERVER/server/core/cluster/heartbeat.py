@@ -60,6 +60,11 @@ class PeerHeartbeat:
         # 死亡确认后台化：同一 node_id 在途确认去重 + 后台任务强引用登记（防 GC 提前回收）
         self._confirm_inflight: set[str] = set()
         self._confirm_tasks: set[asyncio.Task] = set()
+        # 确认失败冷却：多数派持续不投票时，旧实现每轮（每 interval 秒）都重新发起
+        # 一次全 peer gossip 问询形成风暴。确认任务结束后登记冷却截止时刻，
+        # 冷却期内跳过重发；进入已确认死亡状态/复活时清理记录避免泄漏。
+        self._confirm_cooldown_until: dict[str, float] = {}
+        self._confirm_cooldown_sec = max(30.0, self._interval)
 
     def _track_background_task(self, task: asyncio.Task) -> asyncio.Task:
         """后台任务强引用登记（仿本仓 manager._track_background_task 模式）：
@@ -173,6 +178,7 @@ class PeerHeartbeat:
             self._suspect.discard(ident)
             recovered_states.append("suspect")
         self._miss.pop(ident, None)
+        self._confirm_cooldown_until.pop(ident, None)
         st = dict(self._peer_state.get(ident, {}))
         st["state"] = "healthy"
         self._peer_state[ident] = st
@@ -246,9 +252,16 @@ class PeerHeartbeat:
         """
         node = self._peer_node_id(endpoint)
         if node in self._dead:
+            self._confirm_cooldown_until.pop(node, None)
             return
         if node in self._confirm_inflight:
             return
+        # 冷却期内不重发（上次确认未通过多数派）：避免每轮心跳触发全 peer gossip 风暴
+        until = self._confirm_cooldown_until.get(node)
+        if until is not None:
+            if time.monotonic() < until:
+                return
+            self._confirm_cooldown_until.pop(node, None)
         task = asyncio.create_task(
             self._mark_suspect_and_confirm(node), name=f"cluster-confirm-{node}"
         )
@@ -267,6 +280,12 @@ class PeerHeartbeat:
         finally:
             # 无论确认成败（含任务被取消）都释放在途标记，允许后续轮次重新发起
             self._confirm_inflight.discard(node)
+            if node in self._dead:
+                # 已确认死亡：清理冷却记录（后续由 _start_confirm_task 的 dead 短路接管）
+                self._confirm_cooldown_until.pop(node, None)
+            else:
+                # 确认未通过：登记冷却，冷却期内不再重复发起全 peer gossip 问询
+                self._confirm_cooldown_until[node] = time.monotonic() + self._confirm_cooldown_sec
 
     def _peer_node_id(self, endpoint) -> str:
         # 握手前 peer node_id 未知，以 endpoint 作为监视标识

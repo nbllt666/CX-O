@@ -1,0 +1,21 @@
+{
+  "scenario": "cx_s.unavailable",
+  "input": {
+    "cx_s_base_url": "http://127.0.0.1:8082",
+    "cx_s_connection": "refused",
+    "cx_s_error_code": "cx_s_unavailable",
+    "chat_endpoint_reachable": true,
+    "retry_attempts": 1
+  },
+  "expected": {
+    "steer_injected": false,
+    "steer_null": true,
+    "chat_continues": true,
+    "provider_failover": false,
+    "error_code": "cx_s_unavailable",
+    "http_status": null,
+    "retry": "same_request_limited",
+    "fallback_when_whole_chat_unavailable": "existing_provider_failover",
+    "audit_written": true
+  }
+}

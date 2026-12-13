@@ -12,7 +12,13 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from server.core.llm.client import LLMClient, OllamaClient, VLLMClient, TRTLLMClient
+from server.core.llm.client import (
+    LLMClient,
+    LLMFactory,
+    OllamaClient,
+    VLLMClient,
+    TRTLLMClient,
+)
 from server.core.utils import get_shared_http_client
 from server.config import ModelConfig, get_settings
 
@@ -201,6 +207,20 @@ class ModelRouter:
                 temperature=config.temperature,
                 max_tokens=config.max_tokens,
                 api_key=getattr(config, "api_key", None),
+            )
+        elif provider == "cxs":
+            # CX-S 与 vLLM 同为 OpenAI 兼容端点，不新建第 4 个 client 类：经 LLMFactory
+            # 复用 VLLMClient(steer_capable=True)，使其 `supports_steer=True`，请求体
+            # 恒带顶层 steer（缺省 null）。工厂缓存键并入 provider 与 steer 能力位，
+            # 同 host/model 的 vllm 与 cxs 实例不会互串。
+            return LLMFactory.create_client(
+                "cxs",
+                host=config.host,
+                model=config.model,
+                temperature=config.temperature,
+                max_tokens=config.max_tokens,
+                context_window=getattr(config, "context_window", 32768),
+                top_p=getattr(config, "top_p", None),
             )
         else:
             logger.warning(f"不支持的模型提供商: {provider}")

@@ -758,6 +758,226 @@
         "failed": "Failed",
         "blocked": "Blocked",
         "skipped": "Skipped"
+      },
+      "disclaimer": "AI state inference, not a psychological diagnosis",
+      "disclaimerEvidence": "User expressions are treated only as uncertain appraisal evidence, never as inner facts",
+      "affect": {
+        "mode": {
+          "title": "Mode and generation influence",
+          "configured": "Configured mode",
+          "effective": "Effective mode",
+          "off": "Off",
+          "observe": "Observe",
+          "shadow": "Shadow",
+          "enabled": "Enabled",
+          "hint": {
+            "off": "No new perception or appraisal; existing behaviour unchanged",
+            "observe": "Visible but does not affect generation",
+            "shadow": "Candidates are recorded; outbound stays byte-identical",
+            "enabled": "Takes effect only for switches you enable individually"
+          },
+          "forcedOff": "Forcefully off (cause: {{cause}})",
+          "cause": {
+            "enabled_false": "Autonomy is disabled",
+            "auto_start_false": "Auto-start is off",
+            "mode_off": "User selected off",
+            "ok": "—"
+          },
+          "shadowNotice": "Current mode is shadow: switches only record preference; outbound is unchanged"
+        },
+        "switch": {
+          "promptContext": "Prompt context",
+          "tts": "TTS emotion",
+          "steer": "Direction injection (STEER)",
+          "visualInfluence": "Visual influence",
+          "egress": {
+            "applied": "Applied",
+            "notSent": "Not sent",
+            "unknown": "Not determinable"
+          },
+          "visualGateBlocked": "Enabled but below the calibration gate (shadow only, zero fusion)",
+          "loadFailed": "Cannot read current settings; switches disabled"
+        },
+        "reset": {
+          "action": "Reset now",
+          "confirm": "Confirm reset",
+          "cancel": "Cancel",
+          "confirmHint": "Reset only revokes the control plane; an already-sent direction is not undone this turn",
+          "done": "Reset at {{at}}, state_version={{version}}",
+          "failed": "Reset failed; nothing changed",
+          "nextTurnOnly": "Takes effect from the next turn"
+        },
+        "needs": {
+          "title": "Needs (value = action tendency, not satisfaction)",
+          "tendencyNote": "Value means action tendency, not satisfaction",
+          "safetyNote": "Safety baseline, not an action impulse",
+          "belonging": "Belonging",
+          "competence": "Competence",
+          "autonomy": "Autonomy",
+          "safety": "Safety",
+          "cooldown": "Cooldown {{s}}s · max per change {{max}}",
+          "confidence": "Confidence {{pct}}%",
+          "unavailable": "Extended needs catalog unavailable",
+          "confirmSafety": "I confirm (safety changes need explicit confirmation)",
+          "source": {
+            "v1Time": "Time evolution",
+            "actionSuccess": "Action success",
+            "actionFailure": "Action failure",
+            "manual": "Manual calibration",
+            "appraisal": "Appraisal",
+            "migration": "Migration",
+            "unknown": "Unknown source"
+          }
+        },
+        "episode": {
+          "title": "Emotion episode",
+          "empty": "No active emotion episode",
+          "valence": "Valence",
+          "arousal": "Arousal",
+          "control": "Control",
+          "certainty": "Certainty",
+          "confidence": "Confidence",
+          "status": {
+            "active": "Active",
+            "decaying": "Decaying",
+            "ended": "Ended"
+          },
+          "evidenceCount": "{{count}} evidence refs"
+        },
+        "appraisal": {
+          "title": "Appraisal probabilities and evidence",
+          "probabilityNote": "Candidate probabilities (not accuracy, not a mind reading)",
+          "noProbability": "No probabilities",
+          "degraded": "Degraded",
+          "degradedReason": "Degraded because {{reason}}",
+          "degradedReasonMissing": "Degraded reason missing",
+          "evidence": "{{count}} evidence refs",
+          "evidenceEmpty": "No evidence refs",
+          "headVersion": "Head {{v}}",
+          "promptVersion": "Prompt {{v}}",
+          "modelRevision": "Model {{v}}"
+        },
+        "visual": {
+          "title": "Visual mode",
+          "status": {
+            "observed": "Observed",
+            "missing": "Visual evidence missing",
+            "unknown": "Visual status unknown",
+            "uncalibrated": "Visual uncalibrated, shadow only",
+            "calibrated": "Visual calibrated"
+          },
+          "calibrationSource": "Calibration source: {{v}}",
+          "expiresAt": "Valid until {{v}}",
+          "weights": "Single/total weight {{single}}/{{total}}"
+        },
+        "source": {
+          "rule": "Rule inference",
+          "jev": "JEV judgement",
+          "independentLlm": "Independent LLM: contract pending",
+          "visualUncalibrated": "Visual uncalibrated",
+          "applied": "Injected units={{units}}",
+          "notInjected": "Not injected",
+          "manual": "Manual calibration",
+          "unavailable": "Source unavailable (contract pending)"
+        },
+        "timeline": {
+          "title": "Intent and injection timeline",
+          "empty": "No intent records yet",
+          "loadMore": "Load more",
+          "loadingMore": "Loading...",
+          "loadFailed": "Failed to load timeline",
+          "intent": "Intent {{id}} v{{version}}",
+          "status": "Status {{status}}",
+          "a10": "A10 {{verdict}} / {{status}}",
+          "candidateHash": "Hash {{hash}}",
+          "ack": "ack applied={{applied}} units={{units}}",
+          "notDeterminable": "Not determinable",
+          "ttl": "TTL {{s}}s"
+        },
+        "calibration": {
+          "title": "Manual calibration and feedback",
+          "need": "Need",
+          "delta": "Delta",
+          "value": "Target value",
+          "apply": "Apply calibration",
+          "applied": "Calibrated: {{before}} → {{after}} ({{delta}})",
+          "failed": "Calibration failed; nothing changed",
+          "cooldown": "Cooling down, {{s}}s left"
+        },
+        "emotionEdit": {
+          "unavailable": "Emotion (valence/arousal) is read-only in this version; no manual override"
+        },
+        "feedback": {
+          "title": "Direction feeling",
+          "appropriate": "Appropriate",
+          "tooStrong": "Too strong",
+          "uncomfortable": "Uncomfortable",
+          "recorded": "Recorded at {{at}}",
+          "failed": "Feedback failed; retry available",
+          "noIntent": "No direction intent to rate this turn",
+          "contractGap": "Contract gap: feedback event type pending"
+        }
+      },
+      "privacy": {
+        "title": "Consent and privacy",
+        "unknown": "Unknown",
+        "granted": "Granted",
+        "revoked": "Revoked",
+        "revokedAt": "Revoked at {{at}}",
+        "loadFailed": "Cannot read consent state",
+        "revokeStopOnly": "Collection revoked; historical data not deleted",
+        "consent": {
+          "textObservation": "Text observation",
+          "asrObservation": "ASR transcription",
+          "cameraCapture": "Camera capture",
+          "screenCapture": "Screen capture",
+          "videoCapture": "Video keyframes",
+          "rawMediaRetention": "Raw media retention",
+          "visualLatentRetention": "Visual latent storage",
+          "researchExport": "Research export"
+        },
+        "deletion": {
+          "title": "Deletion progress",
+          "note": "Only when both CX-O and CX-S report success and old references are unreadable is \"Deleted\" shown; other states state progress or failure only.",
+          "revokedHint": "{{total}} consent(s) revoked (new collection stopped, history NOT deleted); create a deletion below to clear history.",
+          "create": {
+            "scope": "Scope",
+            "scopeAgent": "Whole agent",
+            "scopeSession": "Single session",
+            "scopeEpisode": "Affect episode",
+            "scopeExport": "Research export",
+            "targetId": "Target ID",
+            "agentId": "Agent ID",
+            "includeHistory": "Include history",
+            "submit": "Create deletion",
+            "submitting": "Creating…",
+            "invalid": "Provide a target ID (session/episode scopes also need an agent ID)",
+            "failed": "Deletion request failed (not accepted, never treat as deleted)"
+          },
+          "status": {
+            "accepted": "Accepted, waiting to propagate",
+            "propagating": "Deleting",
+            "deleted": "Deleted",
+            "failed": "Deletion failed",
+            "pendingRetry": "Waiting to retry"
+          },
+          "statusIndeterminate": "Indeterminate",
+          "counts": "CX-O deleted {{cxo}} · CX-S deleted {{cxS}}",
+          "failures": "Failures",
+          "failuresEmpty": "No failures",
+          "nextRetryAt": "Next retry {{at}}",
+          "nextRetryUnknown": "Retry time unknown (indeterminate)",
+          "sloTarget": "Target {{seconds}}s while the peer is online (timeout is not success)",
+          "epoch": "deletion_epoch={{epoch}}",
+          "redactedReplay": "Replay is redacted after deletion, epoch={{epoch}}",
+          "deletionId": "Deletion ID",
+          "refresh": "Refresh status",
+          "refreshing": "Refreshing…",
+          "loadFailed": "Deletion status unavailable (never treat as deleted)",
+          "evidenceMismatch": "Receipt contradicts the \"deleted\" criteria (both repos not successful or old references may still be readable); indeterminate",
+          "oldRefsReadable": "Old references may still be readable; old data not confirmed removed",
+          "noReceipt": "No deletion request yet"
+        }
       }
     },
     "dream": {

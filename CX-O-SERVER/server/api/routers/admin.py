@@ -97,6 +97,7 @@ async def get_dashboard(x_api_key: Optional[str] = Header(None)):
     from server.dependencies import get_acp_manager, get_context_manager, get_memory_manager
 
     stats = {"memory": {}, "context": {}, "acp": {}}
+    errors: list = []
 
     try:
         memory_mgr = get_memory_manager()
@@ -104,6 +105,7 @@ async def get_dashboard(x_api_key: Optional[str] = Header(None)):
         stats["memory"] = await run_io(memory_mgr.get_statistics)
     except Exception as e:
         logger.warning(f"获取内存管理统计失败: {e}")
+        errors.append("memory")
 
     try:
         context_mgr = get_context_manager()
@@ -111,14 +113,24 @@ async def get_dashboard(x_api_key: Optional[str] = Header(None)):
         stats["context"] = await run_io(context_mgr.get_statistics)
     except Exception as e:
         logger.warning(f"获取上下文管理统计失败: {e}")
+        errors.append("context")
 
     try:
         acp_mgr = get_acp_manager()
         stats["acp"] = await acp_mgr.get_statistics()
     except Exception as e:
         logger.warning(f"获取ACP统计失败: {e}")
+        errors.append("acp")
 
-    return {"status": "success", "timestamp": datetime.now().isoformat(), "dashboard": stats}
+    payload = {
+        "status": "degraded" if errors else "success",
+        "timestamp": datetime.now().isoformat(),
+        "dashboard": stats,
+    }
+    # 仅在降级时追加 errors，成功路径字段结构保持不变（兼容前端既有读取）
+    if errors:
+        payload["errors"] = errors
+    return payload
 
 
 @router.get("/admin/stats")
@@ -131,6 +143,7 @@ async def get_stats(x_api_key: Optional[str] = Header(None)):
     from server.core.tools.registry import tool_registry
 
     stats = {"memory": {}, "context": {}, "tools": {}}
+    errors: list = []
 
     try:
         memory_mgr = get_memory_manager()
@@ -138,6 +151,7 @@ async def get_stats(x_api_key: Optional[str] = Header(None)):
         stats["memory"] = await run_io(memory_mgr.get_statistics)
     except Exception as e:
         logger.warning(f"获取内存管理统计失败: {e}")
+        errors.append("memory")
 
     try:
         context_mgr = get_context_manager()
@@ -145,13 +159,22 @@ async def get_stats(x_api_key: Optional[str] = Header(None)):
         stats["context"] = await run_io(context_mgr.get_statistics)
     except Exception as e:
         logger.warning(f"获取上下文管理统计失败: {e}")
+        errors.append("context")
 
     try:
         stats["tools"] = tool_registry.get_tool_stats()
     except Exception as e:
         logger.warning(f"获取工具统计失败: {e}")
+        errors.append("tools")
 
-    return {"status": "success", "statistics": stats}
+    payload = {
+        "status": "degraded" if errors else "success",
+        "statistics": stats,
+    }
+    # 仅在降级时追加 errors，成功路径字段结构保持不变（兼容前端既有读取）
+    if errors:
+        payload["errors"] = errors
+    return payload
 
 
 @router.get("/admin/health")

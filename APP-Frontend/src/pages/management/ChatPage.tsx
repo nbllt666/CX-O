@@ -87,6 +87,7 @@ export default function ChatPage() {
   const { t } = useTranslation();
   const {
     agents,
+    agentsError,
     currentAgentId,
     isLoadingAgents,
     fetchAgents,
@@ -450,6 +451,16 @@ export default function ChatPage() {
             ))
           )}
         </select>
+
+        {/* Agent 列表拉取失败提示：否则下拉框只显示「暂无可用 Agent」，用户看不到失败原因 */}
+        {agentsError && (
+          <span
+            role="alert"
+            className="shrink-0 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs text-red-400"
+          >
+            {t('management.chat.agentLabel')} {agentsError}
+          </span>
+        )}
 
         <span
           className={cn(

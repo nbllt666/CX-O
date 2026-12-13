@@ -1,0 +1,45 @@
+{
+  "scenario": "steer.applied",
+  "input": {
+    "binding": {
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "steer_request_id": 1001,
+      "state_version": 7,
+      "intent_id": "intent-1",
+      "intent_version": 1,
+      "engine_slot": 0,
+      "binding_id": "binding-1",
+      "candidate_execution_hash": "40b7d0f4b32b043b657a19ea1b049dc4807b2638d805f614436610206de6b919",
+      "a10_attestation_id": "a10-q36-1",
+      "expires_at": "2026-12-12T12:00:05Z",
+      "status": "committed",
+      "ack": {
+        "applied": true,
+        "units": 1,
+        "degraded": false,
+        "engine_request_id": "q36-req-7f3a",
+        "binding_id": "binding-1",
+        "stream_started": true,
+        "t4_ms": 2.0,
+        "t5_ms": 3.0
+      }
+    }
+  },
+  "expected": {
+    "applied": true,
+    "units": 1,
+    "degraded": false,
+    "engine_request_id": "q36-req-7f3a",
+    "steer_request_id_echo": 1001,
+    "binding_id_echo": "binding-1",
+    "ack_state": "applied",
+    "received_at": "2026-12-12T12:00:02Z",
+    "t4_ms": 2.0,
+    "t5_ms": 3.0,
+    "error_code": null,
+    "http_status": 200
+  }
+}

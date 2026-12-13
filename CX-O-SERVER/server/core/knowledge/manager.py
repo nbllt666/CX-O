@@ -25,7 +25,6 @@ import hashlib
 import os
 import threading
 import uuid
-from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Mapping, Sequence
 
 from server.core.knowledge.chunker import chunk_text
@@ -51,6 +50,8 @@ logger = get_contextual_logger(__name__)
 
 _MAX_TITLE_CHARS = 40
 _COPY_CHUNK_BYTES = 1024 * 1024
+_CHUNK_WRITE_BATCH = 20
+_STALE_PARSING_PAGE_SIZE = 200
 DEFAULT_AGENT_ID = "default"
 
 
@@ -127,6 +128,8 @@ class KnowledgeManager:
             else KnowledgeVectorIndex(config=self.config, embedding_model=embedding_model)
         )
         self.last_search_fallback = False
+        self._stale_parsing_recovered = False
+        self._recover_stale_parsing_documents()
 
     # ------------------------------------------------------------------ #
     # 内部辅助
@@ -170,6 +173,53 @@ class KnowledgeManager:
             raise KnowledgeStoreError(
                 "知识库未启用", {"agent_id": self.agent_id, "enabled": False}
             )
+
+    def _recover_stale_parsing_documents(self) -> int:
+        """把上次进程遗留的 `parsing` 文档重置为 `pending`（幂等，仅首次执行）。
+
+        进程重启或后台任务被取消会让文档永久停在「解析中」，本方法在管理器
+        初始化路径做一次性自检恢复。解析真实文件名/内容不参与判断，仅按状态
+        复位；失败只告警，不阻断管理器构造（不阻塞服务启动）。
+
+        Returns:
+            本次重置的文档数
+        """
+        if self._stale_parsing_recovered:
+            return 0
+        # 先置位：即使后续读取失败也不重复扫描，保证「只在首次初始化执行一次」
+        self._stale_parsing_recovered = True
+        recovered = 0
+        try:
+            offset = 0
+            while True:
+                page = self.store.list_documents(
+                    limit=_STALE_PARSING_PAGE_SIZE, offset=offset
+                )
+                documents = list(page.get("documents") or [])
+                if not documents:
+                    break
+                for document in documents:
+                    if str(document.get("parse_status") or "") != "parsing":
+                        continue
+                    updated = self.store.update_document_status(
+                        str(document.get("document_id") or ""), "pending", None, None
+                    )
+                    if updated is not None:
+                        recovered += 1
+                offset += len(documents)
+                if offset >= int(page.get("total") or 0):
+                    break
+        except Exception as exc:  # 初始化自检失败不得阻断管理器构造
+            logger.warning(
+                f"知识库初始化重置遗留解析状态失败 (agent={self.agent_id}): {exc}"
+            )
+            return recovered
+        if recovered:
+            logger.info(
+                f"知识库初始化：{recovered} 个文档从 'parsing' 重置为 'pending'"
+                f" (agent={self.agent_id})"
+            )
+        return recovered
 
     def _metadata_of(self, document: Mapping[str, Any]) -> dict:
         """读取文档 metadata（容错为空字典）。"""
@@ -356,6 +406,25 @@ class KnowledgeManager:
             return stored
         return stored
 
+    def requeue_document(self, document_id: str) -> dict | None:
+        """把未成功解析的文档复位为 `pending`，供上传去重后重投解析。
+
+        Args:
+            document_id: 文档 ID
+
+        Returns:
+            更新后的文档字典；文档不存在或已删除返回 None
+        """
+        self._ensure_enabled()
+        document = self.store.get_document(document_id)
+        if document is None:
+            return None
+        metadata = self._metadata_of(document)
+        metadata.pop("error", None)  # 清掉上次解析失败的残留标记
+        return self.store.update_document_status(
+            str(document_id), "pending", None, metadata
+        )
+
     async def process_document(self, document_id: str) -> dict | None:
         """解析已登记文档并建立 FTS / 向量索引（后台任务入口）。
 
@@ -368,7 +437,12 @@ class KnowledgeManager:
             return None
 
         metadata = self._metadata_of(document)
-        self.store.update_document_status(document_id, "parsing", None, metadata)
+        started = self.store.update_document_status(
+            document_id, "parsing", None, metadata
+        )
+        if started is None:
+            # 进入解析前文档已被删除/软删除：不解析、不落分块
+            return None
 
         try:
             result = await asyncio.to_thread(
@@ -411,7 +485,14 @@ class KnowledgeManager:
         title = merged_metadata.get("title") or document.get("filename") or ""
         item_tags = self._normalize_tags(merged_metadata.get("tags"))
         items: list[dict] = []
+        written_ids: list[str] = []
         for index, content in enumerate(chunks):
+            if index % _CHUNK_WRITE_BATCH == 0:
+                # 每批插入前复检：解析期间文档可能被软删除，或状态被外部改写
+                # （如重置为 pending 后由新任务接管），避免落孤儿分块与孤儿向量
+                interrupted, current = self._document_interrupted(document_id)
+                if interrupted:
+                    return await self._abort_parse(document_id, written_ids, current)
             item = self.store.insert_item(
                 {
                     "item_id": uuid.uuid4().hex,
@@ -429,6 +510,13 @@ class KnowledgeManager:
                 }
             )
             items.append(item)
+            if not item.get("deduplicated"):
+                written_ids.append(str(item["item_id"]))
+
+        # 写向量与收尾状态前再复检一次：单分块文档不会进入上面的批前检查
+        interrupted, current = self._document_interrupted(document_id)
+        if interrupted:
+            return await self._abort_parse(document_id, written_ids, current)
 
         vector_indexed = 0
         try:
@@ -438,9 +526,60 @@ class KnowledgeManager:
 
         merged_metadata["chunk_count"] = len(items)
         merged_metadata["vector_indexed"] = int(vector_indexed)
-        return self.store.update_document_status(
+        updated = self.store.update_document_status(
             document_id, "parsed", None, merged_metadata
         )
+        if updated is None:
+            # 收尾时文档已不在（被删除）：回滚本次分块与向量，返回明确状态
+            return await self._abort_parse(document_id, written_ids, None)
+        return updated
+
+    def _document_interrupted(self, document_id: str) -> tuple[bool, dict | None]:
+        """复检文档是否已删除或状态被外部改写；返回 `(是否中断, 当前文档)`。"""
+        current = self.store.get_document(document_id)
+        if current is None:
+            return True, None
+        if str(current.get("parse_status") or "") != "parsing":
+            return True, current
+        return False, current
+
+    async def _abort_parse(
+        self, document_id: str, written_ids: Sequence[str], current: dict | None
+    ) -> dict | None:
+        """中止本次解析：回滚已写入分块与向量，返回明确状态（删除返回 None）。"""
+        rolled_back = await self._rollback_chunks(written_ids)
+        if current is None:
+            logger.warning(
+                f"知识文档在解析期间被删除，已回滚本次分块 (document_id={document_id}, "
+                f"回滚={rolled_back})"
+            )
+            return None
+        logger.warning(
+            f"知识文档状态在解析期间变为 '{current.get('parse_status')}'，停止写入并回滚 "
+            f"(document_id={document_id}, 回滚={rolled_back})"
+        )
+        return current
+
+    async def _rollback_chunks(self, item_ids: Sequence[str]) -> int:
+        """回滚本次解析已写入的分块（软删除 + 删除向量），返回回滚条目数。
+
+        只处理本次新建（非指纹去重命中）的分块，避免误删既有分块。
+        """
+        targets = [str(item_id) for item_id in item_ids or [] if item_id]
+        if not targets:
+            return 0
+        rolled_back = 0
+        for item_id in targets:
+            try:
+                if self.store.soft_delete_item(item_id):
+                    rolled_back += 1
+            except Exception as exc:
+                logger.warning(f"回滚知识分块失败 (item_id={item_id}): {exc}")
+        try:
+            await self.vector_index.delete(self.agent_id, targets)
+        except Exception as exc:
+            logger.warning(f"回滚知识分块向量失败: {exc}")
+        return rolled_back
 
     async def add_document(
         self,
@@ -540,7 +679,10 @@ class KnowledgeManager:
         tags: Sequence[str] | None = None,
         item_type: str | None = None,
     ) -> list[dict]:
-        """混合检索（向量 + FTS，RRF 融合；向量不可用时降级关键词）。"""
+        """混合检索（向量 + FTS，RRF 融合；向量不可用时降级关键词）。
+
+        `item_type` 在候选阶段即下推到向量与 FTS 检索，避免无关类型占满候选池。
+        """
         self._ensure_enabled()
         text = str(query or "").strip()
         if not text:
@@ -563,7 +705,11 @@ class KnowledgeManager:
         if vector_available:
             try:
                 vector_hits = await self.vector_index.search(
-                    self.agent_id, text, limit=candidates, tags=tag_list
+                    self.agent_id,
+                    text,
+                    limit=candidates,
+                    tags=tag_list,
+                    item_type=item_type,
                 )
             except Exception as exc:
                 logger.warning(f"知识库向量检索失败，降级关键词: {exc}")
@@ -575,7 +721,7 @@ class KnowledgeManager:
         if self.config.get("fts_enabled", True):
             try:
                 keyword_hits = self.store.keyword_search(
-                    text, limit=candidates, tags=tag_list
+                    text, limit=candidates, tags=tag_list, item_type=item_type
                 )
             except Exception as exc:
                 logger.warning(f"知识库关键词检索失败: {exc}")
@@ -783,12 +929,11 @@ class KnowledgeRegistry:
         self.config = load_knowledge_config(dict(config or {}))
         self.embedding_model = embedding_model
         workers = parse_max_workers or int(self.config.get("parse_max_workers", 2))
+        # 注：`parse_max_workers` 当前未生效——文档解析实际由 API 层的 BackgroundTasks +
+        # `asyncio.to_thread` 驱动，不经过注册表线程池。配置保留以免破坏配置契约。
         self.parse_max_workers = max(1, min(int(workers), 8))
         self._managers: dict[str, KnowledgeManager] = {}
         self._lock = threading.RLock()
-        self._executor = ThreadPoolExecutor(
-            max_workers=self.parse_max_workers, thread_name_prefix="knowledge-parse"
-        )
 
     def get_manager(self, agent_id: str = DEFAULT_AGENT_ID) -> KnowledgeManager:
         """获取（必要时创建）指定 agent 的管理器。"""
@@ -829,7 +974,7 @@ class KnowledgeRegistry:
         manager.close()
 
     def close_all(self, delete_collections: bool = False) -> None:
-        """关闭全部管理器并释放线程池（可重复调用）。"""
+        """关闭全部管理器（可重复调用）。"""
         with self._lock:
             managers = list(self._managers.items())
             self._managers.clear()
@@ -840,14 +985,6 @@ class KnowledgeRegistry:
                 except Exception as exc:
                     logger.warning(f"清理 agent 向量 collection 失败: {exc}")
             manager.close()
-        try:
-            self._executor.shutdown(wait=False, cancel_futures=True)
-        except TypeError:  # pragma: no cover - 兼容旧 Python
-            self._executor.shutdown(wait=False)
-
-    def submit_parse(self, fn: Any, *args: Any, **kwargs: Any) -> Future:
-        """把解析任务提交到 parse_max_workers 线程池。"""
-        return self._executor.submit(fn, *args, **kwargs)
 
 
 def _sha256_hex(payload: bytes) -> str:

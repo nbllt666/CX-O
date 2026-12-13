@@ -110,6 +110,22 @@ def _now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def _cleanup_separation_dir(path) -> None:
+    """删除分离中转目录（data/separation/<uid>/）。
+
+    仅当目标位于配置的 separation.separation_dir 之下才删除，避免误删
+    调用方/测试提供的其它目录（stub 桩产物目录）。
+    """
+    try:
+        root = Path(get_settings().separation.separation_dir).resolve()
+        target = Path(path).resolve()
+    except Exception:  # noqa: BLE001 - 路径解析失败不清理
+        return
+    if target == root or not target.is_relative_to(root):
+        return
+    shutil.rmtree(target, ignore_errors=True)
+
+
 def _normalize_params(params: dict) -> dict:
     """提交参数校验与规范化；非法即抛 ValueError（可读原因）。
 
@@ -278,6 +294,9 @@ async def _run_duet_pipeline(record: dict) -> None:
         )
         record["files"]["vocals"] = vocals_path.name
         record["files"]["accompaniment"] = accompaniment_path.name
+        # 分离源目录（data/separation/<uid>/）仅为中转：产物已复制进任务目录，
+        # 立即清理，避免每次翻唱残留数百 MB
+        await asyncio.to_thread(_cleanup_separation_dir, vocals_raw.parent)
         _end_stage(record, "separate")
 
         # 2. split：AudioSep 文本查询拆两路人声
@@ -293,6 +312,8 @@ async def _run_duet_pipeline(record: dict) -> None:
         )
         record["files"]["part_a"] = part_a_path.name
         record["files"]["part_b"] = part_b_path.name
+        # 同上：AudioSep 输出目录为临时中转，复制完成后删除
+        await asyncio.to_thread(_cleanup_separation_dir, part_a_raw.parent)
         _end_stage(record, "split")
 
         # 3. analyze：各路 F0 分析（拿到 part 基准 midi）+ transpose 决策

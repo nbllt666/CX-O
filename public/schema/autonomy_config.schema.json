@@ -31,6 +31,58 @@
       "user_online_sleep": {"type": "boolean", "default": true, "description": "用户在线时自动休眠/低优先级"},
       "leave_mode_authorize": {"type": "boolean", "default": true, "description": "离开模式直接授权电脑控制不拦截（人类裁决）"}
     }},
-    "store_path": {"type": "string", "default": "", "description": "状态/审计/日志存储目录（空则基于 __file__ 绝对路径解析到 server/autonomy/data/）"}
+    "store_path": {"type": "string", "default": "", "description": "状态/审计/日志存储目录（空则基于 __file__ 绝对路径解析到 server/autonomy/data/）"},
+    "motivation_v2": {
+      "type": "object",
+      "description": "动机 v2 子节（全部可选，整节缺省等价于全部默认：不产事件、不评价、不注入）。9 个共享键的取值域/默认值与 CX-S motivation_v2_config.schema.json 单一来源一致；needs_overrides 的键集取自 motivation_v2_ext.schema.json#/definitions/needDescriptor 的 need_id 八值枚举。本文件是 CX-O 侧展开副本（$ref 不可跨仓解析），数值只允许随源契约变更同批同步，不得在此另立默认值。",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["off", "observe", "shadow", "enabled"], "default": "shadow", "description": "配置原档位。CX-O 必须与 autonomy.enabled / auto_start 求交（fail-closed、只压不上抬）后把 effective_mode / mode_cause 传给 CX-S，不得以本键原文作为仲裁入参"},
+        "prompt_context_enabled": {"type": "boolean", "default": false, "description": "是否把动机上下文注入提示词"},
+        "tts_enabled": {"type": "boolean", "default": false, "description": "动机是否影响 TTS 表达"},
+        "steer_enabled": {"type": "boolean", "default": false, "description": "是否允许动机决定 steer 注入"},
+        "visual_influence_enabled": {"type": "boolean", "default": false, "description": "是否允许视觉证据影响动机"},
+        "cx_agent_mapping": {"type": "object", "description": "CX-O 字符串 agent_id 到 CX-S 已注册正整数 agent 的显式映射；空对象=禁止注入，不回落 1", "additionalProperties": {"type": "integer", "minimum": 1}, "default": {}},
+        "cx_s_base_url": {"type": "string", "default": "http://127.0.0.1:8082", "description": "CX-S 服务地址（故意不写 format:uri，允许显式空串）"},
+        "event_retention_days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 30, "description": "动机事件保留天数（越界在模型侧同样报错，不做静默 clamp）"},
+        "deletion_slo_target_s": {"type": "integer", "minimum": 60, "maximum": 60, "default": 60, "description": "在线对端可用时的删除目标 SLO（常量 60，不是可放宽的删除超时）"},
+        "needs_overrides": {
+          "type": "object",
+          "description": "按 need_id 覆盖 needs 目录参数；未出现的 need 沿用 needsCatalog 初值（本文件不写第二套默认值）",
+          "default": {},
+          "propertyNames": {"enum": ["curiosity", "social_need", "creative_drive", "fatigue", "belonging", "competence", "autonomy", "safety"]},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "description": "单个 need 的目录参数覆盖；全部可选且不设默认值，缺省=沿用目录初值",
+            "properties": {
+              "initial_value": {"type": "number", "minimum": 0, "maximum": 1},
+              "min_value": {"type": "number", "minimum": 0, "maximum": 1},
+              "max_value": {"type": "number", "minimum": 0, "maximum": 1},
+              "time_evolution_per_hour": {"type": "number", "minimum": -1, "maximum": 1},
+              "success_feedback_ratio": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+              "success_feedback_delta": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
+              "failure_feedback_delta": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
+              "manual_offset_max": {"type": "number", "minimum": 0, "maximum": 1},
+              "cooldown_s": {"type": "integer", "minimum": 0, "maximum": 3600},
+              "max_delta_per_min": {"type": "number", "minimum": 0, "maximum": 1},
+              "homeostasis_target": {"type": "number", "minimum": 0, "maximum": 1},
+              "homeostasis_rate_per_hour": {"type": "number", "minimum": 0, "maximum": 1}
+            }
+          }
+        },
+        "affect": {
+          "type": "object",
+          "description": "affect 事件与评价开关；整节缺省等价于两个开关均为 false（不产事件、不评价）",
+          "default": {},
+          "additionalProperties": false,
+          "properties": {
+            "event_emit_enabled": {"type": "boolean", "default": false, "description": "是否产出动机事件"},
+            "appraisal_enabled": {"type": "boolean", "default": false, "description": "是否对事件做评价"}
+          }
+        }
+      }
+    }
   }
 }

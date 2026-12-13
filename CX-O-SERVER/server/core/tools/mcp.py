@@ -124,6 +124,12 @@ class MCPManager:
         Returns:
             服务器信息字典
         """
+        # 幂等：同名服务器已存在时先完整清理旧实例（子进程 / http client / 已注册工具），
+        # 避免直接覆盖造成旧子进程与 _http_clients 泄漏、同名工具定义残留。
+        if name in self.servers:
+            logger.info(f"MCP服务器同名重复添加，先清理旧实例: {name}")
+            await self.remove_server(name)
+
         server = MCPServer(
             name=name,
             command=command,
@@ -312,8 +318,6 @@ class MCPManager:
                     server.process.kill()
                     await asyncio.to_thread(server.process.wait, timeout=3)
                     raise
-                # 停止后该 server 的工具已不可调用，同步注销注册表中的幽灵工具
-                self._unregister_server_tools(name)
                 server.status = "disconnected"
                 server.last_check = datetime.now().isoformat()
                 logger.info(f"MCP服务器已停止: {name}")
@@ -321,6 +325,10 @@ class MCPManager:
             except Exception as e:
                 logger.error(f"停止MCP服务器失败: {name}, {e}")
                 raise MCPError(f"停止MCP服务器失败: {e}")
+            finally:
+                # 无论进程是否存活、terminate 是否超时抛错，该 server 的工具都已不可调用，
+                # 必须注销注册表中的幽灵工具（原先只在成功分支注销，超时分支残留）。
+                self._unregister_server_tools(name)
 
         return False
 

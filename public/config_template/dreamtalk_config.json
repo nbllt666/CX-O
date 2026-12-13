@@ -101,6 +101,44 @@
       "minimum": 1,
       "default": 120,
       "description": "醒来摘要余韵最大字符数，默认 120。"
+    },
+    "chapters": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "章节拐点（T7b）。enabled=false（默认）时整篇梦只有一个章节、一个方向，且不注入判定/发布入口，行为与未接入章节拐点时完全一致。",
+      "default": {
+        "enabled": false,
+        "turns_per_chapter": 4,
+        "plot_markers": ["忽然", "突然", "猛然", "转身", "坠落", "醒来", "推开门"],
+        "emotion_threshold": 0.45
+      },
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "章节拐点总开关；false 时整篇一个章节（whole_session）。"
+        },
+        "turns_per_chapter": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 4,
+          "description": "每 N 个回合强制切一章。"
+        },
+        "plot_markers": {
+          "type": "array",
+          "items": {"type": "string"},
+          "default": ["忽然", "突然", "猛然", "转身", "坠落", "醒来", "推开门"],
+          "description": "剧情转折标记：上一回合文本命中任一标记即在下一回合开新章；空数组表示不按剧情转折切章。"
+        },
+        "emotion_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "default": 0.45,
+          "description": "情绪转折阈值（|Δvalence| + |Δarousal|，0~2），装配时映射为 ChapterRule.emotion_turn_threshold。"
+        }
+      }
     }
   }
 }

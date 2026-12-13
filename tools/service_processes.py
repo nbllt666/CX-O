@@ -137,6 +137,23 @@ def verified_process(record: dict, root: Path):
     return None
 
 
+def existing_process(record: dict):
+    """Return the process holding the record's PID, ignoring identity checks.
+
+    ``None`` means the PID no longer exists (or the process already exited), so the
+    record can be dropped safely. A process object means the PID is alive but
+    ownership still has to be confirmed by :func:`verified_process`.
+    """
+    pid = record.get("pid") if isinstance(record, dict) else None
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        process = psutil.Process(pid)
+        return process if process.is_running() else None
+    except psutil.Error:
+        return None
+
+
 def listeners(port: int) -> set[int]:
     """Check all local TCP listeners, including IPv6 and non-loopback binds."""
     return {c.pid for c in psutil.net_connections(kind="tcp")
@@ -229,16 +246,27 @@ def start_service(service: str, root: Path, timeout: float = 30) -> bool:
 
 
 def stop_services(root: Path) -> bool:
-    """Preserve failed stop records; discard exited/reused identities without killing them."""
+    """Stop only verified process trees; never discard a record that may still own one.
+
+    A record is dropped only when its PID is gone. A live PID that fails the identity
+    check keeps its record and is reported as an error, because the service may still
+    be running and a later stop must still be able to reach it.
+    """
     success = True
     with manifest_lock(root) as path:
         records = load_records(path, root)
         remaining = []
         for record in records:
+            label = (record.get("service") if isinstance(record, dict) else None) or "unknown"
             try:
                 process = verified_process(record, root)
                 if process is None:
-                    log("Skipping exited or changed process identity")
+                    if existing_process(record) is None:
+                        log(f"{label}: process no longer exists; stale record discarded")
+                    else:
+                        remaining.append(record)
+                        log(f"{label}: live PID does not match the recorded identity; "
+                            f"ownership unconfirmed, stop skipped and record retained", True)
                     continue
                 stop_tree(process)
                 log(f"{record['service']}: stopped owned process tree")

@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from typing import Any, Callable, Dict, Optional, Set
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 
 from server.core.logging_config import get_contextual_logger
 
@@ -52,6 +52,13 @@ class WebSocketConnection:
         """
         while True:
             raw = await self.websocket.receive()
+            if raw.get("type") == "websocket.disconnect":
+                # E5 修复：starlette 收到 websocket.disconnect 帧后已把 client_state 置为
+                # DISCONNECTED，再次 receive() 会抛 RuntimeError（Cannot call "receive" once
+                # a disconnect message has been received），此前 continue 后重入 receive()
+                # 正是该路径 → 端点 except WebSocketDisconnect 成死代码、正常断开被记 ERROR。
+                # 此处统一翻译为标准断连异常向上传播。
+                raise WebSocketDisconnect(code=raw.get("code", 1000))
             if "text" in raw:
                 payload = raw["text"]
                 is_binary = False
@@ -177,20 +184,35 @@ class WebSocketManager:
             client_id = str(uuid.uuid4())
 
         connection = WebSocketConnection(websocket, client_id, metadata)
-        # E6 修复: 统一 RLock；临界区内仅做 dict 写入，不含 await。
+        # E6 修复: 统一 RLock；临界区内仅做 dict 写入/快照，不含 await。
         with self._lock:
-            # R9-01 重连串扰防护：分配全局单调代际并登记，同 id 旧连接被
-            # 新连接覆盖（代际已推进，旧端点 disconnect 将被代际校验拦下）。
             old_connection = self.connections.get(client_id)
+            # 旧连接代际快照：供 _release_client_resources 做代际校验
+            old_generation = (
+                self._generations.get(client_id, old_connection.generation)
+                if old_connection is not None else None
+            )
+
+        if old_connection is not None:
+            # R9-01 重连串扰根治：同 client_id 重连时，旧端点 finally 因代际
+            # 不匹配会 return，从而跳过双流会话/ASR/打断模块清理——旧流水线
+            # 残留后会继续向同名新连接 send（串扰 + 双跑）。故必须在登记新
+            # 代际之前，先按旧代际释放该 client 的 per-client 资源；清理失败
+            # 仅记 warning，不阻断新连接建立。
+            await self._release_client_resources(client_id, old_generation)
+
+        with self._lock:
+            # 分配全局单调代际并登记，同 id 旧连接被新连接覆盖
+            # （代际已推进，旧端点 disconnect 将被代际校验拦下）。
             self._generation_seq += 1
             connection.generation = self._generation_seq
             self._generations[client_id] = connection.generation
             self.connections[client_id] = connection
 
         if old_connection is not None:
-            # 检测到同 client_id 旧连接：先 close 旧 socket（抑制异常），
-            # 防旧连接继续收发串扰；旧端点收帧循环随即断开，其 finally 携带
-            # 旧代际调用 disconnect 时会被代际校验拦下，不拆毁本新会话。
+            # 再 close 旧 socket（抑制异常），防旧连接继续收发串扰；旧端点收帧
+            # 循环随即断开，其 finally 携带旧代际调用 disconnect 时会被代际
+            # 校验拦下，不拆毁本新会话。
             logger.info(f"检测到同 client_id 旧连接，已关闭旧 socket 防串扰: {client_id}")
             try:
                 await old_connection.websocket.close(code=1000)
@@ -262,17 +284,43 @@ class WebSocketManager:
         except Exception as e:
             logger.debug(f"关闭底层 WebSocket 失败（可能已关闭）: {client_id}: {e}")
 
-        # 清理该客户端的双流式语音会话（根治孤儿 pipeline 泄漏：
-        # 不清理则 LLM+TTS 流水线持续运行占用资源并向空连接推流，
-        # 多轮累积致 TTS 服务并发排队、端到端延迟暴涨）
+        # 释放该 client 的 per-client 语音资源（双流会话 / VAD-AudioStream /
+        # ASR 流式会话 / 打断模块）。本调用内含代际二次校验：上面 close 的
+        # await 窗口内若同 id 已重连并建好新实例，释放会被拦下，不误删新实例。
+        await self._release_client_resources(client_id, effective_generation)
+
+    async def _release_client_resources(self, client_id: str, generation: Optional[int] = None):
+        """释放 client_id 的 per-client 语音资源（供 connect/disconnect 共用）。
+
+        代际判定：``self._generations[client_id]`` 是当前登记代际。调用方传入
+        自身所属连接的代际，仅当"该 client 当前未登记任何新代际"或"登记代际
+        与传入一致"时才真正释放——同 id 重连已建成新实例时（登记代际已推进），
+        旧连接的清理一律跳过，避免误删新实例的资源、拆毁新会话。
+        generation 为 None 表示调用方无代际上下文，等价于"无条件释放"。
+
+        释放内容（无锁、逐段失败隔离，失败仅记 warning 不抛出）：
+        1. 双流式语音会话（防孤儿 LLM+TTS 流水线继续向空/新连接推流）
+        2. per-client 音频处理器 + ASR 流式会话 + 打断模块
+        """
+        if not self._generation_is_current(client_id, generation):
+            return
+
+        # 1) 清理该客户端的双流式语音会话（根治孤儿 pipeline 泄漏：
+        #    不清理则 LLM+TTS 流水线持续运行占用资源并向空连接推流，
+        #    多轮累积致 TTS 服务并发排队、端到端延迟暴涨）
         try:
             from server.handlers.audio import cleanup_dual_stream_session
             await cleanup_dual_stream_session(client_id)
         except Exception as e:
             logger.warning(f"清理双流式会话失败 {client_id}: {e}")
 
-        # 释放该客户端的 per-client 语音实例（VAD/AudioStream / ASR 流式会话 /
-        # 打断模块），仅清理当前客户端，不影响其它客户端与默认单例。
+        # 上面 cleanup_dual_stream_session 含 await，期间可能已有同 id 重连完成
+        # 登记；释放 per-client 实例前再校验一次代际，缩小误删新实例的窗口。
+        if not self._generation_is_current(client_id, generation):
+            return
+
+        # 2) 释放该客户端的 per-client 语音实例（VAD/AudioStream / ASR 流式会话 /
+        #    打断模块），仅清理当前客户端，不影响其它客户端与默认单例。
         try:
             from server.services.vad_processor import release_audio_stream_processor
             from server.services.asr_interrupt import release_asr_interrupt_module
@@ -287,6 +335,20 @@ class WebSocketManager:
             release_agent_interrupt_module(client_id)
         except Exception as e:
             logger.warning(f"释放客户端音频实例失败 {client_id}: {e}")
+
+    def _generation_is_current(self, client_id: str, generation: Optional[int]) -> bool:
+        """代际未失效判定：generation 为 None 或无新代际登记时视为有效。"""
+        if generation is None:
+            return True
+        with self._lock:
+            current_generation = self._generations.get(client_id)
+        if current_generation is not None and current_generation != generation:
+            logger.info(
+                f"跳过过期资源释放（代际不匹配，不拆毁新会话）: {client_id}, "
+                f"gen={generation} != current={current_generation}"
+            )
+            return False
+        return True
 
     async def send_to_client(self, client_id: str, message: Dict[str, Any]):
         """发送消息给指定客户端

@@ -272,6 +272,7 @@ async def create_agent(request: AgentCreateRequest):
             "use_tools": request.use_tools,
             "memory_scene": request.memory_scene,
             "decay_model": request.decay_model,
+            "vision_enabled": request.vision_enabled,
             "is_default": False,
             "created_at": now,
             "updated_at": now,
@@ -468,6 +469,7 @@ def _cleanup_agent_memory_tables(agent_id: str) -> None:
     - DROP TABLE memories_{safe_agent_id}（如果存在）
     - DELETE FROM agent_memory_tables WHERE agent_id = ?
     - DELETE FROM rejected_content WHERE session_id LIKE 'agent-{agent_id}%'
+      （会话 id 约定为 f"agent-{agent_id}"，见 chat.py / chat_helpers.py）
     """
     try:
         from server.dependencies import _resolve_state
@@ -514,7 +516,7 @@ def _cleanup_agent_memory_tables(agent_id: str) -> None:
             # 3. 删除 rejected_content 中该 agent 的记录（通过 session_id 前缀匹配）
             cursor.execute(
                 "DELETE FROM rejected_content WHERE session_id LIKE ?",
-                (f"{agent_id}%",),
+                (f"agent-{agent_id}%",),
             )
             rejected_deleted = cursor.rowcount
             if rejected_deleted > 0:

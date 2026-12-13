@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from server.core.logging_config import get_contextual_logger
+from server.core.utils import run_io
 
 from .store import SessionStore
 
@@ -61,9 +62,14 @@ class SessionCleanupTask:
             await asyncio.sleep(self.cleanup_interval.total_seconds())
 
     async def _perform_cleanup(self):
-        """执行清理"""
+        """执行清理。
+
+        store 层清理接口均为同步 sqlite 实现（全表谓词扫描 + 批量删除），
+        必须在有界 IO 线程池中执行：直接在事件循环里同步调用，数千过期行时
+        会阻塞整个循环数秒，拖住在途 WS/HTTP 请求。
+        """
         # 清理过期会话
-        expired_count = self.session_store.cleanup_expired_sessions()
+        expired_count = await run_io(self.session_store.cleanup_expired_sessions)
 
         # 清理长期未访问的会话
         old_count = await self._cleanup_old_sessions()
@@ -83,7 +89,9 @@ class SessionCleanupTask:
         """
         cutoff_date = datetime.now() - self.max_session_age
 
-        count = self.session_store.delete_sessions_last_accessed_before(cutoff_date)
+        count = await run_io(
+            self.session_store.delete_sessions_last_accessed_before, cutoff_date
+        )
 
         if count > 0:
             logger.info(f"已清理 {count} 个长期未访问的会话")

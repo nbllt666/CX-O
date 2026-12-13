@@ -1,0 +1,46 @@
+{
+  "scenario": "payload.observation_visual",
+  "input": {
+    "event": {
+      "schema_version": 1,
+      "event_id": "evt-obs-visual-1",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-3",
+      "generation_round": 1,
+      "seq": 13,
+      "ts": "2026-12-12T12:00:03Z",
+      "type": "observation.visual",
+      "privacy_class": "local_metadata",
+      "causation_id": null,
+      "evidence_refs": [{ "kind": "request", "ref": "req-3", "sha256": null }],
+      "state_version": 16,
+      "payload": {
+        "visual_evidence": {
+          "visual_status": "uncalibrated",
+          "vision_handle": "vh-obs-visual-1",
+          "content_sha256": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+          "calibration_registry_version": "fixture:vision-calib-draft-v1",
+          "fixture": true
+        },
+        "mode": "observe",
+        "fusion_delta": 0
+      }
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "state_version_advanced_to": 16,
+    "payload_definition": "observationVisualPayload（ext）",
+    "event_payload_union_accepts": true,
+    "visual_status": "uncalibrated",
+    "fusion_delta": 0,
+    "fusion_delta_forced_zero_by_uncalibrated": true,
+    "visual_evidence_required_and_sole_source": true,
+    "visual_metadata_only_no_frames": true,
+    "calibration_passed_not_self_asserted": true,
+    "fixture_placeholder": true
+  }
+}

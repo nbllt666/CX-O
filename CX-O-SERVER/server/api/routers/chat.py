@@ -70,21 +70,38 @@ SUMMARY_AGENT_HIDDEN_SYSTEM_PROMPT = """<role>
 
 # 统一提示词组装入口（单一真相源，见 server/prompt_builder.py）
 from server.prompt_builder import build_messages, load_history_snapshot
-from server.core.chat.stream import ChatStreamState, generate_chat_stream
+from server.core.chat.stream import (
+    ChatStreamState,
+    SteerContext,
+    create_steer_context,
+    generate_chat_stream,
+    steer_request_fields,
+)
 from server.core.llm.client import LLMError, raise_for_llm_error
 
 
-async def _generate_chat_events(llm, messages, agent_config, tools, session_id, context_mgr, agent_id=None):
-    """将共享聊天管线转换为现有 HTTP SSE 事件，失败后不发送 done。"""
+async def _generate_chat_events(
+    llm, messages, agent_config, tools, session_id, context_mgr, agent_id=None,
+    inject_motivation: bool = True, steer_ctx: Optional[SteerContext] = None,
+):
+    """将共享聊天管线转换为现有 HTTP SSE 事件，失败后不发送 done。
+
+    Args:
+        inject_motivation: 是否启用动机 v2 注入。默认 True；summary-agent /
+            memory-agent 等非角色 LLM 请求显式传 False（排除是可审计的代码事实，
+            不依赖"恰好没走那条路"）。
+        steer_ctx: 动机 v2 轮次上下文；``inject_motivation=False`` 时一律忽略。
+    """
     def encode(event):
         return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
+    effective_steer_ctx = steer_ctx if inject_motivation else None
     yield encode({"type": "session", "session_id": session_id})
     state = ChatStreamState()
     try:
         async for event in generate_chat_stream(
             llm, messages, agent_config, tools=tools, session_id=session_id,
-            state=state, emit_events=True,
+            state=state, emit_events=True, steer_ctx=effective_steer_ctx,
         ):
             if event.get("type") == "error":
                 yield encode({"type": "error", "message": "流式聊天处理失败，请稍后重试"})
@@ -174,6 +191,12 @@ async def chat(request: Request):
             agent_config, memory_mgr, chat_req.message, session_id
         )
 
+        # 动机 v2（E01）：生成前取一次仲裁结果；shadow/observe/off 时为零注入
+        steer_ctx = create_steer_context(
+            agent_id=chat_req.agent_id, session_id=session_id, entry="E01"
+        )
+        await steer_ctx.prepare()
+
         messages = build_messages(
             agent_config=agent_config,
             context_mgr=context_mgr,
@@ -182,12 +205,17 @@ async def chat(request: Request):
             memory_context=memory_context,
             images=chat_req.images,
             history=history,
+            motivation_context=steer_ctx.prompt_state,
         )
 
         # 获取工具（收敛到 chat_helpers.get_tools_for_agent 单一真相源，与流式/WebSocket/ACP 一致）
         tools = get_tools_for_agent()
 
-        response = await llm.chat(messages=messages, stream=False, tools=tools)
+        steer = await steer_ctx.round(1)
+        response = await llm.chat(
+            messages=messages, stream=False, tools=tools,
+            **steer_request_fields(llm, steer),
+        )
         raise_for_llm_error(response)
 
         final_response = response.content
@@ -196,7 +224,12 @@ async def chat(request: Request):
 
             await execute_tool_calls_async(response.tool_calls, messages)
 
-            response = await llm.chat(messages=messages, stream=False)
+            # 动机 v2：工具结果先推进 state_version，再为第 2 轮申请新 steer
+            await steer_ctx.on_tool_results(response.tool_calls)
+            steer = await steer_ctx.round(2)
+            response = await llm.chat(
+                messages=messages, stream=False, **steer_request_fields(llm, steer)
+            )
             raise_for_llm_error(response)
             final_response = response.content
 
@@ -267,6 +300,11 @@ async def chat_stream(request: ChatRequest):
         )
 
         # 6. 构建消息列表
+        # 动机 v2（E02）：生成前取一次仲裁结果；shadow/observe/off 时为零注入
+        steer_ctx = create_steer_context(
+            agent_id=request.agent_id, session_id=session_id, entry="E02"
+        )
+        await steer_ctx.prepare()
         messages = build_messages(
             agent_config=agent_config,
             context_mgr=context_mgr,
@@ -275,6 +313,7 @@ async def chat_stream(request: ChatRequest):
             memory_context=memory_context,
             images=request.images,
             history=history,
+            motivation_context=steer_ctx.prompt_state,
         )
 
         # 7. 获取工具（只过滤 summary 类别，收敛到 chat_helpers.get_tools_for_agent 单一真相源）
@@ -286,7 +325,8 @@ async def chat_stream(request: ChatRequest):
 
         async def generate_stream():
             async for event in _generate_chat_events(
-                llm, messages, agent_config, tools, session_id, context_mgr, agent_id=request.agent_id,
+                llm, messages, agent_config, tools, session_id, context_mgr,
+                agent_id=request.agent_id, steer_ctx=steer_ctx,
             ):
                 yield event
 
@@ -420,8 +460,11 @@ async def memory_agent_chat_stream(request: MemoryAgentChatRequest):
         )
 
         async def generate_stream():
+            # 动机 v2 显式排除（X2/E25）：memory-agent 产物是机器内部消费的记忆条目，
+            # 不构成用户可见的角色表达 → inject_motivation=False 留下可审计事实
             async for event in _generate_chat_events(
-                llm, messages, {"temperature": 0.3, **agent_config}, tools, session_id, context_mgr,
+                llm, messages, {"temperature": 0.3, **agent_config}, tools, session_id,
+                context_mgr, inject_motivation=False,
             ):
                 yield event
 
@@ -565,8 +608,10 @@ async def summary_agent_stream_chat(request: SummaryAgentChatRequest):
         )
 
         async def generate_stream():
+            # 动机 v2 显式排除（X1/E26）：摘要/日记产物是机器内部消费，不是角色表达
             async for event in _generate_chat_events(
                 llm, messages, agent_config, tools, session_id, context_mgr,
+                inject_motivation=False,
             ):
                 yield event
 

@@ -10,6 +10,10 @@ ModelRouter：LLM、存储、记忆源、随机源、时钟与事件出口全部
 - ``dream.session_started``：会话创建后推送一次
 - ``dream.turn_added``：每个新增回合推送一次（加载旧回合数做差）
 - ``dream.session_completed``：会话结束（含醒来、无梦、达到最大轮数）推送一次
+
+章节拐点（T7b）：每章开始时经注入判定取一次方向/强度并绑定，章内复用，切章失败回退
+上一章或 ``null``，章节记录可由 ``list_chapters()`` 读取；绑定只经注入的 T12 发布入口
+对外生效，不改变 Dream 内容生成逻辑。
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ import inspect
 import logging
 import random
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .adapters.events import NullEventSink
 from .core.dialogue import DialogueConfig, DreamDialogue
@@ -71,6 +75,9 @@ class DreamTalkService:
         dialogue_config: 编排参数；缺省使用 ``DialogueConfig()``
         mode_weights: 自动模式基础权重；缺省使用 ``ModeWeights()``
         enabled: 服务开关，仅影响 ``get_status()`` 的状态口径
+        chapter_rule: 章节拐点规则（``ChapterRule`` 或等价配置映射）；缺省按默认规则
+        chapter_decider: 章节判定 callable（``payload -> Mapping``），等价于 CX-S 判定注入点
+        chapter_injector: 章节绑定发布 callable（接收章节记录字典，即既有 T12 注入入口）
     """
 
     def __init__(
@@ -86,6 +93,9 @@ class DreamTalkService:
         dialogue_config: Optional[DialogueConfig] = None,
         mode_weights: Optional[ModeWeights] = None,
         enabled: bool = True,
+        chapter_rule: Optional[Any] = None,
+        chapter_decider: Optional[Callable[[Dict[str, Any]], Any]] = None,
+        chapter_injector: Optional[Callable[[Dict[str, Any]], Any]] = None,
     ):
         self._dreamer = dreamer
         self._director = director
@@ -98,6 +108,10 @@ class DreamTalkService:
         self._enabled = bool(enabled)
         self._sessions_started = 0
         self._locks: Dict[str, asyncio.Lock] = {}
+        self._chapter_decider = chapter_decider
+        self._chapter_injector = chapter_injector
+        self._chapter_binder = _build_chapter_binder(chapter_rule)
+        self._chapter_records: Dict[str, List[Dict[str, Any]]] = {}
         # 事件由门面统一推送（会话/回合/结束各一次），编排器不再重复推送
         self._dialogue = DreamDialogue(
             dreamer=dreamer,
@@ -150,6 +164,10 @@ class DreamTalkService:
         )
         view = await self._dialogue.start(material, chosen, reason, agent_id=agent)
         self._sessions_started += 1
+        # 首章绑定：会话建立后按章节规则取一次方向/强度（章内后续回合复用）；
+        # 无梦或首轮即结束的会话不产生章节记录（后续没有生成轮可绑定）。
+        if view.turns and view.session.status != STATUS_ENDED:
+            self._bind_chapter(view.session.id, view.turns)
         await self._emit(
             "dream.session_started",
             {
@@ -198,6 +216,7 @@ class DreamTalkService:
         lock = self._lock_for(session_id)
         async with lock:
             view = await self._dialogue.wake(session_id)
+            self._close_chapters(session_id, view.turns)
             await self._emit_completed(view.session)
             return view
 
@@ -209,6 +228,19 @@ class DreamTalkService:
             SessionNotFound: 会话不存在（404）
         """
         return await self._dialogue.get_session(session_id)
+
+    def list_chapters(self, session_id: str) -> List[Dict[str, Any]]:
+        """读取本场梦境的章节绑定记录（``chapter_id/direction/intensity/knob/intent_id``）。
+
+        记录按章节顺序返回；章节注入不可用时返回空列表，不影响梦境推进。
+        """
+        binder = self._chapter_binder
+        if binder is not None:
+            try:
+                return binder.bindings(session_id)
+            except Exception as exc:  # noqa: BLE001 - 读取失败按空记录降级
+                logger.debug("动机 v2 Dream 章节记录读取降级: %s", exc)
+        return [dict(item) for item in self._chapter_records.get(str(session_id or "dreamtalk"), [])]
 
     async def list_sessions(
         self,
@@ -266,15 +298,97 @@ class DreamTalkService:
         """串行化推进同一会话，并按「旧回合数做差」推送新增回合事件。"""
         lock = self._lock_for(session_id)
         async with lock:
+            # T12 接入点：插话与续梦共用本入口，两种语义各入库一次（失败静默）。
+            # 放在门面而非 core：core 层纯度测试禁止反向依赖 server.* 模块。
+            self._record_affect_turn(session_id, content or "")
             previous = await self._store_call(self._store.get_turns, session_id)
+            # T7b：开新章则判定一次并绑定本章方向/强度，章内复用（判定失败不阻断生成）
+            self._bind_chapter(session_id, previous)
             if advance:
                 view = await self._dialogue.advance(session_id)
             else:
                 view = await self._dialogue.interject(session_id, content or "")
             await self._emit_turns(session_id, view.turns[len(previous) :])
             if view.session.status == STATUS_ENDED:
+                self._close_chapters(session_id, view.turns)
                 await self._emit_completed(view.session)
             return view
+
+    def _record_affect_turn(self, session_id: str, content: str) -> None:
+        """T12 接入点：DreamTalk 用户回合单点入库（插话与续梦均记一次，失败静默）。
+
+        续梦（``content`` 为空）不产生 ``awakened`` 回合，但同样是一轮用户可见的梦内
+        推进，故以固定占位文本入库，避免"续梦无事件"；通道不可用不影响梦境生成，
+        也不影响 ``dream.turn_added`` 等既有事件。
+        """
+        try:
+            from server.services.emotion_instruction_service import record_affect_event
+
+            record_affect_event(
+                "dreamtalk_turn",
+                agent_id="dreamtalk",
+                session_id=str(session_id or "dreamtalk"),
+                text=(content or "").strip() or "继续做梦",
+            )
+        except Exception as e:  # noqa: BLE001 - 动机通道绝不阻断梦境链路
+            logger.debug("动机 v2 DreamTalk 事件入库降级: %s", e)
+
+    # ---------------------------------------------------------------- 章节拐点（T7b）
+    def _bind_chapter(self, session_id: str, turns: List[Turn]) -> None:
+        """T7b：每章开始时判定并绑定方向/强度，章内复用，失败不阻断梦境生成。
+
+        判定 callable 由构造注入（= CX-S 判定的接入点）；判定缺失、返回非法或抛异常时
+        绑定器回退上一章或 ``null``。章节记录按会话追加，仅**新章**经注入的发布入口
+        （既有 T12 协议）对外发布；不改 Dream 内容生成逻辑。
+        """
+        binder = self._chapter_binder
+        if binder is None:
+            return
+        key = str(session_id or "dreamtalk")
+        try:
+            binding = binder.bind(
+                key,
+                turns,
+                decider=self._chapter_decider,
+                context={"agent_id": "dreamtalk", "session_id": key},
+            )
+        except Exception as exc:  # noqa: BLE001 - 章节绑定失败不得影响梦境
+            logger.debug("动机 v2 Dream 章节绑定降级: %s", exc)
+            return
+        if binding is None:
+            return
+        records = self._chapter_records.setdefault(key, [])
+        if records and records[-1].get("chapter_id") == binding.chapter_id:
+            return
+        record = binding.to_dict()
+        record["session_id"] = key
+        records.append(record)
+        self._publish_chapter(record)
+
+    def _publish_chapter(self, record: Dict[str, Any]) -> None:
+        """把章节绑定交给注入的发布入口（既有 T12 协议）；失败只降级。"""
+        if self._chapter_injector is None:
+            return
+        try:
+            self._chapter_injector(dict(record))
+        except Exception as exc:  # noqa: BLE001 - 注入通道绝不阻断梦境链路
+            logger.debug("动机 v2 Dream 章节注入降级: %s", exc)
+
+    def _close_chapters(self, session_id: str, turns: List[Turn]) -> None:
+        """梦境结束时回填末章 ``end_turn``（含已发布记录）。"""
+        binder = self._chapter_binder
+        if binder is None or not turns:
+            return
+        key = str(session_id or "dreamtalk")
+        end_turn = len(turns) - 1
+        try:
+            binder.close(key, end_turn)
+        except Exception as exc:  # noqa: BLE001 - 收尾失败不影响醒来摘要
+            logger.debug("动机 v2 Dream 章节收尾降级: %s", exc)
+            return
+        records = self._chapter_records.get(key)
+        if records:
+            records[-1]["end_turn"] = end_turn
 
     def _lock_for(self, session_id: str) -> asyncio.Lock:
         """取会话级推进锁，保证同一会话的插话 / 醒来不交叉。"""
@@ -350,3 +464,15 @@ def _clean_text(value: Any) -> str:
     if value is None:
         return ""
     return str(value).strip()
+
+
+def _build_chapter_binder(rule: Optional[Any]) -> Optional[Any]:
+    """构造章节绑定器；导入或构造失败返回 ``None``（章节注入整体降级，梦境照常推进）。"""
+    try:
+        from server.autonomy.core.affect.dream_chapters import ChapterBinder, ChapterRule
+
+        active = rule if isinstance(rule, ChapterRule) else ChapterRule.from_mapping(rule)
+        return ChapterBinder(active)
+    except Exception as exc:  # noqa: BLE001 - 章节规则不可用不得影响梦境
+        logger.debug("动机 v2 Dream 章节规则不可用: %s", exc)
+        return None

@@ -1,0 +1,60 @@
+{
+  "scenario": "a10.tampered",
+  "is_real_artifact": false,
+  "artifact_note": "占位夹具：不来自任何真实 A10 运行。用途仅是让 join 时的 /steer/units/0/{layer,alpha_abs,write_weight} 与报告不一致，以触发 candidate_hash_mismatch；report_sha256 为占位值，不得据此认定生产 A10 已通过或真实报告已被篡改。",
+  "input": {
+    "candidate_execution_fixture": "fixtures/golden/candidate_execution.q36_minimal.json",
+    "report": {
+      "a10_attestation_id": "a10-q36-1",
+      "report_sha256": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "candidate_execution_hash": "40b7d0f4b32b043b657a19ea1b049dc4807b2638d805f614436610206de6b919",
+      "verdict": "pass",
+      "a10_status": "passed",
+      "coverage": {
+        "mode": "exact",
+        "spec_count": 1,
+        "probe_count": 8
+      },
+      "model_tag": "test-model",
+      "engine": "test",
+      "dir_registry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "calib_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "a10_probe_set_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "evaluation_set_version": "test",
+      "attested_at": "2026-12-12T12:00:01Z"
+    },
+    "actual_execution_changes": [
+      {"pointer": "/steer/units/0/layer", "report_value": 31, "join_value": 30},
+      {"pointer": "/steer/units/0/alpha_abs", "report_value": 0.25, "join_value": 0.5},
+      {"pointer": "/steer/units/0/write_weight/0", "report_value": 1.0, "join_value": 0.5}
+    ],
+    "binding": {
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "steer_request_id": 1001,
+      "state_version": 7,
+      "intent_id": "intent-1",
+      "intent_version": 1,
+      "engine_slot": 0,
+      "binding_id": "binding-1",
+      "candidate_execution_hash": "40b7d0f4b32b043b657a19ea1b049dc4807b2638d805f614436610206de6b919",
+      "a10_attestation_id": "a10-q36-1",
+      "expires_at": "2026-12-12T12:00:05Z",
+      "status": "prepared"
+    }
+  },
+  "expected": {
+    "allowed_join": false,
+    "error_code": "candidate_hash_mismatch",
+    "http_status": 409,
+    "retry": "after_repair",
+    "report_unchanged": true,
+    "hash_recomputed_matches_report": false,
+    "join_hash_equals_report_hash": false,
+    "join_hash_equals_candidate_execution_hash": false,
+    "binding_status_after": "rejected",
+    "requires_recompile_and_new_a10": true
+  }
+}

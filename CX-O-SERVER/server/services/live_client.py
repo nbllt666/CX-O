@@ -361,6 +361,8 @@ class LiveClientHandler:
         if not filter_result.allowed:
             logger.debug("Danmaku filtered: %s", filter_result.reason)
             return
+        # T12 接入点：放行弹幕作为观测事件入库（只记事件，不注入表达；失败静默）
+        self._record_live_affect("live_danmaku", content)
         # 弹幕反馈：过滤放行后喂给隐式反馈追踪器（fire-and-forget，不阻断主路径）
         await self._safe_feedback_danmaku(content, user_id)
 
@@ -427,6 +429,27 @@ class LiveClientHandler:
         _feedback_tasks.add(task)
         task.add_done_callback(_on_feedback_done)
 
+    def _record_live_affect(self, channel: str, text: str) -> None:
+        """T12 接入点：直播观测事件单点入库（失败静默，不影响直播主流程）。
+
+        只记事件、不注入表达：弹幕（E35 排除注入）与文本帧（E19-A）都只作为
+        观测源参与状态推进；动机通道不可用时异常被吞掉。
+        """
+        body = (text or "").strip()
+        if not body:
+            return
+        try:
+            from server.services.emotion_instruction_service import record_affect_event
+
+            record_affect_event(
+                channel,
+                agent_id=self.client_config.get("agent_id") or _LIVE_REPLY_AGENT_ID,
+                session_id=self._session_id or self.client_id,
+                text=body,
+            )
+        except Exception as e:  # noqa: BLE001 - 动机通道绝不阻断直播
+            logger.debug("动机 v2 直播事件入库降级: %s", e)
+
     def record_ai_response(self, text: str, prompt: str = "", ts: Optional[float] = None) -> None:
         """记录一轮 AI 回复，供后续弹幕窗口判定隐性反馈（增量接入点）。"""
         import time as _time
@@ -492,6 +515,8 @@ class LiveClientHandler:
     async def _handle_text(self, websocket, message: dict):
         data = message.get("data", {})
         text = data.get("text", "")
+        # T12 接入点：直播文本帧（E19-A 入口）作为观测事件入库（失败静默）
+        self._record_live_affect("live_text", text)
         # 内存历史管理器直接取快照；不向 SQLite 版本的历史读取接口传递此实例。
         history = [dict(item) for item in self.context_manager.get_context(self._session_id)] if self._session_id else []
 

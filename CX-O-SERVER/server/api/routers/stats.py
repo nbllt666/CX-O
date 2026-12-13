@@ -52,9 +52,12 @@ def _collect_system_stats(memory_mgr) -> dict:
         except Exception:
             total_sessions = 0
 
+        # agent 总数取自 agent 存储（data/agents.json 统一入口），而非已建记忆表数——
+        # 后者只统计聊过天的 agent，未聊过的 agent 与 default 不计入，会系统性偏低。
         try:
-            cursor.execute("SELECT COUNT(*) FROM agent_memory_tables")
-            total_agents = cursor.fetchone()[0]
+            from server.core import agent_store
+
+            total_agents = len(agent_store.load_agents())
         except Exception:
             total_agents = 0
 

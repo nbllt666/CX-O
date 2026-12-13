@@ -198,8 +198,11 @@ async def search_nodes(
 async def batch_create_nodes(requests: List[NodeCreateRequest], agent_id: str = Query("default")):
     """批量创建节点"""
     graph = _resolve_graph_database(agent_id)
+    # 节点归属统一取 Query 的 agent_id：NodeCreate.agent_id 默认值为 "default"，
+    # 若透传 r.agent_id 会恒覆盖 Query 值（batch_create 用 `node_data.agent_id or agent_id`），
+    # 导致非 default agent 的批量节点写入错误分区、查询不到。
     nodes_data = [
-        NodeCreate(type=r.type, properties=r.properties, text_content=r.text_content, agent_id=r.agent_id)
+        NodeCreate(type=r.type, properties=r.properties, text_content=r.text_content, agent_id=agent_id)
         for r in requests
     ]
     nodes = await run_io(graph.nodes.batch_create, nodes_data)

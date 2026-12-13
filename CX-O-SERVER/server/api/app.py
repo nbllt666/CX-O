@@ -51,6 +51,7 @@ from server.api.routers import (
     cluster,
     vision,
     meeting,
+    motivation,
     voiceprint,
 )
 from server.config import get_settings
@@ -115,6 +116,8 @@ def register_api_routes(app: FastAPI):
     app.include_router(cxfc.router)
     # CX-O-Autonomy 自主系统 REST 端点（前端 Agent 生活控制页依赖），仅挂 /api 前缀
     app.include_router(autonomy.router, prefix="/api")
+    # T13a 动机/情绪界面与隐私端点（/api/autonomy/affect/* + /api/autonomy/privacy/*）
+    app.include_router(motivation.router, prefix="/api")
     # CX-O-Dream 梦境引擎 REST 端点（前端 DreamPage 管理页依赖），仅挂 /api 前缀
     app.include_router(dream.router, prefix="/api")
     # DreamTalk 会话式梦境 REST 端点（前端 DreamPage 梦境对话依赖），仅挂 /api 前缀

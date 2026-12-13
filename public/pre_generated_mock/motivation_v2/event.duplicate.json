@@ -1,0 +1,49 @@
+{
+  "scenario": "event.duplicate",
+  "input": {
+    "agent_mapping": {"agent-default": 1},
+    "state_version_before": 6,
+    "events": [
+      {
+        "schema_version": 1,
+        "event_id": "evt-dup-1",
+        "cxo_agent_id": "agent-default",
+        "session_id": "session-1",
+        "turn_id": "turn-1",
+        "generation_round": 1,
+        "seq": 5,
+        "ts": "2026-12-12T12:00:00Z",
+        "type": "observation.text",
+        "privacy_class": "sensitive_content",
+        "causation_id": null,
+        "evidence_refs": [],
+        "state_version": 7,
+        "payload": {"text": "同一 event_id 的第一次投递"}
+      },
+      {
+        "schema_version": 1,
+        "event_id": "evt-dup-1",
+        "cxo_agent_id": "agent-default",
+        "session_id": "session-1",
+        "turn_id": "turn-1",
+        "generation_round": 1,
+        "seq": 5,
+        "ts": "2026-12-12T12:00:00Z",
+        "type": "observation.text",
+        "privacy_class": "sensitive_content",
+        "causation_id": null,
+        "evidence_refs": [],
+        "state_version": 7,
+        "payload": {"text": "同一 event_id 的第一次投递"}
+      }
+    ]
+  },
+  "expected": {
+    "duplicate_ignored": true,
+    "events_persisted": 1,
+    "state_version_after": 7,
+    "duplicate_state_delta": 0,
+    "error_code": null,
+    "http_status": 200
+  }
+}

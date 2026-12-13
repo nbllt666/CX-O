@@ -1,3 +1,22 @@
+# current-note — implement-motivation-affect-engine（2026-12-13 台账刷新）
+
+| 字段 | 内容 |
+|---|---|
+| 做到哪了 | CX-O 侧动机 v2 代码已落盘：`CX-O-SERVER/server/autonomy/core/affect/`（events/episode/evaluator/jev_client/questions/reducer/state_store/policy/client/calibration/visual_fusion/models/**deletion**）、`server/api/routers/motivation.py`、`APP-Frontend/src/pages/management/AutonomyPage.tsx` + `api/clients/autonomy.ts` + `types.ts` + i18n，public 契约 38 文件已落（`public/schema/motivation_v2*.json`、`interface_stub/cxo_motivation_v2.pyi`、`pre_generated_mock/motivation_v2/`）。状态：T3/T5/T6/T8/T10a/T11/T12/T13a/T14 **代码+单测已落**（in_progress，缺口见下）；**T13b 删除 UI completed**（31 用例、tsc 0 error）；**T15 删除聚合 in_progress**（`tests/test_affect_deletion.py` 38 passed、聚合中位 6.2 ms，未联调真实 HTTP）；T16 未开始。读数（**2026-12-13 时点**）：`CX-O-SERVER` 全量 **6135 passed / 0 failed**（2026-12-12 为 6125/0、279.77 s；**差值来自后续分支新增用例**）；autonomy/config 契约子集 **144 passed**；根目录 `pytest` = **41 collection error / 0 用例**（既有结构问题）；前端 s0402 闸门 **PASSED**（106 文件/929 用例、tsc 0 error、Playwright 6 例、Mock M1–M13/B1–B11）。 |
+| 为什么 | 将 v1 四维动机升级为 AI 自身类人需要/情绪机制，接入多模态 JEV 判定与 CX-S 35B STEER；动机派生情绪方向，默认 shadow，双仓同步。 |
+| 未闭合项 | ① **T15 未联调真实 HTTP**（同进程/替身；38 passed 与 6.2 ms 不作为双仓 60 s SLO 证据），宕机/超时/部分失败重试序列与 401/403 真机未验；② **B5–B12 专属 E2E 未编写**（需在线后端 8000），T13b 增补的 13 例未进最后一次闸门日志（22:13 只跑 18 例）；③ 真实 CX-O provider→CX-S 带图请求未成功（GPU0 显存被占，AC-15 未闭合），PROV-E 仅 E01/E02/E06–E10 逐入口参数化，E14/E15 语音仅断言不注入 prompt、无 steer 出站断言；④ 六项 rubric 未评分（TR-5.3/6.3/10.4/10a.4/13.3/14.2）；⑤ AC-3 载体字段 `control`/`target_relevance` 待补；⑥ 真实 ASR/TTS 联调未做（通道测试为替身）；⑦ 仓库根目录 pytest 无法作为基线（41 错误），是否加 `testpaths` 待主线程裁决；⑧ **ASK-18～24 七条待人类裁决**（AC-3 提案 A1/A2/A4/A5/A8、M1 `$id` 分仓口径、test_samples 集合口径）；⑨ F-01/02/03/04/07/08 已由修复分支处理但**待复验**。 |
+| 接续入口 | 先读 CX-S `.trae/specs/implement-motivation-affect-engine/tasks.md` §4/§5（状态 + F-01～F-13 处置）、`checklist.md` §E/§F 与 `data/reports/motivation_v2/full_regression_20261212.md`；CX-O 侧接续顺序：**T15 双仓真实 HTTP 联调与重试序列** → B5–B12 E2E 与 T13b 13 例复跑 → 配合 CX-S T11 真实图像闭环 → T16。 |
+| 人类裁决记录 | ASK-01～17 摘要见 CX-S checklist §E；关键：双轨判定头、视觉先校准、decode 前注入、视觉一次编码、mode 求交 fail-closed、外围入口全纳入但非角色 LLM 排除、契约冻结批准、离线 Pointer 头本轮训练。**新增待裁决 7 条：ASK-18～22（AC-3 提案 A1/A2/A4/A5/A8）、ASK-23（M1 `$id` 分仓口径）、ASK-24（test_samples 集合口径），均未获答复。** |
+| 请示追踪 | **悬空请示 8 条**：ASK-18～24 七条"待裁决"（原文待主线程从 CX-S GN-004 阶段审查 `ec42137d` 补录）+ T9a"授权修改 CX-S `vendor/strata`"待请示（未提交）。已闭合：HUMAN-CONTRACT-FREEZE（2026-12-12）、HUMAN-HEAD-FREEZE；**HUMAN-DELIVERY 未闭合**。 |
+| 审查状态 | 计划审查 R1～R5（R5 警示放行）；契约审查 R6 `6aa364c8` / R7 `ee36bbb7` 警示放行、无 SOFT_BLOCK；**GN-004 阶段审查 `ec42137d` 已完成**，F-01～F-13 处置见 CX-S `tasks.md` §5（F-05/06/09/10/11/12/13 已登记或已执行；F-01/02/03/04/07/08 待复验；报告正文未落盘，`review.md` 未创建）。CX-O 交付 Review 未开始。 |
+
+三段交接：
+1. **工程过程** = 规划与双仓同步文档 → 契约冻结与 public 落盘 → affect 核心模块与 API/前端并行实现 → 2026-12-12 两仓全量回归 → 2026-12-13 GN-004 阶段审查 `ec42137d` 与台账刷新（T13b completed、T15 in_progress、T17 新登记、读数刷新）。
+2. **交接状态** = T3/T5/T6/T8/T10a/T11/T12/T13a/T14 代码+单测已落盘（in_progress，缺口见上）；T13b **已闭合**（31 用例、tsc 0 error）；T15 **未闭合**（38 passed，未联调 HTTP）；T16 未开始；checklist 勾选 A 12/12、B 0/6、C 8/18、D 3/9 = 23/45。
+3. **最终结果** = 读数（2026-12-13 时点）`CX-O-SERVER` **6135 passed / 0 failed**（2026-12-12 为 6125/0；差值来自后续分支新增用例）、autonomy/config 子集 144 passed、前端闸门 PASSED；**不得**据此声称双仓删除 HTTP 闭环、B5–B12 E2E 覆盖、真实全入口闭环已完成。
+
+---
+
 # current-note — enhance-emotion-tts-and-action-presets
 
 > 更新时间: 2026-09-12 22:35 | 变更ID: enhance-emotion-tts-and-action-presets | 阶段: 实现完成，交付前 GN-004 审查中
@@ -1557,3 +1576,37 @@
 - 验证结论：`pytest tests/`（CX-O-SERVER）→ **5642 passed / 0 failed / 4 warnings，302.94s**；`npx tsc --noEmit` → EXIT 0；`npx vitest run` → 105 files / 911 tests passed；`npx vite build` → EXIT 0；`import server.main` → OK 3.33s；WS 自检 `已注册 34 / 声明 63 / 签名错位 0`；`git status --short public/` → 空。
 - 产出物清单：100 个文件改动（+4388 / −1056），14 个新增文件（含 2 个新模块 `core/retention.py`、`ui-v2/confirm-dialog.tsx`），11 份变更文档。
 - 需人类执行：`git add .dockerignore`；`git rm --cached round6_fe_vitest_final.json round7_fe_vitest_final.json round7_fe_vitest_final2.json round8_fe_vitest_base.json round8_g4_vitest.json round11_fe_vitest_final.json`。
+
+---
+
+## 2026-12-12 大规模审查与修复（非安全类，5 批并行）
+
+### (1) 工程过程
+
+1. 只读审查：后端 12 域 + 前端 3 域 + 4 个独立服务 + 工具脚本 + 技术债，共 17 个子代理；主线程独立复核 graph/agents/client/ws/字幕/live2d 等关键结论，剔除不成立项。
+2. 留痕：`20261212_模块0_大规模审查修复总纲.md` + 4 份分域文档写入 `.trae/documents/`（先文档后改码）。
+3. 修复 5 批、每批 ≤5 个并行子代理，文件所有权互不重叠：A 运行时链路 → B 数据与配置 → C 前端 → D 独立服务 → E 记忆/图谱/知识库/WS 重连。
+4. 回归：域内测试逐批全绿；收尾跑后端全量 + 前端三重闸门。
+
+### (2) 交接状态（七字段）
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | 审查、复核、5 批修复、域内验证全部闭合；后端全量与前端三重闸门见 (3) |
+| 为什么 | 用户指令「对项目进行详细的大规模审查与修复，排除安全相关」；范围限定非安全类真实缺陷（静默失效/资源泄漏/状态卡死/口径漂移/请求竞态） |
+| 已定决策 | ① public/ 与 `server/autonomy/`（并行会话在途）零触碰；② 不改设计性锁定（executor 白名单），只登记待裁决；③ 3 处测试按新语义同步（非放宽断言）；④ 跨文件缺口不强行串通，显式登记 |
+| 未闭合项 | ① 29 个 action 声明无 handler；② `async_manager.search_memories_3d` 为占位实现、chroma/milvus 后端无 agent 维度；③ `decay_score` 需评分侧读取才闭环；④ Live2D/OBS 需真机确认；⑤ 仓库存在并发外部会话改动 autonomy/public 契约（20:24–20:52），非本会话产出 |
+| 接续入口 | 先看总纲 `20261212_模块0_大规模审查修复总纲.md` 第五章；再按域看 4 份分项文档 |
+| 请示追踪 | 无悬空选择题；本轮未产生需裁决分叉（executor 白名单以「保留现状 + 登记」处理） |
+| 审查状态 | GN-004 独立审查已执行（agent `4eed1cee-4675-491e-ab26-b52556dfa450`）→ **警示放行**，无 SOFT_BLOCK；观察项已处置：文档 status/勾选/文件清单补齐、台账补真实 agent id、归档 `agent_id` 入口接线 |
+| 请示追踪 | 已闭合 1 条：ASK-20261212-01（executor 语音并发 6 参数是否放开）→ 人类选择「放开这 6 个参数并同步测试」→ 已实施并验证（48 passed / 633 passed）；无悬空请示 |
+
+### (3) 最终结果
+
+- 后端全量（归档入口接线后复跑）：`python -m pytest tests -q` → **5894 passed / 0 failed / 4 warnings，300.49s**（会话基线 5661 passed；增量来自并行会话新增 affect 测试）。
+- executor 白名单放开（ASK-20261212-01 裁决后）：`-k "admin or config or control_plane or executor"` → 633 passed；`test_admin_config_whitelist.py` → 48 passed。
+- 注意：22:10 后再跑全量出现 3 个失败，全部位于并发会话正在编辑的文件（`tests/test_affect_*.py` 2 项、`test_gateway_handlers_chat.py` 1 项且单独复跑 31 passed），经时间戳核对为并行编辑中途态，非本轮改动。
+- 最终复核（排除在途 affect 测试）→ **5806 passed / 1 failed**；唯一失败 `test_dreamtalk_core_purity`，因并发会话 22:14 改 `autonomy/dreamtalk/core/dialogue.py` 引入 `server.*` 反向依赖（本轮未触碰该文件），已登记待其收尾。
+- 前端：`tsc --noEmit` EXIT 0；`vitest run` 105 文件 / 911 用例全绿；`vite build` EXIT 0。
+- EvalKit `pytest -q` → 82 passed；Tuner `pytest -q` → 68 passed；VWS `test_vocal_separator.py` → 14 passed（整包受环境缺 `music21` 限制）。
+- 产出：5 份变更文档（总纲含 §6 台账）+ 约 50 个源文件改动 + 4 处测试语义/替身同步（EvalKit / VWS / WS manager / archive 替身签名）。

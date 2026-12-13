@@ -22,6 +22,7 @@ class ArchiveRequest(BaseModel):
     memory_id: int
     target_level: int = 1
     compress: bool = True
+    agent_id: str = "default"
 
 
 class MergeRequest(BaseModel):
@@ -29,6 +30,7 @@ class MergeRequest(BaseModel):
 
     memory_ids: List[int]
     strategy: str = "smart"  # smart, simple
+    agent_id: str = "default"
 
 
 class DeduplicateRequest(BaseModel):
@@ -94,6 +96,7 @@ async def archive_memory(request: ArchiveRequest):
             memory_id=request.memory_id,
             target_level=request.target_level,
             compress=request.compress,
+            agent_id=request.agent_id,
         )
 
         if result is None:
@@ -127,7 +130,7 @@ async def merge_memories(request: MergeRequest):
             raise HTTPException(status_code=400, detail="至少需要两个记忆才能合并")
 
         result = await memory_mgr.archiver.merge_duplicate_memories(
-            memory_ids=request.memory_ids, strategy=request.strategy
+            memory_ids=request.memory_ids, strategy=request.strategy, agent_id=request.agent_id
         )
 
         return {

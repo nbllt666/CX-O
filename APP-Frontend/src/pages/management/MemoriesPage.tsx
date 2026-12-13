@@ -14,7 +14,7 @@
  *
  * 数据全部来自 memoriesApi，无 react-query，本地 useState + useEffect。
  */
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Archive,
@@ -408,8 +408,12 @@ export default function MemoriesPage() {
   const [editing, setEditing] = useState<Memory | null>(null);
   const [actionError, setActionError] = useState('');
   const [showAssistantModal, setShowAssistantModal] = useState(false);
+  // 请求序号：搜索/切 Agent 时丢弃过期响应，避免旧请求覆盖新结果
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = loadSeqRef.current + 1;
+    loadSeqRef.current = seq;
     setIsLoading(true);
     setLoadError(false);
     try {
@@ -425,12 +429,14 @@ export default function MemoriesPage() {
             limit: 1000,
             agent_id: currentAgentId,
           });
+      if (loadSeqRef.current !== seq) return; // 丢弃过期响应
       setMemories(result.memories);
     } catch (error) {
+      if (loadSeqRef.current !== seq) return;
       console.error('Memories load failed:', error);
       setLoadError(true);
     } finally {
-      setIsLoading(false);
+      if (loadSeqRef.current === seq) setIsLoading(false);
     }
   }, [searchQuery, filterType, currentAgentId]);
 

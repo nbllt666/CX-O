@@ -385,9 +385,32 @@ class TestQueryAndDelete:
         assert (await client.get("/api/music/songs")).json()["songs"] == []
 
     @pytest.mark.asyncio
-    async def test_delete_running_song_409(self, music_client):
-        """运行中任务不可删除（磁盘伪造 running 元数据）→ 409"""
+    async def test_delete_stale_running_song_allowed(self, music_client):
+        """磁盘遗留 running（无活跃后台任务，进程重启残留）→ 200 可删除
+
+        若不区分「真运行中」与「进程遗留」，该歌曲会永久 409、前端永久 loading。
+        """
         client, _ = music_client
+        songs_dir = Path(get_settings().music.songs_dir)
+        stale_dir = songs_dir / "stale-song"
+        stale_dir.mkdir(parents=True)
+        (stale_dir / "metadata.json").write_text(
+            json.dumps({
+                "song_id": "stale-song",
+                "title": "进程遗留",
+                "status": "running",
+                "created_at": "2026-07-21T00:00:00+08:00",
+            }),
+            encoding="utf-8",
+        )
+        resp = await client.delete("/api/music/songs/stale-song")
+        assert resp.status_code == 200
+        assert not stale_dir.exists()
+
+    @pytest.mark.asyncio
+    async def test_delete_running_song_409(self, music_client, monkeypatch):
+        """仍有活跃后台任务推进时不可删除 → 409"""
+        client, service = music_client
         songs_dir = Path(get_settings().music.songs_dir)
         running_dir = songs_dir / "running-song"
         running_dir.mkdir(parents=True)
@@ -400,6 +423,8 @@ class TestQueryAndDelete:
             }),
             encoding="utf-8",
         )
+        # 模拟后台任务仍在推进（真实场景由 submit() 写入 _bg_tasks/_tasks）
+        monkeypatch.setattr(service, "has_active_task", lambda song_id: True)
         resp = await client.delete("/api/music/songs/running-song")
         assert resp.status_code == 409
         assert running_dir.is_dir()  # 目录未被删除

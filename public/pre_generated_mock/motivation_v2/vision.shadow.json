@@ -1,0 +1,25 @@
+{
+  "scenario": "vision.shadow",
+  "input": {
+    "visual_influence_enabled": false,
+    "mode": "shadow",
+    "visual_evidence": {
+      "visual_status": "uncalibrated",
+      "vision_handle": "vh-shadow-1",
+      "content_sha256": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "fixture": false
+    }
+  },
+  "expected": {
+    "visual_status": "uncalibrated",
+    "mode": "shadow",
+    "intent_created": false,
+    "outbound_change": 0,
+    "fusion_weight": 0.0,
+    "neutral_event_created": false,
+    "steer_injected": false,
+    "observed_latent_shape": [1, 1024],
+    "calibration_passed": false,
+    "error_code": null
+  }
+}

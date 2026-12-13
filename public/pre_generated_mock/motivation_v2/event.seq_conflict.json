@@ -1,0 +1,47 @@
+{
+  "scenario": "event.seq_conflict",
+  "input": {
+    "agent_mapping": {"agent-default": 1},
+    "state_version_before": 6,
+    "stored_event": {
+      "schema_version": 1,
+      "event_id": "evt-seq-A",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "seq": 5,
+      "ts": "2026-12-12T12:00:00Z",
+      "type": "observation.text",
+      "privacy_class": "sensitive_content",
+      "causation_id": null,
+      "evidence_refs": [],
+      "state_version": 7,
+      "payload": {"text": "已落库的 payload A"}
+    },
+    "incoming_event": {
+      "schema_version": 1,
+      "event_id": "evt-seq-B",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "seq": 5,
+      "ts": "2026-12-12T12:00:00Z",
+      "type": "observation.text",
+      "privacy_class": "sensitive_content",
+      "causation_id": null,
+      "evidence_refs": [],
+      "state_version": 7,
+      "payload": {"text": "同 seq 但 payload 不同的 B"}
+    }
+  },
+  "expected": {
+    "error_code": "event_sequence_conflict",
+    "http_status": 409,
+    "retry": "no",
+    "stored_event_overwritten": false,
+    "state_version_after": 7,
+    "state_version_unchanged": true
+  }
+}

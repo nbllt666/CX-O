@@ -1,0 +1,40 @@
+{
+  "scenario": "payload.calibration_manual",
+  "input": {
+    "event": {
+      "schema_version": 1,
+      "event_id": "evt-calib-manual-1",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "seq": 15,
+      "ts": "2026-12-12T12:02:00Z",
+      "type": "calibration.manual",
+      "privacy_class": "local_metadata",
+      "causation_id": null,
+      "evidence_refs": [{ "kind": "trace", "ref": "trace-manual-calib-1", "sha256": null }],
+      "state_version": 18,
+      "payload": {
+        "need_id": "safety",
+        "before": 0.8,
+        "after": 0.6,
+        "delta": -0.2,
+        "reason": "人工确认：连续失败后下调 safety 初值以恢复探索",
+        "confirmed_by_human": true,
+        "cooldown_s": 30,
+        "state_version": 18
+      }
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "state_version_advanced_to": 18,
+    "payload_definition": "calibrationManualPayload（ext）",
+    "event_payload_union_accepts": true,
+    "before_after_required": true,
+    "confirmed_by_human_required_for_safety": true,
+    "cooldown_enforced": true,
+    "repeat_calibration_within_cooldown_rejected": true
+  }
+}

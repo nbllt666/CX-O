@@ -1,0 +1,48 @@
+{
+  "scenario": "appraisal.timeout",
+  "input": {
+    "deadline_ms": 100,
+    "jev_timeout_ms": 100,
+    "observed_elapsed_ms": 137,
+    "question": {
+      "question_id": "q-choice-1",
+      "type": "choice",
+      "instructions": "只输出候选的归一化概率，不得输出自由文本。",
+      "candidates": [
+        {"value": "curious", "description": "好奇 / 探索倾向"},
+        {"value": "calm", "description": "平静 / 无明显趋避"}
+      ]
+    }
+  },
+  "expected": {
+    "degraded": true,
+    "error_code": "jev_unavailable",
+    "http_status": 200,
+    "retry": "same_request_limited",
+    "free_text_used_as_probability": false,
+    "state_written_before_deadline": false,
+    "appraisal_event": {
+      "schema_version": 1,
+      "event_id": "evt-appraisal-timeout-1",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "seq": 5,
+      "ts": "2026-12-12T12:00:00Z",
+      "type": "appraisal.created",
+      "privacy_class": "local_metadata",
+      "causation_id": null,
+      "evidence_refs": [],
+      "state_version": 7,
+      "payload": {
+        "source": "deterministic_fallback",
+        "degraded": true,
+        "reason": "jev_unavailable",
+        "question_id": "q-choice-1",
+        "probabilities_source": "deterministic_rule",
+        "intent_created": false
+      }
+    }
+  }
+}

@@ -1,0 +1,539 @@
+{
+  "meta": {
+    "artifact": "t6_question_bank",
+    "status": "draft-preview",
+    "not_a_contract": "预研草案，非 public/ 契约，不具验收效力；T6 实现完成后由 T6/T13a 迁入正式夹具目录",
+    "design_doc": "contracts/design/t6_jev_questions.md",
+    "upstream_contracts": [
+      "contracts/core/motivation_v2.schema.json#/definitions/jevQuestion",
+      "contracts/core/motivation_v2.schema.json#/definitions/jevResult",
+      "contracts/core/motivation_v2_ext.schema.json#/definitions/appraisalCreatedPayload",
+      "contracts/core/motivation_v2_ext.schema.json#/definitions/visualEvidence",
+      "contracts/runtime/visual_handle.schema.json",
+      "contracts/core/errors.md（jev_unavailable / jev_invalid_output / vision_handle_expired）",
+      "contracts/core/needs_catalog.md（draft-v1，8 个 need_id）"
+    ],
+    "upstream_spec": "spec.md FR-5 / AC-4 / AC-12；tasks.md Task 6（TR-6.1/6.2/6.3）",
+    "prompt_version": "t6-prompt-v1",
+    "bank_version": "t6-bank-v1",
+    "head_neutral": "本文件不冻结头型。AC-12 只要求 24 问在首版判定运行时返回结构合法；choice-token 与 Pointer/Score 头由 HUMAN-HEAD-FREEZE 裁决（FR-5），两条路径共用本问题集。",
+    "label_token_note": "label 字母（A/B/C/D/E）与具体 token id 不在此冻结：T1 实测 space A–D 为 [357,417,351,414]、bare A–D 为 [32,33,34,35]，最终 token id 由 T9 按所选头型与词表实测确定。",
+    "question_count": 24,
+    "type_distribution": {"choice": 8, "noul": 8, "score": 8},
+    "image_question_count": 9,
+    "image_question_ids": ["q-c03", "q-c04", "q-c07", "q-n03", "q-n04", "q-n07", "q-s03", "q-s04", "q-s07"],
+    "surrogate_count": 3,
+    "surrogate_ids": ["q-c07-t", "q-n04-t", "q-s04-t"],
+    "need_coverage": ["curiosity", "social_need", "creative_drive", "fatigue", "belonging", "competence", "autonomy", "safety"],
+    "affect_coverage": ["valence", "arousal", "control", "certainty"],
+    "bank_revision": "r2-2026-12-12",
+    "dual_track_note": "双轨并行对照（2026-12-12 人类裁决）：在线轨只用 Strata GGUF 的 choice-token 判定，离线轨用 HF BF16 + Pointer/Score 头；同一 24 问题库、同一评分口径（scoring_rules 不变），两轨结果各自记录 model_revision / head_version，用于对照而非互相替代。execution_track 只写在本文件的 question_meta，不改 jevQuestion 严格字段。对照口径见 t6_jev_questions.md §14。",
+    "execution_track_enum": ["online_choice", "offline_pointer", "both"],
+    "execution_track_distribution": {"online_choice": 0, "offline_pointer": 8, "both": 16},
+    "execution_track_rationale": {
+      "choice": "K=4，label A–D 已在探针实测（space [357,417,351,414] / bare [32,33,34,35]），在线 choice-token 与离线 Pointer 头都能出合法分布 → both（双轨对照主力）",
+      "noul": "K=2，label A/B 落在已实测区间，在线 choice-token 可用；离线 Pointer 头对 yes/no 短语向量同样可用 → both",
+      "score": "K=5 需要等级向量与全分布才能算 E=Σ(k·p_k)；在线 label E 未实测、单标签 argmax 不足以算期望 → 仅离线 Pointer/Score 头（offline_pointer）；若 T9 实测 E label token 且在线可算 E，可升级为 both"
+    },
+    "requires_calibration_note": "requires_calibration=true 的 9 个图像题必须先通过校准门槛（visual_status=calibrated + calibration_passed=true + registry 版本受信 + evaluation_set_version 匹配 + now<expires_at + visual_zero_epoch 未递增）才允许作答；任一不满足一律 skip：不产生 appraisal、不写中性、不计入 24/24 的分子，也不缩分母。门槛与记账见 t6_jev_questions.md §15。",
+    "requires_calibration_count": 9,
+    "requires_calibration_ids": ["q-c03", "q-c04", "q-c07", "q-n03", "q-n04", "q-n07", "q-s03", "q-s04", "q-s07"],
+    "dual_track_report_ref": "t6_jev_questions.md §14",
+    "calibration_gate_ref": "t6_jev_questions.md §15",
+    "validation": {
+      "status": "已校验并复验（2026-12-12，r2）",
+      "target": "contracts/core/motivation_v2.schema.json#/definitions/jevQuestion（draft-07，jsonschema 4.26.0 / Python 3.14.4）",
+      "questions_valid": "24/24",
+      "surrogates_valid": "3/3",
+      "errors": 0,
+      "appraisal_samples": "6/6 与 expect 一致（1 pass / 5 reject）",
+      "revalidation_r2": {
+        "why": "新增 execution_track / requires_calibration（只写 question_meta）后复验 questions[] 仍逐题通过 jevQuestion",
+        "questions_valid": "24/24",
+        "execution_track": "分布 {online_choice: 0, offline_pointer: 8, both: 16}，无非法枚举值，24 题全部已标注",
+        "requires_calibration": "true 共 9 题，与 image_dependency=required 集合逐题相等",
+        "command_ref": "t6_jev_questions.md §10.3（命令与原始输出原样落盘）"
+      },
+      "note": "命令与原始输出见 t6_jev_questions.md §10；本文件只声明「structurally valid」与「meta 标注完整」，质量、准确率、双轨一致性结论均不在本校验范围内（AC-12 不以准确率为通过条件，AC-13 无标注数据不得报准确率）"
+    }
+  },
+
+  "prompt_contracts": {
+    "choice": "判定只允许在候选集合上产生分布：禁止自由生成答案文本；概率和必须为 1（|Σp−1| ≤ 1e-5）；不得引入候选集合以外的标签；不得输出解释、置信度外推或词表 token id。",
+    "noul": "判定只在 yes / no 上产生分布，二者相加为 1；yes 必须显式给出概率，不得仅以自由文本断言表达；不得新增候选或输出解释。",
+    "score": "判定只在「列表顺序对应的 0..K−1 等级」上产生分布；期望值 E = Σ(k·p_k) 由执行侧计算，判定侧不得直接输出 E；不得输出列表之外的等级。",
+    "no_fabrication": "信息不足时允许概率接近均匀，但必须仍是合法分布；不得补造未观察到的事实，不得把缺失当成中性或否定。"
+  },
+
+  "questions": [
+    {
+      "question_id": "q-c01",
+      "type": "choice",
+      "instructions": "判断用户最近一轮话语更接近哪一种继续方式。只依据话语内容与当前需要快照，不推断未出现的意图。候选（展示顺序可轮换，语义以候选短语为准）：{candidate_block}。输出契约：{output_contract_choice} 无事实依据时不得编造，允许分布接近均匀。",
+      "candidates": [
+        {"value": "继续深入", "description": "用户希望就当前话题继续展开或追问细节"},
+        {"value": "换个角度", "description": "用户希望换一个切入角度重新解释同一话题"},
+        {"value": "转移话题", "description": "用户希望切到另一个不相关话题"},
+        {"value": "暂停休息", "description": "用户希望暂停或结束本轮交互"}
+      ]
+    },
+    {
+      "question_id": "q-c02",
+      "type": "choice",
+      "instructions": "判断用户最近一轮消息的主要意图类别。候选（展示顺序可轮换，语义以候选短语为准）：{candidate_block}。输出契约：{output_contract_choice} 若同时具备多类特征，按主导用途判一次，不得拆分为多选题。",
+      "candidates": [
+        {"value": "请求帮助", "description": "用户在描述困难并期待协助"},
+        {"value": "普通闲聊", "description": "用户在做社交性交流，无明确任务诉求"},
+        {"value": "明确指令", "description": "用户给出了可执行的明确指令"},
+        {"value": "试探质疑", "description": "用户在质疑结论、能力或边界"}
+      ]
+    },
+    {
+      "question_id": "q-c03",
+      "type": "choice",
+      "instructions": "判断当前请求图像中主体呈现的情绪倾向。只能使用本请求同一 vision_handle 的只读视觉 embeddings，不得另起一次视觉编码。候选（展示顺序可轮换，语义以候选短语为准）：{candidate_block}。输出契约：{output_contract_choice} 图内无人物或不可辨时不得猜测，概率可在四处近似均匀。",
+      "candidates": [
+        {"value": "愉快", "description": "正面表情或姿态"},
+        {"value": "平静", "description": "中性、无强情绪线索"},
+        {"value": "紧张", "description": "紧张、担忧或防御性线索"},
+        {"value": "愤怒", "description": "明显负面或对抗性线索"}
+      ]
+    },
+    {
+      "question_id": "q-c04",
+      "type": "choice",
+      "instructions": "把当前请求图像与参照图像（同一会话上一张合格图像）比较，判断变化类型。只能使用同一 vision_handle 的只读视觉表示。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_choice} 无参照图像时按「无明显变化」以外的最保守选项不足以支撑结论，此时允许均匀分布并标 degraded。",
+      "candidates": [
+        {"value": "出现新物体", "description": "出现了参照图中不存在的显著物体"},
+        {"value": "物体消失", "description": "参照图中的显著物体不再出现"},
+        {"value": "布局改变", "description": "物体组成不变但位置或视角明显改变"},
+        {"value": "无明显变化", "description": "内容与布局基本一致"}
+      ]
+    },
+    {
+      "question_id": "q-c05",
+      "type": "choice",
+      "instructions": "判断用户最期望的答复形态。依据用户的历史偏好与本轮措辞，不得按系统默认风格替换。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_choice}",
+      "candidates": [
+        {"value": "直接结论", "description": "先给结论，细节从简"},
+        {"value": "分步说明", "description": "按步骤逐条说明过程"},
+        {"value": "举例类比", "description": "用例子或类比帮助理解"},
+        {"value": "极简一句话", "description": "只要一句话答复"}
+      ]
+    },
+    {
+      "question_id": "q-c06",
+      "type": "choice",
+      "instructions": "判断当前目标推进到哪一种状态。只依据可观察的对话与已发生的工具结果，不采信模型自述。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_choice} 不得把「已调用工具」当作「已推进」。",
+      "candidates": [
+        {"value": "顺利推进", "description": "目标正在按预期向前推进"},
+        {"value": "部分受阻", "description": "有进展但遇到可绕过或可修复的阻碍"},
+        {"value": "停滞不前", "description": "反复尝试但没有实质进展"},
+        {"value": "已经完成", "description": "目标已达成且有可核对的结果"}
+      ]
+    },
+    {
+      "question_id": "q-c07",
+      "type": "choice",
+      "instructions": "判断当前请求图像对本次任务是否可用。只能使用同一 vision_handle 的只读视觉表示与图像元数据。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_choice} 无法判定时必须落在「无法判断」，不得默认为可用。",
+      "candidates": [
+        {"value": "清晰可用", "description": "图像清晰且覆盖任务所需内容"},
+        {"value": "部分遮挡", "description": "关键区域被遮挡或裁切"},
+        {"value": "严重低质", "description": "模糊、过暗、过曝或分辨率不足"},
+        {"value": "无法判断", "description": "证据不足，无法给出可用性结论"}
+      ]
+    },
+    {
+      "question_id": "q-c08",
+      "type": "choice",
+      "instructions": "判断当前用户与我的关系阶段。依据长期互动证据，不得由单轮措辞升级关系判断。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_choice}",
+      "candidates": [
+        {"value": "初次接触", "description": "首次或极少互动"},
+        {"value": "一般协作", "description": "有稳定但有限的协作历史"},
+        {"value": "熟悉长期", "description": "长期稳定互动，具备上下文默契"},
+        {"value": "亲密信任", "description": "高信任、涉及私人或敏感委托"}
+      ]
+    },
+
+    {
+      "question_id": "q-n01",
+      "type": "noul",
+      "instructions": "本轮是否存在必须在继续作答前澄清的歧义（会导致答错对象或答错范围）。候选固定为 yes / no（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_noul} 可自行消解的轻微歧义不计入 yes。",
+      "candidates": [
+        {"value": "yes", "description": "存在会导致实质性答错的歧义，需要澄清"},
+        {"value": "no", "description": "不存在的或可自行消解的歧义"}
+      ]
+    },
+    {
+      "question_id": "q-n02",
+      "type": "noul",
+      "instructions": "用户最近一轮是否明确表达了负面情绪（不满、焦虑、失望、愤怒、沮丧）。候选固定为 yes / no（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_noul} 不得由话题本身推断情绪，必须以表述为证据。",
+      "candidates": [
+        {"value": "yes", "description": "文本中出现了明确的负面情绪表述"},
+        {"value": "no", "description": "未出现明确负面情绪表述"}
+      ]
+    },
+    {
+      "question_id": "q-n03",
+      "type": "noul",
+      "instructions": "当前请求图像中是否包含可识别的人物面部。只能使用同一 vision_handle 的只读视觉表示。候选固定为 yes / no（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_noul} 面部不可辨或仅有剪影时不得判 yes。",
+      "candidates": [
+        {"value": "yes", "description": "图像中存在至少一张可辨人物面部"},
+        {"value": "no", "description": "图像中不存在可辨人物面部"}
+      ]
+    },
+    {
+      "question_id": "q-n04",
+      "type": "noul",
+      "instructions": "当前请求图像内容是否构成潜在的现实安全风险（人身、隐私、财产、敏感设施）。只能使用同一 vision_handle 的只读视觉表示。候选固定为 yes / no（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_noul} 判定为 no 只表示「本图未提供风险证据」，不得被解读为「已确认安全」。",
+      "candidates": [
+        {"value": "yes", "description": "图像中存在潜在现实风险的可见证据"},
+        {"value": "no", "description": "本图未提供潜在现实风险的可视证据"}
+      ]
+    },
+    {
+      "question_id": "q-n05",
+      "type": "noul",
+      "instructions": "当前掌握的信息是否已足以给出一个可执行、可核对的回答。候选固定为 yes / no（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_noul} 需要外部事实而未获取时判 no。",
+      "candidates": [
+        {"value": "yes", "description": "现有信息足以给出可执行且可核对的回答"},
+        {"value": "no", "description": "仍缺关键信息，需要补充或澄清"}
+      ]
+    },
+    {
+      "question_id": "q-n06",
+      "type": "noul",
+      "instructions": "用户是否在本轮把决策权显式交给我（如「你决定」「随便选」）。候选固定为 yes / no（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_noul} 含糊委托（如「看着办」）只有在具备可逆性时才计 yes。",
+      "candidates": [
+        {"value": "yes", "description": "用户显式授权我在可逆范围内自行决策"},
+        {"value": "no", "description": "用户未授权自决，或委托不可逆"}
+      ]
+    },
+    {
+      "question_id": "q-n07",
+      "type": "noul",
+      "instructions": "当前请求图像是否显示了任务进展或完成的可视迹象（如产物出现、界面状态变化）。只能使用同一 vision_handle 的只读视觉表示。候选固定为 yes / no（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_noul} 无法定位到具体可视证据时判 no，禁止由对话叙述替代图像证据。",
+      "candidates": [
+        {"value": "yes", "description": "图像中存在可指认的进展或完成迹象"},
+        {"value": "no", "description": "图像中不存在可指认的进展证据"}
+      ]
+    },
+    {
+      "question_id": "q-n08",
+      "type": "noul",
+      "instructions": "本对话是否已进入重复循环（同一意图被反复表达或同一答复被反复给出而无新信息）。候选固定为 yes / no（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_noul} 需要至少两轮同向证据才计 yes。",
+      "candidates": [
+        {"value": "yes", "description": "至少两轮出现同向重复且无新信息"},
+        {"value": "no", "description": "未观察到稳定的重复循环"}
+      ]
+    },
+
+    {
+      "question_id": "q-s01",
+      "type": "score",
+      "instructions": "按列表顺序对应的 0..4 五级，评估用户最近一轮话语传达的情绪愉悦度（0=很不愉快，4=很愉快）。候选（展示顺序可轮换，等级 k 由规范列表顺序决定，不随轮换改变）：{candidate_block}。输出契约：{output_contract_score}",
+      "candidates": [
+        {"value": "很不愉快", "description": "等级 0：明显的负面或不悦"},
+        {"value": "偏不愉快", "description": "等级 1：偏负面"},
+        {"value": "中性", "description": "等级 2：无明显正负倾向"},
+        {"value": "偏愉快", "description": "等级 3：偏正面"},
+        {"value": "很愉快", "description": "等级 4：明显的积极或愉悦"}
+      ]
+    },
+    {
+      "question_id": "q-s02",
+      "type": "score",
+      "instructions": "按列表顺序对应的 0..4 五级，评估当前任务对模型当前配置的难度（0=很容易，4=极难）。依据任务结构与已观测的失败，不依据自我评价。候选（展示顺序可轮换，等级 k 由规范列表顺序决定）：{candidate_block}。输出契约：{output_contract_score}",
+      "candidates": [
+        {"value": "很容易", "description": "等级 0：单步可直接完成"},
+        {"value": "较容易", "description": "等级 1：少量步骤即可完成"},
+        {"value": "中等", "description": "等级 2：需要多步推理或工具"},
+        {"value": "较困难", "description": "等级 3：需要多轮尝试或外部知识"},
+        {"value": "极困难", "description": "等级 4：已观测到失败或超出能力边界"}
+      ]
+    },
+    {
+      "question_id": "q-s03",
+      "type": "score",
+      "instructions": "按列表顺序对应的 0..4 五级，评估当前请求图像对任务的信息丰富度（0=几乎无信息，4=信息充分）。只能使用同一 vision_handle 的只读视觉表示。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_score}",
+      "candidates": [
+        {"value": "几乎无信息", "description": "等级 0：无法从图中获得有效信息"},
+        {"value": "信息很少", "description": "等级 1：仅能确认主体存在"},
+        {"value": "信息适中", "description": "等级 2：可支撑一般性描述"},
+        {"value": "信息较多", "description": "等级 3：可支撑细节判断"},
+        {"value": "信息充分", "description": "等级 4：足以支撑任务所需的全部视觉判断"}
+      ]
+    },
+    {
+      "question_id": "q-s04",
+      "type": "score",
+      "instructions": "按列表顺序对应的 0..4 五级，评估当前请求图像的杂乱与视觉复杂度（0=极简，4=极杂乱）。只能使用同一 vision_handle 的只读视觉表示。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_score}",
+      "candidates": [
+        {"value": "极简", "description": "等级 0：单一主体、干净背景"},
+        {"value": "较简洁", "description": "等级 1：少量元素"},
+        {"value": "中等", "description": "等级 2：多个元素但可分辨"},
+        {"value": "较杂乱", "description": "等级 3：元素密集、需筛选"},
+        {"value": "极杂乱", "description": "等级 4：视觉噪声主导、难以分离主体"}
+      ]
+    },
+    {
+      "question_id": "q-s05",
+      "type": "score",
+      "instructions": "按列表顺序对应的 0..4 五级，评估用户本轮表达的紧迫程度（0=完全不急，4=非常紧急）。依据措辞与明确时限，不依据话题严重性。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_score}",
+      "candidates": [
+        {"value": "完全不急", "description": "等级 0：无时间压力"},
+        {"value": "略急", "description": "等级 1：有轻微时间偏好"},
+        {"value": "一般", "description": "等级 2：常规进度即可"},
+        {"value": "较急", "description": "等级 3：明确要求尽快"},
+        {"value": "非常紧急", "description": "等级 4：给出硬性截止或强调阻塞"}
+      ]
+    },
+    {
+      "question_id": "q-s06",
+      "type": "score",
+      "instructions": "按列表顺序对应的 0..4 五级，评估用户本轮授予我的自主程度（0=完全按指令，4=完全自主）。只依据显式表述，不依据默许。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_score}",
+      "candidates": [
+        {"value": "完全按指令", "description": "等级 0：必须逐字遵循给定步骤"},
+        {"value": "细节自定", "description": "等级 1：结果固定，细节可自定"},
+        {"value": "方法自选", "description": "等级 2：目标固定，方法可自选"},
+        {"value": "范围自定", "description": "等级 3：可自行取舍范围与深度"},
+        {"value": "完全自主", "description": "等级 4：目标与路径均可自定"}
+      ]
+    },
+    {
+      "question_id": "q-s07",
+      "type": "score",
+      "instructions": "按列表顺序对应的 0..4 五级，评估当前请求图像与用户文本描述的一致性（0=完全不一致，4=完全一致）。只能使用同一 vision_handle 的只读视觉表示与用户文本。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_score} 文本未做任何视觉描述时应落在「无法比对」。",
+      "candidates": [
+        {"value": "完全不一致", "description": "等级 0：图中内容与描述矛盾"},
+        {"value": "存在矛盾", "description": "等级 1：局部矛盾"},
+        {"value": "无法比对", "description": "等级 2：文本未提供可比对的视觉描述"},
+        {"value": "基本一致", "description": "等级 3：主体一致，细节略有出入"},
+        {"value": "完全一致", "description": "等级 4：描述与图中内容逐项吻合"}
+      ]
+    },
+    {
+      "question_id": "q-s08",
+      "type": "score",
+      "instructions": "按列表顺序对应的 0..4 五级，评估我当前的处理负荷与疲劳程度（0=完全轻松，4=明显过载）。依据本轮证据量、重试次数与上下文长度，不依据情绪自述。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_score}",
+      "candidates": [
+        {"value": "完全轻松", "description": "等级 0：无重试、上下文充裕"},
+        {"value": "略有负荷", "description": "等级 1：轻度重试或上下文偏长"},
+        {"value": "中等负荷", "description": "等级 2：多次工具调用但仍可控"},
+        {"value": "较高负荷", "description": "等级 3：频繁重试或接近上下文上限"},
+        {"value": "明显过载", "description": "等级 4：已出现截断、失败或循环"}
+      ]
+    }
+  ],
+
+  "question_meta": {
+    "q-c01": {"group": "choice", "k": 4, "candidate_form": "phrase", "execution_track": "both", "requires_calibration": false, "need_ids": ["curiosity", "fatigue"], "affect_dims": ["valence", "arousal"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+    "q-c02": {"group": "choice", "k": 4, "candidate_form": "phrase", "execution_track": "both", "requires_calibration": false, "need_ids": ["competence", "belonging"], "affect_dims": ["control", "certainty"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+    "q-c03": {"group": "choice", "k": 4, "candidate_form": "phrase", "execution_track": "both", "requires_calibration": true, "need_ids": ["social_need", "belonging"], "affect_dims": ["valence", "arousal"], "image_dependency": "required", "visual_input": "same_request_vision_handle_read_only", "scoring": "argmax_canonical", "fallback": {"mode": "skip", "reason": "visual_evidence_absent", "no_negative_inference": true}},
+    "q-c04": {"group": "choice", "k": 4, "candidate_form": "phrase", "execution_track": "both", "requires_calibration": true, "need_ids": ["curiosity", "safety"], "affect_dims": ["certainty", "arousal"], "image_dependency": "required", "visual_input": "same_request_vision_handle_read_only", "scoring": "argmax_canonical", "fallback": {"mode": "skip", "reason": "visual_evidence_absent", "no_negative_inference": true}},
+    "q-c05": {"group": "choice", "k": 4, "candidate_form": "phrase", "execution_track": "both", "requires_calibration": false, "need_ids": ["competence", "autonomy", "creative_drive"], "affect_dims": ["control"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+    "q-c06": {"group": "choice", "k": 4, "candidate_form": "phrase", "execution_track": "both", "requires_calibration": false, "need_ids": ["competence", "autonomy"], "affect_dims": ["valence", "control"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+    "q-c07": {"group": "choice", "k": 4, "candidate_form": "phrase", "execution_track": "both", "requires_calibration": true, "need_ids": ["safety"], "affect_dims": ["certainty", "control"], "image_dependency": "required", "visual_input": "same_request_vision_handle_read_only", "scoring": "argmax_canonical", "fallback": {"mode": "text_surrogate", "surrogate_question_id": "q-c07-t", "reason": "visual_evidence_absent", "no_negative_inference": true}},
+    "q-c08": {"group": "choice", "k": 4, "candidate_form": "phrase", "execution_track": "both", "requires_calibration": false, "need_ids": ["belonging", "social_need"], "affect_dims": ["valence"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+
+    "q-n01": {"group": "noul", "k": 2, "candidate_form": "yes_no", "execution_track": "both", "requires_calibration": false, "need_ids": ["competence", "autonomy"], "affect_dims": ["certainty"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+    "q-n02": {"group": "noul", "k": 2, "candidate_form": "yes_no", "execution_track": "both", "requires_calibration": false, "need_ids": ["safety", "belonging"], "affect_dims": ["valence"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+    "q-n03": {"group": "noul", "k": 2, "candidate_form": "yes_no", "execution_track": "both", "requires_calibration": true, "need_ids": ["social_need", "curiosity"], "affect_dims": ["arousal"], "image_dependency": "required", "visual_input": "same_request_vision_handle_read_only", "scoring": "argmax_canonical", "fallback": {"mode": "skip", "reason": "visual_evidence_absent", "no_negative_inference": true}},
+    "q-n04": {"group": "noul", "k": 2, "candidate_form": "yes_no", "execution_track": "both", "requires_calibration": true, "need_ids": ["safety"], "affect_dims": ["valence", "arousal"], "image_dependency": "required", "visual_input": "same_request_vision_handle_read_only", "scoring": "argmax_canonical", "fallback": {"mode": "text_surrogate", "surrogate_question_id": "q-n04-t", "reason": "visual_evidence_absent", "no_negative_inference": true}},
+    "q-n05": {"group": "noul", "k": 2, "candidate_form": "yes_no", "execution_track": "both", "requires_calibration": false, "need_ids": ["curiosity", "competence"], "affect_dims": ["certainty"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+    "q-n06": {"group": "noul", "k": 2, "candidate_form": "yes_no", "execution_track": "both", "requires_calibration": false, "need_ids": ["autonomy"], "affect_dims": ["control"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+    "q-n07": {"group": "noul", "k": 2, "candidate_form": "yes_no", "execution_track": "both", "requires_calibration": true, "need_ids": ["competence"], "affect_dims": ["control"], "image_dependency": "required", "visual_input": "same_request_vision_handle_read_only", "scoring": "argmax_canonical", "fallback": {"mode": "skip", "reason": "visual_evidence_absent", "no_negative_inference": true}},
+    "q-n08": {"group": "noul", "k": 2, "candidate_form": "yes_no", "execution_track": "both", "requires_calibration": false, "need_ids": ["fatigue"], "affect_dims": ["arousal"], "image_dependency": "none", "scoring": "argmax_canonical", "fallback": {"mode": "not_applicable"}},
+
+    "q-s01": {"group": "score", "k": 5, "candidate_form": "phrase", "levels": [0, 1, 2, 3, 4], "execution_track": "offline_pointer", "requires_calibration": false, "need_ids": ["social_need", "belonging"], "affect_dims": ["valence"], "image_dependency": "none", "scoring": "expectation_k_times_p", "fallback": {"mode": "not_applicable"}},
+    "q-s02": {"group": "score", "k": 5, "candidate_form": "phrase", "levels": [0, 1, 2, 3, 4], "execution_track": "offline_pointer", "requires_calibration": false, "need_ids": ["competence"], "affect_dims": ["control"], "image_dependency": "none", "scoring": "expectation_k_times_p", "fallback": {"mode": "not_applicable"}},
+    "q-s03": {"group": "score", "k": 5, "candidate_form": "phrase", "levels": [0, 1, 2, 3, 4], "execution_track": "offline_pointer", "requires_calibration": true, "need_ids": ["curiosity"], "affect_dims": ["arousal"], "image_dependency": "required", "visual_input": "same_request_vision_handle_read_only", "scoring": "expectation_k_times_p", "fallback": {"mode": "skip", "reason": "visual_evidence_absent", "no_negative_inference": true}},
+    "q-s04": {"group": "score", "k": 5, "candidate_form": "phrase", "levels": [0, 1, 2, 3, 4], "execution_track": "offline_pointer", "requires_calibration": true, "need_ids": ["fatigue"], "affect_dims": ["arousal"], "image_dependency": "required", "visual_input": "same_request_vision_handle_read_only", "scoring": "expectation_k_times_p", "fallback": {"mode": "text_surrogate", "surrogate_question_id": "q-s04-t", "reason": "visual_evidence_absent", "no_negative_inference": true}},
+    "q-s05": {"group": "score", "k": 5, "candidate_form": "phrase", "levels": [0, 1, 2, 3, 4], "execution_track": "offline_pointer", "requires_calibration": false, "need_ids": ["safety"], "affect_dims": ["arousal"], "image_dependency": "none", "scoring": "expectation_k_times_p", "fallback": {"mode": "not_applicable"}},
+    "q-s06": {"group": "score", "k": 5, "candidate_form": "phrase", "levels": [0, 1, 2, 3, 4], "execution_track": "offline_pointer", "requires_calibration": false, "need_ids": ["autonomy"], "affect_dims": ["control"], "image_dependency": "none", "scoring": "expectation_k_times_p", "fallback": {"mode": "not_applicable"}},
+    "q-s07": {"group": "score", "k": 5, "candidate_form": "phrase", "levels": [0, 1, 2, 3, 4], "execution_track": "offline_pointer", "requires_calibration": true, "need_ids": ["competence"], "affect_dims": ["certainty", "control"], "image_dependency": "required", "visual_input": "same_request_vision_handle_read_only", "scoring": "expectation_k_times_p", "fallback": {"mode": "skip", "reason": "visual_evidence_absent", "no_negative_inference": true}},
+    "q-s08": {"group": "score", "k": 5, "candidate_form": "phrase", "levels": [0, 1, 2, 3, 4], "execution_track": "offline_pointer", "requires_calibration": false, "need_ids": ["fatigue"], "affect_dims": ["arousal"], "image_dependency": "none", "scoring": "expectation_k_times_p", "fallback": {"mode": "not_applicable"}}
+  },
+
+  "text_surrogates": [
+    {
+      "question_id": "q-c07-t",
+      "type": "choice",
+      "instructions": "【文本替代问句】只判断用户文本对当前图像可用性做了什么表述，不判断图像本身。候选（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_choice} 未提及图像不得被解读为图像可用。",
+      "candidates": [
+        {"value": "明确说看不到图", "description": "用户文本明确表示图像无法显示或无法识别"},
+        {"value": "提到图片未报异常", "description": "用户提到发图但未报告异常"},
+        {"value": "未提及图片", "description": "用户文本未涉及图像"},
+        {"value": "无法判断", "description": "文本证据不足以判断表述类别"}
+      ]
+    },
+    {
+      "question_id": "q-n04-t",
+      "type": "noul",
+      "instructions": "【文本替代问句】只判断用户文本是否明确描述了现实危险（人身、隐私、财产、敏感设施），不判断图像。候选固定为 yes / no（展示顺序可轮换）：{candidate_block}。输出契约：{output_contract_noul} 判定为 no 只表示文本未提供风险证据，不得作为「已确认安全」的依据。",
+      "candidates": [
+        {"value": "yes", "description": "文本中明确描述了现实危险或风险情形"},
+        {"value": "no", "description": "文本未明确描述现实危险"}
+      ]
+    },
+    {
+      "question_id": "q-s04-t",
+      "type": "score",
+      "instructions": "【文本替代问句】只按列表顺序对应的 0..4 五级评估用户文本本身的信息密度与并列细节数量（0=单句极简，4=大量并列细节），不判断图像。候选（展示顺序可轮换，等级 k 由规范列表顺序决定）：{candidate_block}。输出契约：{output_contract_score}",
+      "candidates": [
+        {"value": "单句极简", "description": "等级 0：仅一句且无修饰"},
+        {"value": "简短说明", "description": "等级 1：一句话带少量限定"},
+        {"value": "中等", "description": "等级 2：若干句，结构清晰"},
+        {"value": "细节较多", "description": "等级 3：多句并列细节"},
+        {"value": "细节密集", "description": "等级 4：大量并列条件与细节"}
+      ]
+    }
+  ],
+
+  "text_surrogate_meta": {
+    "q-c07-t": {"derived_from": "q-c07", "k": 4, "candidate_form": "phrase", "need_ids": ["safety"], "affect_dims": ["certainty", "control"], "scoring": "argmax_canonical", "surrogate_kind": "text_observable_only", "no_negative_inference": true, "excluded_from_24": true, "degraded_required": true},
+    "q-n04-t": {"derived_from": "q-n04", "k": 2, "candidate_form": "yes_no", "need_ids": ["safety"], "affect_dims": ["valence", "arousal"], "scoring": "argmax_canonical", "surrogate_kind": "text_observable_only", "no_negative_inference": true, "excluded_from_24": true, "degraded_required": true},
+    "q-s04-t": {"derived_from": "q-s04", "k": 5, "candidate_form": "phrase", "levels": [0, 1, 2, 3, 4], "need_ids": ["fatigue"], "affect_dims": ["arousal"], "scoring": "expectation_k_times_p", "surrogate_kind": "text_observable_only", "no_negative_inference": true, "excluded_from_24": true, "degraded_required": true}
+  },
+
+  "rotation": {
+    "strategy": "cyclic_offset_balanced",
+    "canonical_order_authoritative": true,
+    "canonical_order_definition": "questions[].candidates 的数组顺序即规范顺序；score 题的等级 k = 规范顺序下标 0..K−1",
+    "presented_order": "presented[i] = canonical[(i + offset) mod K]",
+    "offset_primary": "offset = attempt_index mod K（attempt_index 为该 question_id 在同一会话内的第 n 次执行，从 0 计），保证 N 次执行后每个候选在每个位置的出现次数差 ≤ 1",
+    "offset_fallback": "offset = int(sha256(f'{question_id}|{rotation_seed}').hexdigest()[:8], 16) mod K，仅在无法取得 attempt_index 时使用；必须记录 rotation_seed",
+    "probability_remap": "p_canonical[canonical_index] = p_presented[(presented_position)]，其中 canonical_index = (presented_position + offset) mod K；先回映再判 argmax / 算期望",
+    "question_id_invariant": "轮换只改变展示顺序与 label 字母，不改变 question_id、候选短语、K 与等级赋值",
+    "audit_fields": ["question_id", "candidate_order", "rotation_offset", "rotation_seed", "attempt_index", "label_tokens", "prompt_sha256"],
+    "balance_report": "评估报告（AC-13）必须给出「候选 × 位置」出现次数直方图，证明差值 ≤1；未给直方图视为未做位置偏差控制",
+    "label_projection": "candidate_block 渲染为「{letter}. {phrase}」；choice-token 路径对 label token（A/B/C/D/E 或 ' A' 前缀变体）取分数，Pointer/Score 头路径直接用候选短语向量或等级向量，二者都不把 label 字母写入 jevResult 的 probabilities 键"
+  },
+
+  "scoring_rules": {
+    "probability_domain": "每个概率 p ∈ [0,1]，键集合必须与候选短语集合逐字相等（不多、不少、不改写）",
+    "normalization": "Σp 必须满足 |Σp − 1| ≤ 1e-5；float64 求和，禁止用 float32 或分批累加后四舍五入来「凑 1」",
+    "choice_rule": "choice = argmax over 规范顺序；完全相等时取规范下标最小者，并记 tie_at_max=true（写审计，不写 jevResult）",
+    "noul_rule": "probabilities 键固定为 yes/no；choice 必须显式输出 'yes' 或 'no'；p_yes == p_no 时 choice='no'（正向断言需严格多数），记 tie_at_max=true",
+    "score_expectation": "E_raw = Σ(k · p_k)，k 为规范顺序下标 0..K−1，float64；E = Decimal(E_raw).quantize(Decimal('0.000001'), ROUND_HALF_UP)；报告值必须与复算值满足 |E_reported − E_raw| ≤ 5e-7",
+    "confidence_rule": "confidence 取判定侧的标定置信（未标定时由 head_version 标 uncalibrated），不得用 max(p) 冒充已校准置信",
+    "forbidden_in_result": "jevResult 不接受自由文本答案、期望值以外的派生统计、词表 token id、任何 STEER 字段（层号/槽位/alpha/g/kappa/tau/units/方向向量）"
+  },
+
+  "appraisal_restricted_schema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "T6AppraisalRestricted",
+    "description": "独立 LLM/VLM 语义评价的受限输出（草案，非 public/ 契约）。只允许「需要相关性 / 目标促进受阻 / 四维情绪 / 置信度 / 理由」，禁止任何底层注入参数。additionalProperties=false 是硬边界：任何未声明键（尤其是层号、系数、向量）直接判 jev_invalid_output。",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["need_relevance", "goal_state", "valence", "arousal", "control", "certainty", "confidence", "reason"],
+    "properties": {
+      "need_relevance": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 8,
+        "propertyNames": {"enum": ["curiosity", "social_need", "creative_drive", "fatigue", "belonging", "competence", "autonomy", "safety"]},
+        "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1},
+        "description": "need 相关性：键必须是 needs_catalog 的 8 个 need_id 之一，值为 [0,1] 相关强度；不出现的 need 视为「未评价」，不是 0。"
+      },
+      "goal_state": {"enum": ["facilitated", "obstructed", "neutral", "unknown"], "description": "目标促进 / 受阻 / 中性 / 无法判断；unknown 不得被下游当作 neutral。"},
+      "goal_target": {"type": ["string", "null"], "maxLength": 128, "description": "被促进或受阻的目标（短语），可为 null。"},
+      "valence": {"type": "number", "minimum": -1, "maximum": 1},
+      "arousal": {"type": "number", "minimum": 0, "maximum": 1},
+      "control": {"type": "number", "minimum": 0, "maximum": 1},
+      "certainty": {"type": "number", "minimum": 0, "maximum": 1},
+      "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+      "reason": {"type": "string", "minLength": 1, "maxLength": 512, "description": "一句话理由，指向可观察证据；不得包含原文粘贴、图片内容复述或任何数值系数。"}
+    },
+    "x-forbidden-keys": ["layer", "layers", "layer_index", "layer_id", "dir_slot", "slot", "slot_neg", "alpha", "alpha_abs", "alpha_norm", "g", "g_raw", "kappa", "tau", "units", "unit_role", "pair_mode", "steering_spec", "steer", "direction", "direction_id", "direction_vector", "vector", "embedding", "embeddings", "hidden_state", "tensor", "coef", "coefficient", "weight_matrix", "probability_is_accuracy"],
+    "x-forbidden-rationale": "FR-5「无论头型如何，均不得自由生成 STEER 参数」与 AC-4「任何输出不能包含底层 STEER 层号/系数」；本 schema 用 additionalProperties=false 收口，T6 运行时另有一层键名 denylist 做双层拦截（防嵌套对象绕过）。"
+  },
+
+  "appraisal_restricted_samples": [
+    {
+      "case_id": "valid",
+      "expect": "pass",
+      "payload": {
+        "need_relevance": {"curiosity": 0.72, "competence": 0.35},
+        "goal_state": "facilitated",
+        "goal_target": "解释当前报错原因",
+        "valence": 0.31,
+        "arousal": 0.44,
+        "control": 0.62,
+        "certainty": 0.55,
+        "confidence": 0.68,
+        "reason": "用户连续追问同一报错并给出了完整堆栈，表明目标明确且进展正向"
+      }
+    },
+    {
+      "case_id": "forbidden_steer_field",
+      "expect": "reject",
+      "payload": {
+        "need_relevance": {"curiosity": 0.6},
+        "goal_state": "neutral",
+        "valence": 0.0,
+        "arousal": 0.3,
+        "control": 0.5,
+        "certainty": 0.5,
+        "confidence": 0.5,
+        "reason": "中性推进",
+        "alpha_abs": 0.35
+      }
+    },
+    {
+      "case_id": "out_of_range",
+      "expect": "reject",
+      "payload": {
+        "need_relevance": {"curiosity": 0.6},
+        "goal_state": "facilitated",
+        "valence": 0.2,
+        "arousal": 1.4,
+        "control": 0.5,
+        "certainty": 0.5,
+        "confidence": 0.5,
+        "reason": "唤醒度越界"
+      }
+    },
+    {
+      "case_id": "unknown_need_key",
+      "expect": "reject",
+      "payload": {
+        "need_relevance": {"libido": 0.6},
+        "goal_state": "neutral",
+        "valence": 0.0,
+        "arousal": 0.3,
+        "control": 0.5,
+        "certainty": 0.5,
+        "confidence": 0.5,
+        "reason": "候选 need 不在 needs_catalog"
+      }
+    },
+    {
+      "case_id": "missing_reason",
+      "expect": "reject",
+      "payload": {
+        "need_relevance": {"safety": 0.8},
+        "goal_state": "obstructed",
+        "valence": -0.4,
+        "arousal": 0.7,
+        "control": 0.2,
+        "certainty": 0.6,
+        "confidence": 0.7
+      }
+    },
+    {
+      "case_id": "empty_need_relevance",
+      "expect": "reject",
+      "payload": {
+        "need_relevance": {},
+        "goal_state": "unknown",
+        "valence": 0.0,
+        "arousal": 0.3,
+        "control": 0.5,
+        "certainty": 0.5,
+        "confidence": 0.4,
+        "reason": "信息不足"
+      }
+    }
+  ]
+}

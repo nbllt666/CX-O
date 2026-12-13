@@ -1,0 +1,38 @@
+{
+  "scenario": "payload.lifecycle",
+  "input": {
+    "event": {
+      "schema_version": 1,
+      "event_id": "evt-lifecycle-1",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "seq": 16,
+      "ts": "2026-12-12T12:04:00Z",
+      "type": "lifecycle",
+      "privacy_class": "local_metadata",
+      "causation_id": null,
+      "evidence_refs": [],
+      "state_version": 19,
+      "payload": {
+        "event": "degraded",
+        "component": "vision_pipeline",
+        "reason": "校准注册表版本失配，视觉证据降为 shadow，fusion_delta 归零",
+        "state_version": 19,
+        "ts": "2026-12-12T12:04:00Z"
+      }
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "state_version_advanced_to": 19,
+    "payload_definition": "lifecyclePayload（ext）",
+    "event_payload_union_accepts": true,
+    "lifecycle_subtype": "degraded",
+    "degraded_requires_reason": true,
+    "payload_state_version_equals_envelope": true,
+    "component_level_not_turn_level": true,
+    "no_content_fields_allowed": true
+  }
+}

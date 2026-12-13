@@ -1,0 +1,38 @@
+{
+  "scenario": "intent.superseded",
+  "input": {
+    "now": "2026-12-12T12:00:06Z",
+    "intent": {
+      "intent_id": "intent-2",
+      "intent_version": 5,
+      "state_version": 13,
+      "cxo_agent_id": "agent-default",
+      "episode_id": "episode-1",
+      "direction_selection": {
+        "mode": "hybrid",
+        "directions": [
+          { "dir_id": "dir-2", "dir_slot": 1, "polarity": "negative", "alpha_abs": 0.35, "weight": 0.4 }
+        ]
+      },
+      "confidence": 0.68,
+      "ttl_s": 30,
+      "status": "superseded",
+      "reason": "新 appraisal 将方向从 dir-1 正向改为 dir-2 负向，intent_version 由 4 升到 5",
+      "evidence_refs": [{ "kind": "event", "ref": "evt-appraisal-1", "sha256": null }]
+    },
+    "previous_intent_version": 4
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "inject": false,
+    "binding_issued": false,
+    "status_after": "superseded",
+    "superseded_by_intent_version": 5,
+    "previous_intent_version_not_executable": 4,
+    "intent_version_must_be_monotonic": true,
+    "old_binding_on_previous_version_rejected": true,
+    "old_binding_error_code": "intent_state_version_stale"
+  }
+}

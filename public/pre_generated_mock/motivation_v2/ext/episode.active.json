@@ -1,0 +1,37 @@
+{
+  "scenario": "episode.active",
+  "input": {
+    "now": "2026-12-12T12:00:05Z",
+    "episode": {
+      "episode_id": "episode-1",
+      "cxo_agent_id": "agent-default",
+      "state_version": 12,
+      "need_ids": ["curiosity", "competence"],
+      "started_at": "2026-12-12T11:59:00Z",
+      "updated_at": "2026-12-12T12:00:05Z",
+      "ended_at": null,
+      "valence": 0.25,
+      "arousal": 0.4,
+      "control": 0.7,
+      "certainty": 0.6,
+      "confidence": 0.55,
+      "appraisal": {"source": "jev", "degraded": false},
+      "evidence_refs": [
+        {"kind": "event", "ref": "evt-obs-text-1", "sha256": null},
+        {"kind": "episode", "ref": "episode-1", "sha256": null}
+      ],
+      "status": "active"
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "status_after": "active",
+    "state_version_advanced_to": 12,
+    "ended_at_must_be_null_while_active": true,
+    "decay_started": false,
+    "evidence_refs_required": true,
+    "evidence_refs_must_be_resolvable": true
+  }
+}

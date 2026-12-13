@@ -1,0 +1,22 @@
+{
+  "scenario": "qwen4.unsupported",
+  "input": {
+    "model": "qwen4-32b-instruct",
+    "capability_query": {
+      "model": "qwen4-32b-instruct",
+      "affect_directions": true,
+      "steer_supported": true
+    },
+    "requested_directions_dir": "dirs/q36"
+  },
+  "expected": {
+    "error_code": "unsupported_model_for_affect",
+    "http_status": 409,
+    "retry": "no",
+    "directions_loaded": false,
+    "q36_directions_loaded": false,
+    "steer_injected": false,
+    "model_incompatible_parent_code": "model_incompatible",
+    "chat_continues": true
+  }
+}

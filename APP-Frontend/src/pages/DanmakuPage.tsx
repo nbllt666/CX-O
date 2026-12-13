@@ -56,6 +56,17 @@ export default function DanmakuPage() {
     setVisible(true);
   }, [setVisible]);
 
+  // 托盘菜单/全局快捷键切换显隐：主进程回播 danmaku:visibility-changed，
+  // 此处同步到 store 的显隐记忆，避免重启后按过期 visible 恢复窗口。
+  useEffect(() => {
+    const unsubscribe = window.electronAPI?.onDanmakuVisibility?.((visible) => {
+      setVisible(visible);
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, [setVisible]);
+
   // 置顶：挂载时应用持久化值，后续切换即时同步主进程
   useEffect(() => {
     void window.electronAPI?.setAlwaysOnTop(alwaysOnTop);

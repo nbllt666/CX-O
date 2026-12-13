@@ -40,6 +40,9 @@ export function SubtitleDisplay({
   const [displayedText, setDisplayedText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
+  /** 字幕容器实测宽度（未布局/测试环境下为 0，此时不做裁剪） */
+  const [boxWidth, setBoxWidth] = useState(0);
+  const boxRef = useRef<HTMLDivElement | null>(null);
 
   const rafRef = useRef<number>(0);
   const charIndexRef = useRef(0);
@@ -140,6 +143,28 @@ export function SubtitleDisplay({
     };
   }, []);
 
+  // 容器宽度实测：容器宽度随内容自适应（上限为可用宽度），长文本时量到可用的真实宽度，
+  // 用于估算每行可容纳字数；未布局（clientWidth = 0）时不测量，也就不会裁剪。
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const w = el.clientWidth;
+    if (w > 0 && w !== boxWidth) setBoxWidth(w);
+  });
+
+  // 累计式字幕（如 live 分片累加、上限 4000 字）会远超 maxLines 行高，
+  // 而容器 overflow: hidden 只会把**尾部**新内容裁掉 → 渲染前先取尾部可见窗口。
+  // OBS 采集需要稳定画面，故不引入滚动条，只保留最新的 maxLines 行内容。
+  const paddingX = 48; // 容器 px-6 左右内边距合计
+  const contentWidth = boxWidth - paddingX;
+  // 中文等全角字符约合 1 个字宽（fontSize），据此估算每行字数
+  const charsPerLine = contentWidth > 0 ? Math.max(1, Math.floor(contentWidth / fontSize)) : 0;
+  const visibleChars = charsPerLine * maxLines;
+  const visibleText =
+    visibleChars > 0 && displayedText.length > visibleChars
+      ? displayedText.slice(displayedText.length - visibleChars)
+      : displayedText;
+
   const positionStyle: CSSProperties = (() => {
     switch (position) {
       case 'top':
@@ -159,6 +184,7 @@ export function SubtitleDisplay({
       style={{ ...positionStyle, zIndex: 20, pointerEvents: 'none' }}
     >
       <div
+        ref={boxRef}
         className="rounded-xl px-6 py-3"
         style={{
           backgroundColor: background,
@@ -171,7 +197,7 @@ export function SubtitleDisplay({
           textShadow: '0 1px 3px rgba(0,0,0,0.4)',
         }}
       >
-        <span>{displayedText}</span>
+        <span>{visibleText}</span>
         {isTyping && (
           <span
             className="ml-1 inline-block h-[1em] w-[2px] align-middle animate-pulse"

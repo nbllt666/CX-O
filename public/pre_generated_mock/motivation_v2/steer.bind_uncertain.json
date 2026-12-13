@@ -1,0 +1,37 @@
+{
+  "scenario": "steer.bind_uncertain",
+  "input": {
+    "engine_state": {
+      "commit_acknowledged": false,
+      "partial_units_applied": true,
+      "last_error": "ack_timeout",
+      "session_rebuildable": true
+    },
+    "binding": {
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "steer_request_id": 1001,
+      "state_version": 7,
+      "intent_id": "intent-1",
+      "intent_version": 1,
+      "engine_slot": 0,
+      "binding_id": "binding-1",
+      "candidate_execution_hash": "40b7d0f4b32b043b657a19ea1b049dc4807b2638d805f614436610206de6b919",
+      "a10_attestation_id": "a10-q36-1",
+      "expires_at": "2026-12-12T12:00:05Z",
+      "status": "committed"
+    }
+  },
+  "expected": {
+    "assume_identity": false,
+    "resolution": "cleanup_then_rebuild",
+    "null_restart_max_count": 1,
+    "null_restart_requires_safe_session_confirm": true,
+    "error_code": "decision_binding_rejected",
+    "retry": "safe_restart_once",
+    "binding_status_after": "rejected",
+    "reuse_partial_binding_allowed": false
+  }
+}

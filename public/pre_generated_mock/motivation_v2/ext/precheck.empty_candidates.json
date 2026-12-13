@@ -1,0 +1,28 @@
+{
+  "scenario": "precheck.empty_candidates",
+  "input": {
+    "precheck": {
+      "steer_request_id": 1002,
+      "candidates": [],
+      "expires_at": "2026-12-12T12:00:30Z"
+    },
+    "request": {
+      "cxo_agent_id": "agent-default",
+      "state_version": 12,
+      "intent_id": "intent-1",
+      "intent_version": 3
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "precheck_accepted": true,
+    "candidates_count": 0,
+    "inject": false,
+    "binding_issued": false,
+    "reason": "no_candidates",
+    "chat_continues_null": true,
+    "state_version_unchanged": true,
+    "empty_candidates_is_not_an_error": true
+  }
+}

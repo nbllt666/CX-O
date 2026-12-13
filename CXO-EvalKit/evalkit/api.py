@@ -1,6 +1,11 @@
 """CXO-EvalKit FastAPI 应用。"""
 from __future__ import annotations
 
+import logging
+import os
+import sqlite3
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Response
@@ -13,6 +18,11 @@ from evalkit.runner import start_run
 from evalkit.store import TERMINAL_STATUSES, EvalStore
 from evalkit.suites import list_suites
 
+logger = logging.getLogger(__name__)
+
+# 启动恢复写入的 error 摘要：run 由 daemon 线程执行，进程退出后线程消失，状态需人工/启动兜底回收
+_RESTART_ERROR = "服务重启：run 执行被中断（启动恢复将残留 running 状态置为 error）"
+
 
 class RunRequest(BaseModel):
     """POST /api/v1/runs 请求体。"""
@@ -21,11 +31,42 @@ class RunRequest(BaseModel):
     config_overrides: Dict[str, Any] = Field(default_factory=dict)
 
 
+def _recover_interrupted_runs(store: EvalStore) -> None:
+    """启动恢复：把上个进程遗留的 running run 置为 error 终态并写入 error 摘要。
+
+    run 由 daemon 线程执行，进程崩溃/重启后线程消失但库里仍是 running，前端会一直轮询且
+    无法拉取报告。此处统一回收为 error，使前端能拿到终态。异常仅告警，不阻断启动。
+    """
+    db_path = os.path.join(store.data_dir, "evalkit.db")
+    try:
+        conn = sqlite3.connect(db_path, timeout=5)
+        try:
+            with conn:
+                cursor = conn.execute(
+                    "UPDATE runs SET status = 'error', finished_at = ?, error = ? "
+                    "WHERE status = 'running'",
+                    (datetime.now(timezone.utc).isoformat(), _RESTART_ERROR),
+                )
+            if cursor.rowcount:
+                logger.warning("启动恢复：%d 个遗留 running run 已置为 error", cursor.rowcount)
+        finally:
+            conn.close()
+    except Exception as exc:  # 恢复失败不得阻断启动
+        logger.warning("启动恢复失败，遗留 running run 未回收: %s", exc)
+
+
 def create_app(config: Optional[EvalConfig] = None) -> FastAPI:
     """应用工厂，便于测试注入隔离配置。config 为 None 时走 load_config 默认链。"""
     cfg = config if config is not None else load_config(None)
     store = EvalStore(cfg.data_dir)
-    app = FastAPI(title="CXO-EvalKit", version=__version__)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        """启动时回收上个进程遗留的 running run（无终态会导致前端一直转圈）。"""
+        _recover_interrupted_runs(store)
+        yield
+
+    app = FastAPI(title="CXO-EvalKit", version=__version__, lifespan=lifespan)
 
     @app.get("/api/v1/health")
     def health() -> Dict[str, Any]:

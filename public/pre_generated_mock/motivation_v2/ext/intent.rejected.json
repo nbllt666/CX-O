@@ -1,0 +1,37 @@
+{
+  "scenario": "intent.rejected",
+  "input": {
+    "now": "2026-12-12T12:00:04Z",
+    "intent": {
+      "intent_id": "intent-2",
+      "intent_version": 4,
+      "state_version": 12,
+      "cxo_agent_id": "agent-default",
+      "episode_id": "episode-1",
+      "direction_selection": {
+        "mode": "affect",
+        "directions": [
+          { "dir_id": "dir-1", "dir_slot": 0, "polarity": "positive", "alpha_abs": 0.6, "weight": 0.5 }
+        ]
+      },
+      "confidence": 0.4,
+      "ttl_s": 30,
+      "status": "rejected",
+      "reason": "safety 需稳态维持，本轮拒绝向 dir-1 注入正向增量",
+      "evidence_refs": [{ "kind": "event", "ref": "evt-appraisal-1", "sha256": null }]
+    },
+    "previous_intent_version": 3
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "inject": false,
+    "binding_issued": false,
+    "status_after": "rejected",
+    "reason_recorded": true,
+    "rejected_without_reason_rejected_by_schema": true,
+    "intent_version_unchanged": 4,
+    "reason_must_be_non_null_long_text": true
+  }
+}

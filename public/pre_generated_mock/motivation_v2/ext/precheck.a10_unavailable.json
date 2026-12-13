@@ -1,0 +1,41 @@
+{
+  "scenario": "precheck.a10_unavailable",
+  "input": {
+    "precheck": {
+      "steer_request_id": 1003,
+      "candidates": [
+        {
+          "candidate_id": "cand-a10-missing",
+          "candidate_execution_hash": "40b7d0f4b32b043b657a19ea1b049dc4807b2638d805f614436610206de6b919",
+          "a10_status": "unavailable",
+          "direction_ids": ["dir-1"]
+        },
+        {
+          "candidate_id": "cand-a10-coverage",
+          "candidate_execution_hash": "08fefd1f4d9599438ae0a7142be787af5f6c799d382e5d484e0892d3032885d7",
+          "a10_status": "coverage_mismatch",
+          "direction_ids": ["dir-1", "dir-2"]
+        }
+      ],
+      "expires_at": "2026-12-12T12:00:30Z"
+    },
+    "request": {
+      "cxo_agent_id": "agent-default",
+      "state_version": 12,
+      "intent_id": "intent-1",
+      "intent_version": 3
+    }
+  },
+  "expected": {
+    "error_code": "a10_unavailable",
+    "http_status": 409,
+    "precheck_accepted": true,
+    "inject": false,
+    "binding_issued": false,
+    "filtered_candidates": ["cand-a10-missing", "cand-a10-coverage"],
+    "injectable_candidates_count": 0,
+    "retry": "after_repair",
+    "null_continue_allowed": true,
+    "a10_status_vs_attestation_verdict": "已收敛（D-12 关闭）：a10Attestation.a10_status 与 precheckResult.candidates[].a10_status 同词表（passed/unavailable/coverage_mismatch），verdict→a10_status 映射由 ext schema allOf 强制（pass→passed，fail/unavailable→unavailable，coverage_mismatch→coverage_mismatch）"
+  }
+}

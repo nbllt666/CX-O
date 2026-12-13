@@ -116,6 +116,198 @@ def _parse_mode_weights(raw: str) -> Any:
     return ModeWeights()
 
 
+def _chapter_rule_mapping(chapters: Any) -> dict[str, Any]:
+    """把 ``dreamtalk.chapters`` 配置节归一为 ``ChapterRule.from_mapping`` 认得的映射。
+
+    ``emotion_threshold``（配置键）与 ``emotion_turn_threshold``（章节规则字段）名称不同，
+    在此就地收敛，避免装配点两处各写一套键名。``None`` / 非映射返回空映射。
+    """
+    if chapters is None:
+        return {}
+    raw = chapters.model_dump() if hasattr(chapters, "model_dump") else dict(chapters or {})
+    if not raw:
+        return {}
+    return {
+        "enabled": bool(raw.get("enabled", False)),
+        "turns_per_chapter": raw.get("turns_per_chapter", 4),
+        "plot_markers": list(raw.get("plot_markers") or ()),
+        "emotion_turn_threshold": raw.get("emotion_threshold", 0.45),
+    }
+
+
+def _build_affect_client() -> Any:
+    """装配 CX-S 受保护判定客户端（基址取 ``autonomy.motivation_v2.cx_s_base_url``）。
+
+    装配失败（配置缺失/损坏）返回 ``None``：章节判定退化为"来源不可用"，不阻断启动。
+    客户端本身不发起网络，构造无副作用；判定失败由调用点按降级路径处理。
+    """
+    try:
+        from server.autonomy.core.affect.client import AffectClient
+
+        autonomy = getattr(get_settings().config, "autonomy", None)
+        section = getattr(autonomy, "motivation_v2", None)
+        base_url = str(getattr(section, "cx_s_base_url", "") or "") or "http://127.0.0.1:8082"
+        return AffectClient(base_url=base_url)
+    except Exception as exc:  # noqa: BLE001 - 客户端装配失败不得阻断启动
+        logger.warning(f"章节判定 CX-S 客户端装配失败，判定按不可用处理: {exc}")
+        return None
+
+
+def _normalize_chapter_decision(decision: Any) -> dict[str, Any] | None:
+    """把 CX-S ``Decision`` 归一为章节判定四件套；缺方向即视为无判定（不伪造）。
+
+    ``direction`` 取 ``dir_id``（与 ``direction_ref`` 同源），无 ``dir_id`` 时回落情绪词；
+    ``knob`` 取 CX-S 已解析的 ``knob.emotion_intensity``（0~1），缺失时用 ``intensity``。
+    """
+    if not isinstance(decision, dict):
+        return None
+    direction = decision.get("dir_id") or decision.get("emotion_word")
+    if not isinstance(direction, str) or not direction.strip():
+        return None
+    intent = decision.get("intent")
+    intent_id = None
+    if isinstance(intent, dict):
+        raw_intent_id = intent.get("intent_id")
+        intent_id = str(raw_intent_id) if raw_intent_id else None
+    knob_info = decision.get("knob")
+    raw_knob = knob_info.get("emotion_intensity") if isinstance(knob_info, dict) else None
+    try:
+        knob = float(raw_knob if raw_knob is not None else decision.get("intensity") or 0.0)
+    except (TypeError, ValueError):
+        knob = 0.0
+    try:
+        intensity = float(decision.get("intensity") or 0.0)
+    except (TypeError, ValueError):
+        intensity = 0.0
+    return {
+        "direction": direction.strip(),
+        "intensity": max(0.0, min(1.0, intensity)),
+        "knob": max(0.0, min(1.0, knob)),
+        "intent_id": intent_id,
+    }
+
+
+def _build_chapter_decider(affect_client: Any = None) -> Any:
+    """构造章节判定 callable（``payload -> Mapping``）：判定与推理一律归 CX-S。
+
+    判定顺序：
+
+    1. CX-S 受保护判定端点（``AffectClient.decide`` → ``/v1/affect/decision``，与
+       ``server.autonomy.core.affect.knob.DECISION_ENDPOINT`` 同一路径）——成功即返回
+       CX-S 的 ``方向/强度/knob/intent_id``，标 ``source="cxs"``、``degraded=False``；
+    2. CX-S 不可用（503/超时/拒绝）→ 回退 policy 的情绪标签口径（``(valence, arousal)``
+       两轴均值定强度/旋钮），标 ``source="fallback_local"``、``degraded=True``；
+    3. 未装配客户端 → 同上本地标签，标 ``source="unavailable"``；
+    4. 无 episode 证据或任何异常 → 返回 ``None``，由 ``ChapterBinder`` 回退上一章 /
+       空绑定，**绝不阻断**梦境生成。
+
+    本地标签只作降级证据，**永不自称** ``source="cxs"``（严守"判定归 CX-S"）。
+    """
+
+    def _decide(payload: dict[str, Any]) -> Any:
+        try:
+            # 标签口径归 policy 所有（单一真相源），装配层不复刻阈值
+            from server.autonomy.core.affect.policy import _emotion_label
+            from server.services.emotion_instruction_service import get_affect_channel
+
+            episode = get_affect_channel().current_episode()
+        except Exception as exc:  # noqa: BLE001 - 判定通道不可用不得阻断梦境
+            logger.debug(f"DreamTalk 章节判定通道不可用，按无判定处理: {exc}")
+            return None
+        if not isinstance(episode, dict) or not episode:
+            return None
+        try:
+            valence = float(episode.get("valence") or 0.0)
+            arousal = float(episode.get("arousal") or 0.0)
+        except (TypeError, ValueError):
+            return None
+        intensity = max(0.0, min(1.0, (abs(valence) + abs(arousal)) / 2.0))
+        local = {
+            "direction": _emotion_label(valence, arousal),
+            "intensity": intensity,
+            "knob": intensity,
+            "intent_id": None,
+        }
+        if affect_client is None:
+            return {**local, "source": "unavailable", "degraded": True}
+        chapter = payload.get("chapter") if isinstance(payload, dict) else None
+        chapter_id = chapter.get("chapter_id") if isinstance(chapter, dict) else None
+        try:
+            decision = affect_client.decide(
+                None,
+                episode,
+                knob=intensity,
+                trace_id=f"dreamtalk-chapter:{chapter_id}" if chapter_id else "dreamtalk-chapter",
+            )
+        except Exception as exc:  # noqa: BLE001 - CX-S 不可用 → 本地降级，不阻断梦境
+            logger.debug(f"章节判定 CX-S 不可用，回退本地标签: {exc}")
+            return {**local, "source": "fallback_local", "degraded": True}
+        remote = _normalize_chapter_decision(decision)
+        if remote is None:
+            return {**local, "source": "fallback_local", "degraded": True}
+        return {**remote, "source": "cxs", "degraded": False}
+
+    return _decide
+
+
+def _build_chapter_injector() -> Any:
+    """构造章节绑定发布 callable（接收章节记录字典），经既有 WS 通道广播。
+
+    事件形状与 DreamTalk 既有事件一致：``{"type": "dream.chapter_bound", "data": <章节记录>}``
+    （对齐 ``WSEventSink`` 的 ``事件名 + data`` 口径）。发布失败只降级，不影响梦境推进。
+    """
+
+    def _publish(record: dict[str, Any]) -> None:
+        try:
+            import asyncio
+
+            from server.core.websocket.manager import get_websocket_manager
+
+            coro = get_websocket_manager().broadcast(
+                {"type": "dream.chapter_bound", "data": dict(record)}
+            )
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                # 无事件循环（同步装配/测试）：就地执行，保证事件确实发出
+                asyncio.run(coro)
+                return
+            loop.create_task(coro)
+        except Exception as exc:  # noqa: BLE001 - 发布通道绝不阻断梦境链路
+            logger.debug(f"DreamTalk 章节事件发布降级: {exc}")
+
+    return _publish
+
+
+def _dreamtalk_chapter_wiring(chapters: Any) -> dict[str, Any]:
+    """组装 ``DreamTalkService`` 的章节注入参数（规则 + 判定 + 发布）。
+
+    ``enabled=false``（默认）或规则构造失败时三项全 ``None``：装配结果与未接章节
+    拐点时逐字等价（不注入判定、不发布事件）。开启时一次性构造，规则非法一律按
+    ``ChapterRule`` 自身归一（不阻断启动）。
+    """
+    closed: dict[str, Any] = {
+        "chapter_rule": None,
+        "chapter_decider": None,
+        "chapter_injector": None,
+    }
+    mapping = _chapter_rule_mapping(chapters)
+    if not mapping.get("enabled"):
+        return closed
+    try:
+        from server.autonomy.core.affect.dream_chapters import ChapterRule
+
+        rule = ChapterRule.from_mapping(mapping)
+    except Exception as exc:  # noqa: BLE001 - 章节规则不可用不得阻断启动
+        logger.warning(f"DreamTalk 章节规则装配失败，按关闭处理: {exc}")
+        return closed
+    return {
+        "chapter_rule": rule,
+        "chapter_decider": _build_chapter_decider(_build_affect_client()),
+        "chapter_injector": _build_chapter_injector(),
+    }
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -748,6 +940,8 @@ async def lifespan(app: FastAPI):
             )
             base_dir = Path(__file__).resolve().parent.parent  # CX-O-SERVER
             db_path = base_dir / cfg.db_dir / cfg.db_filename
+            # T7b：章节拐点装配（dreamtalk.chapters.enabled=false 时三项全 None，零侵入）
+            chapter_wiring = _dreamtalk_chapter_wiring(getattr(cfg, "chapters", None))
 
             service = DreamTalkService(
                 dreamer=CXOModelRouterAdapter(
@@ -777,13 +971,17 @@ async def lifespan(app: FastAPI):
                 ),
                 mode_weights=_parse_mode_weights(cfg.mode_weights),
                 enabled=cfg.enabled,
+                **chapter_wiring,
             )
             services.dreamtalk_service = service
             from server.api.routers import dreamtalk as dreamtalk_router
 
             dreamtalk_router.set_dreamtalk_service(service)
             lifespan_logger.info(
-                "DreamTalk 梦境服务已装配（db=%s, model=%s）", db_path, cfg.model
+                "DreamTalk 梦境服务已装配（db=%s, model=%s, chapters=%s）",
+                db_path,
+                cfg.model,
+                "on" if chapter_wiring["chapter_rule"] is not None else "off",
             )
             return service
         except Exception as _e:

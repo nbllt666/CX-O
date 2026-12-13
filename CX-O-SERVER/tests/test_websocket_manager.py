@@ -483,8 +483,11 @@ class TestReconnectGeneration:
 
         c1 = await manager.connect(FakeWebSocket(), client_id="c1", send_connected=False)
         await manager.connect(FakeWebSocket(), client_id="c1", send_connected=False)
+        # 重连路径本身会先释放「旧代际」的 per-client 资源（否则旧双流流水线会继续向新连接推流），
+        # 故基线取重连之后的计数；本用例只证明旧代际 disconnect 不再追加任何清理。
+        baseline = len(cleaned)
         await manager.disconnect("c1", generation=c1.generation)
-        assert cleaned == []
+        assert len(cleaned) == baseline
 
     @pytest.mark.asyncio
     async def test_new_disconnect_cleans_up(self, manager):

@@ -77,6 +77,35 @@ class AdvancedArchiver:
         4: ArchiveLevel(4, "深度归档", "归档的归档，元数据形式", 0.1, 3650),
     }
 
+    # archive_records / merge_records 共享 DDL（首次创建与去外键迁移共用一份，
+    # 避免两处定义漂移）。两张表对记忆 id 只做逻辑引用、不设硬外键：per-agent
+    # 记忆的 id 落在 Agent 专属表（memories_xxx），并不存在于默认 memories 表，
+    # 硬外键会使 per-agent 归档/合并直接抛 FOREIGN KEY constraint failed。
+    _ARCHIVE_RECORDS_DDL = """
+                CREATE TABLE IF NOT EXISTS archive_records (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    original_memory_id INTEGER NOT NULL,
+                    archive_level INTEGER DEFAULT 1,
+                    compressed_content TEXT NOT NULL,
+                    original_content TEXT NOT NULL,
+                    compression_metadata TEXT,
+                    archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    restored_at TIMESTAMP,
+                    access_count INTEGER DEFAULT 0
+                )
+            """
+
+    _MERGE_RECORDS_DDL = """
+                CREATE TABLE IF NOT EXISTS merge_records (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    merged_memory_id INTEGER NOT NULL,
+                    merged_from TEXT NOT NULL,
+                    merged_content TEXT NOT NULL,
+                    merge_metadata TEXT,
+                    merged_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """
+
     def __init__(self, memory_manager, llm_client=None):
         """初始化高级归档管理器（可选 LLM 客户端用于智能压缩/合并）。"""
         self.memory_manager = memory_manager
@@ -94,38 +123,9 @@ class AdvancedArchiver:
 
             cursor = conn.cursor()
 
-            # 归档记录表
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS archive_records (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    original_memory_id INTEGER NOT NULL,
-                    archive_level INTEGER DEFAULT 1,
-                    compressed_content TEXT NOT NULL,
-                    original_content TEXT NOT NULL,
-                    compression_metadata TEXT,
-                    archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    restored_at TIMESTAMP,
-                    access_count INTEGER DEFAULT 0,
-                    FOREIGN KEY (original_memory_id) REFERENCES memories(id)
-                )
-            """
-            )
-
-            # 记忆合并记录表
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS merge_records (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    merged_memory_id INTEGER NOT NULL,
-                    merged_from TEXT NOT NULL,
-                    merged_content TEXT NOT NULL,
-                    merge_metadata TEXT,
-                    merged_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    FOREIGN KEY (merged_memory_id) REFERENCES memories(id)
-                )
-            """
-            )
+            # 归档记录表 / 记忆合并记录表（共享 DDL，见类常量）
+            cursor.execute(self._ARCHIVE_RECORDS_DDL)
+            cursor.execute(self._MERGE_RECORDS_DDL)
 
             # 相似性记录表
             cursor.execute(
@@ -141,6 +141,9 @@ class AdvancedArchiver:
                 )
             """
             )
+
+            # 存量库去外键迁移：必须先于索引重建执行（DROP TABLE 会连带删表上的索引）
+            self._drop_legacy_foreign_keys(conn)
 
             # 创建索引
             cursor.execute(
@@ -167,8 +170,56 @@ class AdvancedArchiver:
         # finally 关闭的是池内缓存连接，后续复用需付重建代价且易触发
         # "Cannot operate on a closed database"
 
+    def _drop_legacy_foreign_keys(self, conn) -> None:
+        """把 archive_records / merge_records 的 memories(id) 硬外键迁移为逻辑引用。
+
+        CREATE TABLE IF NOT EXISTS 不会修改既有 schema：旧库仍带着硬外键，
+        ``db_mixin._get_connection`` 开启 ``PRAGMA foreign_keys=ON`` 后，per-agent
+        记忆（id 落在 Agent 专属表）归档/合并会被外键拦截。此处按 SQLite 建议的
+        「建新表 → 拷贝 → 删旧表 → 改名」流程一次性迁移。任一步失败整体回滚，
+        原表与原有外键保持不变（等价于维持现状，不影响启动）。
+        """
+        for table, ddl in (
+            ("archive_records", self._ARCHIVE_RECORDS_DDL),
+            ("merge_records", self._MERGE_RECORDS_DDL),
+        ):
+            try:
+                if not conn.execute(f"PRAGMA foreign_key_list({table})").fetchall():
+                    continue  # 已无硬外键（新建库或已迁移）
+                columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
+                col_list = ", ".join(columns)
+                tmp_table = f"{table}__no_fk"
+                new_ddl = ddl.replace(f"IF NOT EXISTS {table}", tmp_table, 1)
+
+                # PRAGMA foreign_keys 在事务内为 no-op，必须先于 BEGIN 设置
+                if conn.in_transaction:
+                    conn.commit()
+                conn.execute("PRAGMA foreign_keys=OFF")
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                    conn.execute(f"DROP TABLE IF EXISTS {tmp_table}")
+                    conn.execute(new_ddl)
+                    conn.execute(
+                        f"INSERT INTO {tmp_table} ({col_list}) SELECT {col_list} FROM {table}"
+                    )
+                    conn.execute(f"DROP TABLE {table}")
+                    conn.execute(f"ALTER TABLE {tmp_table} RENAME TO {table}")
+                    conn.execute("COMMIT")
+                    logger.info(f"已移除 {table} 对 memories(id) 的硬外键（改为逻辑引用）")
+                except Exception:
+                    conn.execute("ROLLBACK")
+                    logger.warning(f"移除 {table} 外键失败，保留原表不变", exc_info=True)
+                finally:
+                    conn.execute("PRAGMA foreign_keys=ON")
+            except Exception as e:
+                logger.warning(f"检查 {table} 外键状态失败，跳过迁移: {e}")
+
     async def archive_memory(
-        self, memory_id: int, target_level: int = 1, compress: bool = True
+        self,
+        memory_id: int,
+        target_level: int = 1,
+        compress: bool = True,
+        agent_id: str = "default",
     ) -> Optional[ArchiveRecord]:
         """归档单个记忆。
 
@@ -176,12 +227,20 @@ class AdvancedArchiver:
         - 阶段1（async）：读取原记忆 + LLM 压缩，全部 await 在进入事务段前完成；
         - 阶段2（同步事务段）：经 asyncio.to_thread 卸载到工作线程执行，
           段内无任何 await，thread_id 共享连接不再被其他协程的 commit/rollback 污染。
+
+        Args:
+            memory_id: 记忆ID
+            target_level: 目标归档级别
+            compress: 是否 LLM 压缩
+            agent_id: Agent唯一标识，决定读取/更新哪张记忆表（默认 memories 表）
         """
         try:
             # 阶段1a：获取原记忆（同步 sqlite 读同样卸载到 IO 线程，不阻塞事件循环）
-            memory = await asyncio.to_thread(self.memory_manager.get_memory, memory_id)
+            memory = await asyncio.to_thread(
+                self.memory_manager.get_memory, memory_id, agent_id=agent_id
+            )
             if not memory:
-                logger.warning(f"记忆不存在: {memory_id}")
+                logger.warning(f"记忆不存在: {memory_id}, agent={agent_id}")
                 return None
 
             original_content = memory.get("content", "")
@@ -214,6 +273,7 @@ class AdvancedArchiver:
                 compressed_content,
                 original_content,
                 compression_metadata,
+                agent_id,
             )
 
         except Exception as e:
@@ -227,6 +287,7 @@ class AdvancedArchiver:
         compressed_content: str,
         original_content: str,
         compression_metadata: Dict[str, Any],
+        agent_id: str = "default",
     ) -> ArchiveRecord:
         """archive_memory 阶段2 的同步事务段（仅供 asyncio.to_thread 调度）。
 
@@ -240,6 +301,8 @@ class AdvancedArchiver:
             raise RuntimeError("无法获取数据库连接")
 
         cursor = conn.cursor()
+        # 复用 MemoryManager 既有的表名解析机制：default → memories，其余 → Agent 专属表
+        table_name = self.memory_manager._get_table_name(agent_id)
 
         try:
             cursor.execute(
@@ -262,8 +325,8 @@ class AdvancedArchiver:
             # 更新记忆状态为已归档（设置 archived_at 与 updated_at）
             now = datetime.now().isoformat()
             cursor.execute(
-                """
-                UPDATE memories
+                f"""
+                UPDATE {table_name}
                 SET archived_at = ?, updated_at = ?
                 WHERE id = ?
                 """,
@@ -272,7 +335,7 @@ class AdvancedArchiver:
 
             conn.commit()
 
-            logger.info(f"记忆已归档: {memory_id} -> 级别 {target_level}")
+            logger.info(f"记忆已归档: {memory_id} -> 级别 {target_level}, agent={agent_id}")
 
             return ArchiveRecord(
                 archive_id=archive_id,
@@ -328,9 +391,15 @@ class AdvancedArchiver:
             return content
 
     async def merge_duplicate_memories(
-        self, memory_ids: List[int], strategy: str = "smart"
+        self, memory_ids: List[int], strategy: str = "smart", agent_id: str = "default"
     ) -> MergeResult:
-        """合并重复记忆"""
+        """合并重复记忆。
+
+        Args:
+            memory_ids: 待合并的记忆ID列表
+            strategy: 合并策略（smart/其他）
+            agent_id: Agent唯一标识，决定读写哪张记忆表（默认 memories 表）
+        """
         if len(memory_ids) < 2:
             return MergeResult(success=False, message="至少需要两个记忆才能合并")
 
@@ -338,7 +407,7 @@ class AdvancedArchiver:
             # 获取所有记忆内容
             memories = []
             for mid in memory_ids:
-                memory = self.memory_manager.get_memory(mid)
+                memory = self.memory_manager.get_memory(mid, agent_id=agent_id)
                 if memory:
                     memories.append(memory)
 
@@ -387,16 +456,25 @@ class AdvancedArchiver:
                 merged_content,
                 merge_metadata,
                 all_tags,
+                agent_id,
             )
 
             # 向量同步（对齐 update_memory 成功路径语义：失败仅告警，不影响主操作）
+            # agent 解析：入参优先；入参为默认值时回落到主记忆记录自带的 agent_id
+            # （历史库 memories 表中可能残留 agent_id != default 的行，其向量落在
+            #   对应 Agent 的 collection，写到 default collection 会让向量与记录脱钩）
+            vector_agent_id = (
+                agent_id
+                if agent_id and agent_id != "default"
+                else (primary_memory.get("agent_id") or "default")
+            )
             try:
                 self.memory_manager._update_vector_for_memory(
                     primary_id,
                     merged_content,
                     {
                         "tags": list(all_tags),
-                        "agent_id": "default",
+                        "agent_id": vector_agent_id,
                         **(primary_memory.get("metadata") or {}),
                         "merged_from": memory_ids,
                         "is_merged": True,
@@ -407,7 +485,7 @@ class AdvancedArchiver:
                     f"合并后向量更新失败，不影响主操作: memory_id={primary_id}, error={vec_e}"
                 )
 
-            logger.info(f"记忆已合并: {memory_ids} -> {primary_id}")
+            logger.info(f"记忆已合并: {memory_ids} -> {primary_id}, agent={agent_id}")
 
             return MergeResult(
                 success=True,
@@ -431,6 +509,7 @@ class AdvancedArchiver:
         merged_content: str,
         merge_metadata: Dict[str, Any],
         all_tags: set,
+        agent_id: str = "default",
     ) -> None:
         """merge_duplicate_memories 的同步事务段（仅供 asyncio.to_thread 调度）。
 
@@ -441,6 +520,8 @@ class AdvancedArchiver:
         """
         conn = self.memory_manager._get_connection()
         cursor = conn.cursor()
+        # 复用 MemoryManager 既有的表名解析机制：default → memories，其余 → Agent 专属表
+        table_name = self.memory_manager._get_table_name(agent_id)
 
         try:
             # 显式开启 IMMEDIATE 事务：先取写锁，全部写要么整体生效要么整体回滚
@@ -450,8 +531,8 @@ class AdvancedArchiver:
             for memory in memories[1:]:
                 new_metadata = {**(memory.get("metadata") or {}), "merged_into": primary_id}
                 cursor.execute(
-                    """
-                    UPDATE memories
+                    f"""
+                    UPDATE {table_name}
                     SET is_deleted = TRUE,
                         metadata = ?
                     WHERE id = ?
@@ -478,8 +559,8 @@ class AdvancedArchiver:
             #   tags/metadata 以 ensure_ascii=False 序列化）。原先经 update_memory_async
             #   在独立连接提前提交，是半合并的根因，现并入本事务保证原子性。
             cursor.execute(
-                """
-                UPDATE memories
+                f"""
+                UPDATE {table_name}
                 SET content = ?,
                     tags = ?,
                     metadata = ?,

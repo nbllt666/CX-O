@@ -1,0 +1,30 @@
+{
+  "scenario": "needsCatalog.default",
+  "input": {
+    "needs_catalog": {
+      "catalog_version": "draft-v1",
+      "needs": [
+        {"need_id": "curiosity", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.05, "success_feedback_ratio": 0.3, "success_feedback_delta": null, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": "curiosity", "steer_mappable": true},
+        {"need_id": "social_need", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.04, "success_feedback_ratio": 0.3, "success_feedback_delta": null, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": "social_need", "steer_mappable": true},
+        {"need_id": "creative_drive", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": -0.02, "success_feedback_ratio": 0.5, "success_feedback_delta": 0.1, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": "creative_drive", "steer_mappable": true},
+        {"need_id": "fatigue", "initial_value": 0.02, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": -0.1, "success_feedback_ratio": null, "success_feedback_delta": 0.15, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": "fatigue", "steer_mappable": false},
+        {"need_id": "belonging", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.01, "success_feedback_ratio": null, "success_feedback_delta": null, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": null, "steer_mappable": true},
+        {"need_id": "competence", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.0, "success_feedback_ratio": null, "success_feedback_delta": 0.05, "failure_feedback_delta": -0.02, "manual_offset_max": 0.2, "cooldown_s": 30, "max_delta_per_min": 0.2, "legacy_field": null, "steer_mappable": true},
+        {"need_id": "autonomy", "initial_value": 0.2, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.0, "success_feedback_ratio": null, "success_feedback_delta": 0.03, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 60, "max_delta_per_min": 0.2, "legacy_field": null, "steer_mappable": true},
+        {"need_id": "safety", "initial_value": 0.8, "min_value": 0.02, "max_value": 1.0, "time_evolution_per_hour": 0.0, "success_feedback_ratio": null, "success_feedback_delta": null, "failure_feedback_delta": null, "manual_offset_max": 0.2, "cooldown_s": 30, "max_delta_per_min": 0.2, "legacy_field": null, "steer_mappable": false, "homeostasis_target": 0.8, "homeostasis_rate_per_hour": 0.02}
+      ]
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "payload_definition": "needsCatalog（ext）",
+    "source": "motivation_v2_ext.schema.json#/definitions/needsCatalog.default",
+    "needs_count": 8,
+    "need_ids": ["curiosity", "social_need", "creative_drive", "fatigue", "belonging", "competence", "autonomy", "safety"],
+    "equals_schema_default": true,
+    "safety_requires_homeostasis": true,
+    "fatigue_and_safety_steer_mappable_false": true
+  }
+}

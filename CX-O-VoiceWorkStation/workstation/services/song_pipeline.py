@@ -67,6 +67,9 @@ _SONG_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # metadata.json 结构版本（前向兼容用）
 _METADATA_VERSION = 1
 
+# 进程重启后遗留任务（pending/running）的回收原因
+_STALE_TASK_REASON = "服务重启导致任务中断"
+
 
 class SongScoreValidationError(ValueError):
     """歌谱校验失败：message 为逐条可读错误拼接（含字段定位）"""
@@ -269,6 +272,58 @@ class SongPipelineService:
             songs[sid] = copy.deepcopy(record.to_dict())
         return sorted(songs.values(), key=lambda m: m.get("created_at", ""), reverse=True)
 
+    def has_active_task(self, song_id: str) -> bool:
+        """
+        判断 song_id 是否仍有活跃后台任务（内存注册表 + bg task 引用）。
+
+        服务重启后磁盘可能残留 pending/running 元数据但已无后台任务推进，
+        此时返回 False，供 DELETE 端点区分「真运行中」与「进程遗留」。
+        """
+        bg = self._bg_tasks.get(song_id)
+        if bg is not None and not bg.done():
+            return True
+        record = self._tasks.get(song_id)
+        return record is not None and record.status in ("pending", "running")
+
+    def recover_stale(self, reason: str = _STALE_TASK_REASON) -> int:
+        """
+        回收上次进程遗留的 pending/running 任务（服务启动时调用一次）。
+
+        进程崩溃/重启后，磁盘 metadata 中处于 running/pending 的记录不会再被
+        任何后台任务推进：若不回收，前端会永久 loading，DELETE 也会永久 409。
+        遍历 songs_dir 将此类记录改为 failed 并写入中断原因；内存注册表中
+        实际仍在推进的任务（进程内重启场景不存在）不受影响。
+
+        Returns:
+            被回收（标记为 failed）的任务数量
+        """
+        songs_dir = Path(self._settings.music.songs_dir)
+        if not songs_dir.is_dir():
+            return 0
+        recovered = 0
+        for child in songs_dir.iterdir():
+            if not child.is_dir() or child.name in self._tasks:
+                continue
+            meta = self._read_metadata(child / "metadata.json")
+            if meta is None or meta.get("status") not in ("pending", "running"):
+                continue
+            meta["status"] = "failed"
+            meta["error"] = reason
+            meta["finished_at"] = _now_iso()
+            for step in meta.get("steps") or []:
+                if isinstance(step, dict) and step.get("status") == "running":
+                    step["status"] = "failed"
+                    step["error"] = reason
+                    step["finished_at"] = meta["finished_at"]
+            self._write_metadata_dict(child, meta)
+            recovered += 1
+            logger.warning(
+                "陈旧歌曲任务已标记 failed: song_id=%s reason=%s", child.name, reason
+            )
+        if recovered:
+            logger.info("歌曲任务启动恢复完成：%d 个中断任务已回收", recovered)
+        return recovered
+
     # ------------------------------------------------------------------
     # 流水线主流程
     # ------------------------------------------------------------------
@@ -457,10 +512,14 @@ class SongPipelineService:
 
     def _write_metadata(self, record: SongTask) -> None:
         """原子写 metadata.json（临时文件 + os.replace），每步状态迁移后调用"""
-        song_dir = self._song_dir(record.song_id)
+        self._write_metadata_dict(self._song_dir(record.song_id), record.to_dict())
+
+    @staticmethod
+    def _write_metadata_dict(song_dir: Path, data: dict) -> None:
+        """按字典原子写 metadata.json（启动恢复等无 SongTask 载体时复用）"""
         song_dir.mkdir(parents=True, exist_ok=True)
         tmp_path = song_dir / "metadata.json.tmp"
-        payload = json.dumps(record.to_dict(), ensure_ascii=False, indent=2, default=str)
+        payload = json.dumps(data, ensure_ascii=False, indent=2, default=str)
         tmp_path.write_text(payload, encoding="utf-8")
         os.replace(tmp_path, song_dir / "metadata.json")
 

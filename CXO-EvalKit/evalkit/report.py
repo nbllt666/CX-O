@@ -11,11 +11,14 @@ summary 缺字段一律渲染 "（无数据）"，不抛异常。
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from evalkit.config import EVALKIT_ROOT, EvalConfig
+
+logger = logging.getLogger(__name__)
 
 
 def resolve_data_dir(data_dir: str) -> str:
@@ -737,8 +740,33 @@ def generate_report(config: EvalConfig, run: Dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _resolve_report_config(config: EvalConfig, run: Dict[str, Any]) -> EvalConfig:
+    """用 run 的 config_snapshot 重建报告口径配置（阈值判定须与执行口径一致）。
+
+    run 实际按 base config + config_overrides 合并后的配置执行，快照即该合并结果，因此报告
+    阈值应取快照而非服务级 config。重建失败（快照缺失/损坏）回退服务级 config 并告警。
+    data_dir 仍取服务级 config：报告落盘位置须与 store 定位同源，避免快照路径漂移。
+    """
+    snapshot = run.get("config_snapshot") or {}
+    if not isinstance(snapshot, dict) or not snapshot:
+        return config
+    try:
+        return EvalConfig.model_validate({**snapshot, "data_dir": config.data_dir})
+    except Exception as exc:  # 快照非法 → 回退，仅告警不中断报告生成
+        logger.warning(
+            "run %s 的 config_snapshot 重建 EvalConfig 失败，回退服务级配置: %s",
+            run.get("run_id"),
+            exc,
+        )
+        return config
+
+
 def write_report(config: EvalConfig, run_id: str) -> str:
-    """get_run → generate_report → 落盘 report.md，返回文件路径；run 不存在抛 ValueError。"""
+    """get_run → 重建报告口径 → generate_report → 落盘 report.md，返回文件路径。
+
+    run 不存在抛 ValueError。阈值判定口径取 run 存档的 config_snapshot（含 config_overrides），
+    重建失败回退入参 config。
+    """
     from evalkit.store import EvalStore  # 局部导入避免循环依赖（store 依赖本模块）
 
     store = EvalStore(config.data_dir)
@@ -748,7 +776,7 @@ def write_report(config: EvalConfig, run_id: str) -> str:
         store.close()
     if run is None:
         raise ValueError(f"run 不存在: {run_id}")
-    content = generate_report(config, run)
+    content = generate_report(_resolve_report_config(config, run), run)
     ensure_run_dir(config.data_dir, run_id)
     path = report_path(config.data_dir, run_id)
     with open(path, "w", encoding="utf-8") as f:

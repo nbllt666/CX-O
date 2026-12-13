@@ -1,6 +1,7 @@
 """
 聊天处理器
 """
+import contextvars
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
@@ -8,7 +9,13 @@ from typing import TYPE_CHECKING, Optional
 from server.core.utils import run_io
 from server.chat_helpers import get_agent_config, get_llm_client_for_agent, get_tools_for_agent, retrieve_memory_context, ensure_agent_session_async
 from server.prompt_builder import build_messages, load_history_snapshot
-from server.core.chat.stream import ChatStreamState, generate_chat_stream
+from server.core.chat.stream import (
+    ChatStreamState,
+    SteerContext,
+    create_steer_context,
+    generate_chat_stream,
+    steer_request_fields,
+)
 from server.core.llm.client import LLMError, raise_for_llm_error
 from server.protocol.message import create_response, create_error, create_stream
 from server.protocol.actions import ChatActions
@@ -18,6 +25,11 @@ if TYPE_CHECKING:
     from server.core.websocket.manager import WebSocketManager
 
 logger = logging.getLogger(__name__)
+
+#: 当前请求的动机 v2 轮次上下文（每个 WS action 一个独立 task/context，天然隔离）。
+#: 用 ContextVar 而非函数参数：`_process_tool_calls` 保持既有三参签名，
+#: 既有调用方与测试替身无需改动。
+_STEER_CTX: contextvars.ContextVar = contextvars.ContextVar("chat_steer_ctx", default=None)
 
 # S4 显式睡眠语关键词（对齐 spec：聊天消息命中即短时触发入睡确认，窗口外短路梦境）
 SLEEP_SPEECH_KEYWORDS = ("睡了", "困了", "去睡了", "好困", "晚安", "睡觉", "要睡了")
@@ -115,6 +127,8 @@ class ChatContext:
     session_id: str
     memory_context: Optional[str] = None
     history: Optional[list] = None
+    #: 动机 v2 轮次上下文（配置缺省全关时等价零注入）
+    steer_ctx: Optional[SteerContext] = None
 
 
 async def _build_chat_context(
@@ -124,6 +138,7 @@ async def _build_chat_context(
     client_id: str,
     request_id: str,
     action: str,
+    entry: Optional[str] = None,
 ) -> Optional[ChatContext]:
     # S4 显式睡眠语接线：所有聊天消息（MESSAGE/STREAM/MULTIMODAL）的共同入口，
     # 在用户文本进入后端的第一时间检测睡眠关键词（异常隔离，绝不阻断主流程）
@@ -173,15 +188,26 @@ async def _build_chat_context(
         session_id=session_id,
         memory_context=memory_context,
         history=history,
+        # 动机 v2：生成前构造轮次上下文并取一次仲裁结果（失败/未启用均为零注入）
+        steer_ctx=create_steer_context(agent_id=agent_id, session_id=session_id, entry=entry),
     )
 
 
-async def _process_tool_calls(tool_calls_buffer, messages, llm):
+async def _process_tool_calls(tool_calls_buffer, messages, llm, steer_ctx=None):
     from server.core.tools.builtin import execute_tool_calls_async
 
     await execute_tool_calls_async(tool_calls_buffer, messages)
 
-    response = await llm.chat(messages=messages, stream=False)
+    # 动机 v2 R2：工具结果先作为新观测发布并推进 state_version，再为下一轮预检
+    steer_ctx = steer_ctx if steer_ctx is not None else _STEER_CTX.get()
+    steer = None
+    if steer_ctx is not None:
+        await steer_ctx.on_tool_results(tool_calls_buffer)
+        steer = await steer_ctx.round(int(getattr(steer_ctx, "generation_round", 1)) + 1)
+
+    response = await llm.chat(
+        messages=messages, stream=False, **steer_request_fields(llm, steer)
+    )
     raise_for_llm_error(response)
     return response
 
@@ -209,14 +235,27 @@ def register_chat_handlers(manager: "WebSocketManager"):
             text = data.get("text", "")
             images = data.get("images")
 
-            ctx = await _build_chat_context(agent_id, text, _manager, client_id, request_id, ChatActions.MESSAGE)
+            ctx = await _build_chat_context(agent_id, text, _manager, client_id, request_id, ChatActions.MESSAGE, entry="E08")
             if not ctx:
                 return
 
-            messages = build_messages(ctx.agent_config, ctx.context_mgr, ctx.session_id, text, ctx.memory_context, images, history=ctx.history)
+            # 动机 v2：注入前取一次仲裁结果（shadow/observe/off 时 prompt_state=None）
+            if ctx.steer_ctx is not None:
+                _STEER_CTX.set(ctx.steer_ctx)
+                await ctx.steer_ctx.prepare()
+            messages = build_messages(
+                ctx.agent_config, ctx.context_mgr, ctx.session_id, text, ctx.memory_context,
+                images, history=ctx.history,
+                motivation_context=ctx.steer_ctx.prompt_state if ctx.steer_ctx else None,
+            )
             tools = get_tools_for_agent()
 
-            response = await ctx.llm.chat(messages=messages, stream=False, tools=tools)
+            # 动机 v2 R1：首轮 generation_round=1 申请当轮 steer
+            steer = await ctx.steer_ctx.round(1) if ctx.steer_ctx is not None else None
+            response = await ctx.llm.chat(
+                messages=messages, stream=False, tools=tools,
+                **steer_request_fields(ctx.llm, steer),
+            )
             raise_for_llm_error(response)
 
             final_response = response.content
@@ -258,17 +297,25 @@ def register_chat_handlers(manager: "WebSocketManager"):
             agent_id = data.get("agent_id", "default")
             text = data.get("text", "")
 
-            ctx = await _build_chat_context(agent_id, text, _manager, client_id, request_id, ChatActions.STREAM)
+            ctx = await _build_chat_context(agent_id, text, _manager, client_id, request_id, ChatActions.STREAM, entry="E09")
             if not ctx:
                 return
 
-            messages = build_messages(ctx.agent_config, ctx.context_mgr, ctx.session_id, text, ctx.memory_context, history=ctx.history)
+            if ctx.steer_ctx is not None:
+                _STEER_CTX.set(ctx.steer_ctx)
+                await ctx.steer_ctx.prepare()
+            messages = build_messages(
+                ctx.agent_config, ctx.context_mgr, ctx.session_id, text, ctx.memory_context,
+                history=ctx.history,
+                motivation_context=ctx.steer_ctx.prompt_state if ctx.steer_ctx else None,
+            )
             tools = get_tools_for_agent()
 
             state = ChatStreamState()
             chunk_index = 0
             async for chunk in generate_chat_stream(
                 ctx.llm, messages, ctx.agent_config, tools=tools, state=state,
+                steer_ctx=ctx.steer_ctx,
             ):
                 if chunk.get("type") == "error":
                     raise LLMError("模型请求失败，请稍后重试")
@@ -315,14 +362,25 @@ def register_chat_handlers(manager: "WebSocketManager"):
             text = data.get("text", "")
             images = data.get("images")
 
-            ctx = await _build_chat_context(agent_id, text, _manager, client_id, request_id, ChatActions.MULTIMODAL)
+            ctx = await _build_chat_context(agent_id, text, _manager, client_id, request_id, ChatActions.MULTIMODAL, entry="E10")
             if not ctx:
                 return
 
-            messages = build_messages(ctx.agent_config, ctx.context_mgr, ctx.session_id, text, ctx.memory_context, images, history=ctx.history)
+            if ctx.steer_ctx is not None:
+                _STEER_CTX.set(ctx.steer_ctx)
+                await ctx.steer_ctx.prepare()
+            messages = build_messages(
+                ctx.agent_config, ctx.context_mgr, ctx.session_id, text, ctx.memory_context,
+                images, history=ctx.history,
+                motivation_context=ctx.steer_ctx.prompt_state if ctx.steer_ctx else None,
+            )
             tools = get_tools_for_agent()
 
-            response = await ctx.llm.chat(messages=messages, stream=False, tools=tools)
+            steer = await ctx.steer_ctx.round(1) if ctx.steer_ctx is not None else None
+            response = await ctx.llm.chat(
+                messages=messages, stream=False, tools=tools,
+                **steer_request_fields(ctx.llm, steer),
+            )
             raise_for_llm_error(response)
 
             final_response = response.content

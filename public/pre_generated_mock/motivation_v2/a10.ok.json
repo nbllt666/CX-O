@@ -1,0 +1,52 @@
+{
+  "scenario": "a10.ok",
+  "is_real_artifact": false,
+  "artifact_note": "占位夹具：不来自任何真实 A10 运行。candidate_execution_hash 取自 fixtures/golden 的 golden 制品真实 hash，但 report_sha256 / a10_attestation_id 及 dir_registry_sha256 / calib_sha256 / a10_probe_set_sha256 均为占位值（全 0 或全同字节）；不得据此认定生产 A10 已通过。",
+  "input": {
+    "candidate_execution_fixture": "fixtures/golden/candidate_execution.q36_minimal.json",
+    "candidate_execution_hash": "40b7d0f4b32b043b657a19ea1b049dc4807b2638d805f614436610206de6b919",
+    "report": {
+      "a10_attestation_id": "a10-q36-1",
+      "report_sha256": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "candidate_execution_hash": "40b7d0f4b32b043b657a19ea1b049dc4807b2638d805f614436610206de6b919",
+      "verdict": "pass",
+      "a10_status": "passed",
+      "coverage": {
+        "mode": "exact",
+        "spec_count": 1,
+        "probe_count": 8
+      },
+      "model_tag": "test-model",
+      "engine": "test",
+      "dir_registry_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "calib_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "a10_probe_set_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "evaluation_set_version": "test",
+      "attested_at": "2026-12-12T12:00:01Z"
+    },
+    "binding": {
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "steer_request_id": 1001,
+      "state_version": 7,
+      "intent_id": "intent-1",
+      "intent_version": 1,
+      "engine_slot": 0,
+      "binding_id": "binding-1",
+      "candidate_execution_hash": "40b7d0f4b32b043b657a19ea1b049dc4807b2638d805f614436610206de6b919",
+      "a10_attestation_id": "a10-q36-1",
+      "expires_at": "2026-12-12T12:00:05Z",
+      "status": "prepared"
+    }
+  },
+  "expected": {
+    "allowed_join": true,
+    "error_code": null,
+    "hash_recomputed_matches_report": true,
+    "coverage_matches_execution": true,
+    "binding_status_after": "committed",
+    "join_budget_ms": 100
+  }
+}

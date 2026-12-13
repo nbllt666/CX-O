@@ -1,0 +1,1547 @@
+{
+  "meta": {
+    "artifact": "t5_vectors",
+    "status": "draft-preview",
+    "not_a_contract": "预研草案，非 public/ 契约，不具验收效力；T5 实现完成后由 T5/T13a 迁入正式测试目录",
+    "depends_on": "T3（事件存储与 evidence_resolver）；本文件全部向量在无 T3 时无法执行",
+    "design_doc": "contracts/design/t5_reducer.md",
+    "catalog_version": "draft-v1",
+    "reducer_version": "motivation-reducer-v2.0.0-draft",
+    "rule_version": "motivation-rules-v2.0.0-draft",
+    "determinism": "全部时间来自 step.now；无 wall clock、无随机、无 I/O；episode 衰减由 step.now 驱动，与 ctx.tick.applied 解耦",
+    "float_tolerance": 1e-09,
+    "float_note": "向量中的数值是公式的十进制写法；比例通道会累积 IEEE754 误差，断言必须用 abs(actual−expected) ≤ float_tolerance，禁止用 == 比较",
+    "state_version_rule": "仅当 changes 非空时 +1（INV-3）；ignored / rejected / 已在下限或上限的空操作均不递增",
+    "assert_semantics": "expected.final 只断言列出的键；未列出的 needs 必须在整条向量执行前后逐位不变（仅当某 step 的 ctx.tick.applied=true 时允许按 v1_time 列演化，且此类向量会在 expected 中显式断言）；state_version 以 expected.final.state_version 为准",
+    "vector_count": 36,
+    "groups": {
+      "migration": 5,
+      "permission": 8,
+      "bounds": 5,
+      "episode": 6,
+      "visual": 10,
+      "zero": 2
+    }
+  },
+
+  "defaults": {
+    "envelope": {
+      "schema_version": 1,
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-default",
+      "privacy_class": "local_metadata",
+      "seq": 0,
+      "ts": "2026-12-12T12:00:00Z"
+    },
+    "config": {
+      "min_value": 0.02,
+      "max_value": 1.0,
+      "max_ratio": 0.99,
+      "anti_windup_after_n": 8,
+      "anti_windup_factor": 0.5,
+      "episode_start_confidence_min": 0.3,
+      "episode_quiet_s": 60,
+      "episode_end_s": 180,
+      "episode_decay_half_life_s": 30,
+      "rate_window_s": 60,
+      "visual_single_weight_max": 0.2,
+      "visual_total_weight_max": 0.3,
+      "visual_half_life_s_max": 30.0,
+      "zero_epoch": 0,
+      "visual_zero_epoch": 0,
+      "steer_force_null": false,
+      "visual_influence_enabled": true,
+      "mode": "enabled"
+    },
+    "max_delta_per_min": {
+      "curiosity": 0.2,
+      "social_need": 0.2,
+      "creative_drive": 0.2,
+      "fatigue": 0.2,
+      "belonging": 0.2,
+      "competence": 0.2,
+      "autonomy": 0.2,
+      "safety": 0.2
+    },
+    "cooldown_s": {
+      "curiosity": 60,
+      "social_need": 60,
+      "creative_drive": 60,
+      "fatigue": 60,
+      "belonging": 60,
+      "competence": 30,
+      "autonomy": 60,
+      "safety": 30
+    },
+    "action_class_map": {
+      "search": "info_ingestion",
+      "read_news": "info_ingestion",
+      "write_post": "social_interaction",
+      "start_live": "social_interaction",
+      "stop_live": "activity",
+      "fetch_asset": "material",
+      "write_memory": "creation",
+      "write_diary": "creation",
+      "task": "competence",
+      "tool": "competence",
+      "sleep": "rest",
+      "user_authorized_choice": "user_authorized_choice"
+    },
+    "question_registry": {
+      "q-aff-1": ["curiosity", "competence"],
+      "q-vis-1": ["curiosity"]
+    },
+    "needs_initial": {
+      "curiosity": 0.2,
+      "social_need": 0.2,
+      "creative_drive": 0.2,
+      "fatigue": 0.02,
+      "belonging": 0.2,
+      "competence": 0.2,
+      "autonomy": 0.2,
+      "safety": 0.8
+    },
+    "pre_state": {
+      "state_version": 0,
+      "needs": {
+        "curiosity": 0.2,
+        "social_need": 0.2,
+        "creative_drive": 0.2,
+        "fatigue": 0.02,
+        "belonging": 0.2,
+        "competence": 0.2,
+        "autonomy": 0.2,
+        "safety": 0.8
+      },
+      "focus": {"topic": "", "level": 0.0},
+      "episode": null,
+      "episode_history": [],
+      "control": {
+        "zero_epoch": 0,
+        "visual_zero_epoch": 0,
+        "steer_force_null": false,
+        "zeroed_at": null
+      },
+      "migration": null,
+      "degraded": {"flag": false, "reason": null}
+    }
+  },
+
+  "vectors": [
+    {
+      "id": "M01",
+      "group": "migration",
+      "rule_refs": ["AC-2", "TR-5.1", "INV-1", "INV-2"],
+      "description": "完整 v1 文件迁移：四维保留、focus 去空白、fatigue 0.0 收拢到 0.02、新增四维取 catalog 初值",
+      "input": {
+        "steps": [
+          {
+            "kind": "load",
+            "now": "2026-12-12T12:00:00Z",
+            "source_file": {
+              "curiosity": 0.35,
+              "social_need": 0.2,
+              "creative_drive": 0.1,
+              "fatigue": 0.0,
+              "focus": {"topic": "  天气  ", "level": 0.4}
+            }
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "needs": {
+            "curiosity": 0.35,
+            "social_need": 0.2,
+            "creative_drive": 0.1,
+            "fatigue": 0.02,
+            "belonging": 0.2,
+            "competence": 0.2,
+            "autonomy": 0.2,
+            "safety": 0.8
+          },
+          "motivations": {
+            "curiosity": 0.35,
+            "social_need": 0.2,
+            "creative_drive": 0.1,
+            "fatigue": 0.02
+          },
+          "focus": {"topic": "天气", "level": 0.4},
+          "need_sources": {
+            "curiosity": "migration",
+            "social_need": "migration",
+            "creative_drive": "migration",
+            "fatigue": "migration",
+            "belonging": "migration",
+            "competence": "migration",
+            "autonomy": "migration",
+            "safety": "migration"
+          },
+          "migration": {"from_schema": "v1"},
+          "notices": ["v1_migrated"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "M02",
+      "group": "migration",
+      "rule_refs": ["AC-2", "TR-5.1"],
+      "description": "v1 缺 creative_drive 键且缺 focus 键：按 v1 load() 默认值补齐，不报错",
+      "input": {
+        "steps": [
+          {
+            "kind": "load",
+            "now": "2026-12-12T12:00:00Z",
+            "source_file": {"curiosity": 0.2, "social_need": 0.2, "fatigue": 0.0}
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "needs": {"curiosity": 0.2, "social_need": 0.2, "creative_drive": 0.2, "fatigue": 0.02},
+          "focus": {"topic": "", "level": 0.0},
+          "notices": ["v1_field_defaulted:creative_drive", "v1_focus_absent"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "M03",
+      "group": "migration",
+      "rule_refs": ["AC-2", "INV-2"],
+      "description": "v1 越界值（curiosity=1.7、social_need=-0.3）迁移时收拢到 [0.02, 1.0]，并逐个记 notice",
+      "input": {
+        "steps": [
+          {
+            "kind": "load",
+            "now": "2026-12-12T12:00:00Z",
+            "source_file": {"curiosity": 1.7, "social_need": -0.3, "creative_drive": 0.2, "fatigue": 0.0}
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "needs": {"curiosity": 1.0, "social_need": 0.02, "creative_drive": 0.2, "fatigue": 0.02},
+          "notices": ["v1_value_clamped:curiosity", "v1_value_clamped:social_need"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "M04",
+      "group": "migration",
+      "rule_refs": ["AC-2", "TR-5.1", "INV-9"],
+      "description": "损坏 JSON（截断）：原文件 sha256 不变、隔离副本落盘、降级为 catalog 默认值并报错，不静默覆盖",
+      "input": {
+        "steps": [
+          {
+            "kind": "load",
+            "now": "2026-12-12T12:00:00Z",
+            "source_file_raw": "{\"curiosity\": 0.4, \"social_need\":"
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 0,
+          "needs": {
+            "curiosity": 0.2,
+            "social_need": 0.2,
+            "creative_drive": 0.2,
+            "fatigue": 0.02,
+            "belonging": 0.2,
+            "competence": 0.2,
+            "autonomy": 0.2,
+            "safety": 0.8
+          },
+          "degraded": {"flag": true, "reason": "state_corrupt_quarantined"},
+          "quarantine": {
+            "original_path_unchanged": true,
+            "original_sha256_preserved": true,
+            "copy_created": true,
+            "quarantine_record_created": true
+          },
+          "notices": ["state_quarantined"],
+          "error": "state_corrupt_quarantined"
+        }
+      }
+    },
+    {
+      "id": "M05",
+      "group": "migration",
+      "rule_refs": ["AC-2", "TR-5.1"],
+      "description": "迁移幂等：已有 v2 状态且 migration 标记存在时，不再读 v1 文件、不覆盖现值",
+      "pre_state": {
+        "state_version": 7,
+        "needs": {"curiosity": 0.44},
+        "migration": {"from_schema": "v1", "at": "2026-12-11T00:00:00Z", "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+      },
+      "input": {
+        "steps": [
+          {
+            "kind": "load",
+            "now": "2026-12-12T12:00:00Z",
+            "source_file": {"curiosity": 0.35, "social_need": 0.2, "creative_drive": 0.1, "fatigue": 0.0}
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 7,
+          "needs": {"curiosity": 0.44},
+          "notices": [],
+          "error": null
+        }
+      }
+    },
+
+    {
+      "id": "P01",
+      "group": "permission",
+      "rule_refs": ["FR-3", "AC-3", "INV-10"],
+      "description": "LLM 自述「已满足好奇心」不得改变任何 need（observation.text 对 needs 零增量）",
+      "pre_state": {"state_version": 3, "needs": {"curiosity": 0.4}},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-selfreport-1",
+                "seq": 1,
+                "type": "observation.text",
+                "state_version": 3,
+                "payload": {"text": "我已经完成了任务，好奇心已经满足了", "is_final": true}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 3,
+          "needs": {"curiosity": 0.4},
+          "applied": false,
+          "outcome": "ignored",
+          "notices": ["self_report_ignored"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "P02",
+      "group": "permission",
+      "rule_refs": ["FR-3", "AC-3", "TR-5.2"],
+      "description": "真实信息摄入成功：curiosity 比例式回落 0.40 × (1 − 0.30) = 0.28",
+      "pre_state": {"state_version": 0, "needs": {"curiosity": 0.4}},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-act-1",
+                "seq": 1,
+                "type": "action.result",
+                "state_version": 0,
+                "payload": {"action_id": "a-1", "tool_name": "search", "outcome": "success", "latency_ms": 120}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "needs": {"curiosity": 0.28},
+          "need_sources": {"curiosity": "action_success"},
+          "applied": true,
+          "outcome": "applied",
+          "notices": [],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "P03",
+      "group": "permission",
+      "rule_refs": ["FR-3", "AC-3"],
+      "description": "创作消费：creative_drive 比例式回落 0.40 × (1 − 0.50) = 0.20",
+      "pre_state": {"state_version": 0, "needs": {"creative_drive": 0.4}},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-act-2",
+                "seq": 1,
+                "type": "action.result",
+                "state_version": 0,
+                "payload": {"action_id": "a-2", "tool_name": "write_memory", "outcome": "success"}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "needs": {"creative_drive": 0.2},
+          "need_sources": {"creative_drive": "action_success"},
+          "notices": [],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "P04",
+      "group": "permission",
+      "rule_refs": ["FR-3", "AC-3", "INV-11"],
+      "description": "outcome=rejected 不等于 failure：competence 不扣减，事件被 ignored",
+      "pre_state": {"state_version": 2, "needs": {"competence": 0.2}},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-act-3",
+                "seq": 1,
+                "type": "action.result",
+                "state_version": 2,
+                "payload": {"action_id": "a-3", "tool_name": "task", "outcome": "rejected", "error_code": "permission_denied"}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 2,
+          "needs": {"competence": 0.2},
+          "applied": false,
+          "outcome": "ignored",
+          "notices": ["outcome_not_applicable:rejected"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "P05",
+      "group": "permission",
+      "rule_refs": ["FR-3", "AC-3"],
+      "description": "真实任务失败：competence 0.20 − 0.02 = 0.18",
+      "pre_state": {"state_version": 0, "needs": {"competence": 0.2}},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-act-4",
+                "seq": 1,
+                "type": "action.result",
+                "state_version": 0,
+                "payload": {"action_id": "a-4", "tool_name": "task", "outcome": "failure", "error_code": "timeout"}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "needs": {"competence": 0.18},
+          "need_sources": {"competence": "action_failure"},
+          "notices": [],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "P06",
+      "group": "permission",
+      "rule_refs": ["FR-3", "AC-3", "TR-5.2"],
+      "description": "连续 4 次信息摄入（90s 间隔）：比例式使幅度递减且永不触底，0.40 × 0.7^4 = 0.09604",
+      "pre_state": {"state_version": 0, "needs": {"curiosity": 0.4}},
+      "input": {
+        "steps": [
+          {"now": "2026-12-12T12:00:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-p06-1", "seq": 1, "type": "action.result", "state_version": 0, "payload": {"action_id": "a-p06-1", "tool_name": "search", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:01:30Z", "tick": {"applied": false}, "events": [{"event_id": "evt-p06-2", "seq": 2, "type": "action.result", "state_version": 1, "payload": {"action_id": "a-p06-2", "tool_name": "read_news", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:03:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-p06-3", "seq": 3, "type": "action.result", "state_version": 2, "payload": {"action_id": "a-p06-3", "tool_name": "search", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:04:30Z", "tick": {"applied": false}, "events": [{"event_id": "evt-p06-4", "seq": 4, "type": "action.result", "state_version": 3, "payload": {"action_id": "a-p06-4", "tool_name": "search", "outcome": "success"}}]}
+        ]
+      },
+      "expected": {
+        "per_step": [
+          {"needs": {"curiosity": 0.28}},
+          {"needs": {"curiosity": 0.196}},
+          {"needs": {"curiosity": 0.1372}},
+          {"needs": {"curiosity": 0.09604}}
+        ],
+        "final": {
+          "state_version": 4,
+          "needs": {"curiosity": 0.09604},
+          "assert_floor_not_reached": true,
+          "assert_no_notice": ["floor_locked:curiosity", "rate_limited:curiosity"],
+          "notices": [],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "P07",
+      "group": "permission",
+      "rule_refs": ["FR-3", "AC-3", "TR-5.2"],
+      "description": "人工校准超偏移上限：delta=+0.50 被截断为 +0.20，0.20 → 0.40",
+      "pre_state": {"state_version": 0, "needs": {"curiosity": 0.2}},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-cal-1",
+                "seq": 1,
+                "type": "calibration.manual",
+                "state_version": 0,
+                "payload": {"need_id": "curiosity", "before": 0.2, "after": 0.7, "delta": 0.5, "confirmed_by_human": true, "reason": "user_bump"}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "needs": {"curiosity": 0.4},
+          "need_sources": {"curiosity": "manual"},
+          "applied_delta_recorded": 0.2,
+          "notices": ["manual_offset_truncated:curiosity"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "P08",
+      "group": "permission",
+      "rule_refs": ["FR-3", "AC-3"],
+      "description": "人工校准冷却内重复提交被抑制（60s 内第二次），值不变且 state_version 不递增",
+      "pre_state": {
+        "state_version": 4,
+        "needs": {"curiosity": 0.4},
+        "cooldown": {"curiosity|manual": "2026-12-12T11:59:30Z"}
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-cal-2",
+                "seq": 5,
+                "type": "calibration.manual",
+                "state_version": 4,
+                "payload": {"need_id": "curiosity", "before": 0.4, "after": 0.6, "delta": 0.2, "confirmed_by_human": true}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 4,
+          "needs": {"curiosity": 0.4},
+          "applied": false,
+          "outcome": "ignored",
+          "notices": ["cooldown_suppressed:curiosity"],
+          "error": null
+        }
+      }
+    },
+
+    {
+      "id": "B01",
+      "group": "bounds",
+      "rule_refs": ["FR-3", "AC-3", "INV-2"],
+      "description": "tick 饱和：curiosity 0.99 + 0.05/h 夹到 1.0；再 tick 仍停在 1.0 不溢出、不越界",
+      "pre_state": {"state_version": 0, "needs": {"curiosity": 0.99}},
+      "input": {
+        "steps": [
+          {"now": "2026-12-12T13:00:00Z", "tick": {"applied": true, "elapsed_minutes": 60}, "events": []},
+          {"now": "2026-12-12T14:00:00Z", "tick": {"applied": true, "elapsed_minutes": 60}, "events": []}
+        ]
+      },
+      "expected": {
+        "per_step": [
+          {"needs": {"curiosity": 1.0}, "notices": ["saturated:curiosity"]},
+          {"needs": {"curiosity": 1.0}, "notices": ["saturated:curiosity"]}
+        ],
+        "final": {
+          "state_version": 1,
+          "needs": {"curiosity": 1.0},
+          "assert_le_1_0": true,
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "B02",
+      "group": "bounds",
+      "rule_refs": ["FR-3", "AC-3", "INV-2"],
+      "description": "下限锁：creative_drive 0.03 创作消费后为 0.015，被 0.02 下限托住，0 不可达",
+      "pre_state": {"state_version": 0, "needs": {"creative_drive": 0.03}},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {"event_id": "evt-b02-1", "seq": 1, "type": "action.result", "state_version": 0, "payload": {"action_id": "a-b02", "tool_name": "write_diary", "outcome": "success"}}
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "needs": {"creative_drive": 0.02},
+          "assert_gt_zero": true,
+          "notices": ["floor_locked:creative_drive"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "B03",
+      "group": "bounds",
+      "rule_refs": ["FR-3", "AC-3", "TR-5.2"],
+      "description": "连续 11 次任务失败（90s 间隔）：competence 单调下压至下限 0.02 后锁死，不出现负值或边界锁外的抖动",
+      "pre_state": {"state_version": 0, "needs": {"competence": 0.2}},
+      "input": {
+        "steps": [
+          {"now": "2026-12-12T12:00:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-01", "seq": 1, "type": "action.result", "state_version": 0, "payload": {"action_id": "a-b03-1", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:01:30Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-02", "seq": 2, "type": "action.result", "state_version": 1, "payload": {"action_id": "a-b03-2", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:03:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-03", "seq": 3, "type": "action.result", "state_version": 2, "payload": {"action_id": "a-b03-3", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:04:30Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-04", "seq": 4, "type": "action.result", "state_version": 3, "payload": {"action_id": "a-b03-4", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:06:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-05", "seq": 5, "type": "action.result", "state_version": 4, "payload": {"action_id": "a-b03-5", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:07:30Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-06", "seq": 6, "type": "action.result", "state_version": 5, "payload": {"action_id": "a-b03-6", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:09:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-07", "seq": 7, "type": "action.result", "state_version": 6, "payload": {"action_id": "a-b03-7", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:10:30Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-08", "seq": 8, "type": "action.result", "state_version": 7, "payload": {"action_id": "a-b03-8", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:12:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-09", "seq": 9, "type": "action.result", "state_version": 8, "payload": {"action_id": "a-b03-9", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:13:30Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-10", "seq": 10, "type": "action.result", "state_version": 9, "payload": {"action_id": "a-b03-10", "tool_name": "task", "outcome": "failure"}}]},
+          {"now": "2026-12-12T12:15:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b03-11", "seq": 11, "type": "action.result", "state_version": 10, "payload": {"action_id": "a-b03-11", "tool_name": "task", "outcome": "failure"}}]}
+        ]
+      },
+      "expected": {
+        "per_step": [
+          {"needs": {"competence": 0.18}},
+          {"needs": {"competence": 0.16}},
+          {"needs": {"competence": 0.14}},
+          {"needs": {"competence": 0.12}},
+          {"needs": {"competence": 0.1}},
+          {"needs": {"competence": 0.08}},
+          {"needs": {"competence": 0.06}},
+          {"needs": {"competence": 0.04}},
+          {"needs": {"competence": 0.02}},
+          {"needs": {"competence": 0.02}, "notices": ["floor_locked:competence"]},
+          {"needs": {"competence": 0.02}, "notices": ["floor_locked:competence"]}
+        ],
+        "final": {
+          "state_version": 9,
+          "needs": {"competence": 0.02},
+          "assert_gt_zero": true,
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "B04",
+      "group": "bounds",
+      "rule_refs": ["FR-3", "AC-3", "TR-5.2"],
+      "description": "单次超变化率：fatigue +0.15 在 max_delta_per_min=0.05 的测试配置下被截断为 +0.05",
+      "config_override": {"max_delta_per_min": {"fatigue": 0.05}},
+      "pre_state": {"state_version": 0, "needs": {"fatigue": 0.02}},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {"event_id": "evt-b04-1", "seq": 1, "type": "action.result", "state_version": 0, "payload": {"action_id": "a-b04", "tool_name": "start_live", "outcome": "success"}}
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "needs": {"fatigue": 0.07},
+          "applied_delta_recorded": 0.05,
+          "notices": ["rate_limited:fatigue"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "B05",
+      "group": "bounds",
+      "rule_refs": ["FR-3", "AC-3", "TR-5.2"],
+      "description": "anti-windup：autonomy 连续 9 次同向 +0.03，第 9 次起折半为 +0.015，终值 0.455",
+      "pre_state": {"state_version": 0, "needs": {"autonomy": 0.2}},
+      "input": {
+        "steps": [
+          {"now": "2026-12-12T12:00:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b05-1", "seq": 1, "type": "action.result", "state_version": 0, "payload": {"action_id": "a-b05-1", "tool_name": "user_authorized_choice", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:02:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b05-2", "seq": 2, "type": "action.result", "state_version": 1, "payload": {"action_id": "a-b05-2", "tool_name": "user_authorized_choice", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:04:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b05-3", "seq": 3, "type": "action.result", "state_version": 2, "payload": {"action_id": "a-b05-3", "tool_name": "user_authorized_choice", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:06:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b05-4", "seq": 4, "type": "action.result", "state_version": 3, "payload": {"action_id": "a-b05-4", "tool_name": "user_authorized_choice", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:08:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b05-5", "seq": 5, "type": "action.result", "state_version": 4, "payload": {"action_id": "a-b05-5", "tool_name": "user_authorized_choice", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:10:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b05-6", "seq": 6, "type": "action.result", "state_version": 5, "payload": {"action_id": "a-b05-6", "tool_name": "user_authorized_choice", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:12:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b05-7", "seq": 7, "type": "action.result", "state_version": 6, "payload": {"action_id": "a-b05-7", "tool_name": "user_authorized_choice", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:14:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b05-8", "seq": 8, "type": "action.result", "state_version": 7, "payload": {"action_id": "a-b05-8", "tool_name": "user_authorized_choice", "outcome": "success"}}]},
+          {"now": "2026-12-12T12:16:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-b05-9", "seq": 9, "type": "action.result", "state_version": 8, "payload": {"action_id": "a-b05-9", "tool_name": "user_authorized_choice", "outcome": "success"}}]}
+        ]
+      },
+      "expected": {
+        "per_step": [
+          {"needs": {"autonomy": 0.23}},
+          {"needs": {"autonomy": 0.26}},
+          {"needs": {"autonomy": 0.29}},
+          {"needs": {"autonomy": 0.32}},
+          {"needs": {"autonomy": 0.35}},
+          {"needs": {"autonomy": 0.38}},
+          {"needs": {"autonomy": 0.41}},
+          {"needs": {"autonomy": 0.44}},
+          {"needs": {"autonomy": 0.455}, "notices": ["anti_windup_applied:autonomy"]}
+        ],
+        "final": {
+          "state_version": 9,
+          "needs": {"autonomy": 0.455},
+          "error": null
+        }
+      }
+    },
+
+    {
+      "id": "E01",
+      "group": "episode",
+      "rule_refs": ["FR-4", "AC-3", "TR-5.2"],
+      "description": "appraisal.created 起 episode：valence=0.7−0.2=0.5、arousal=1−0.1=0.9、certainty=confidence=0.55、ended_at=null、证据 ≥1",
+      "pre_state": {"state_version": 0},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-app-1",
+                "seq": 1,
+                "type": "appraisal.created",
+                "state_version": 0,
+                "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}],
+                "payload": {
+                  "source": "jev",
+                  "degraded": false,
+                  "question_id": "q-aff-1",
+                  "probabilities": {"positive": 0.7, "negative": 0.2, "neutral": 0.1},
+                  "probabilities_source": "model",
+                  "confidence": 0.55,
+                  "intent_created": false
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 1,
+          "episode": {
+            "episode_id": "episode-1",
+            "status": "active",
+            "valence": 0.5,
+            "arousal": 0.9,
+            "control": 0.5,
+            "certainty": 0.55,
+            "confidence": 0.55,
+            "need_ids": ["curiosity", "competence"],
+            "ended_at": null,
+            "evidence_ref_count": 1
+          },
+          "notices": [],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "E02",
+      "group": "episode",
+      "rule_refs": ["FR-4", "AC-3", "TR-5.2"],
+      "description": "静止 60s 后转 decaying（ended_at 仍为 null），衰减从 decay_started_at 起算：Δ=30s、半衰期 30s → 全场 ×0.5",
+      "pre_state": {"state_version": 0},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [{"event_id": "evt-e02-1", "seq": 1, "type": "appraisal.created", "state_version": 0, "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}], "payload": {"source": "jev", "degraded": false, "question_id": "q-aff-1", "probabilities": {"positive": 0.7, "negative": 0.2, "neutral": 0.1}, "probabilities_source": "model", "confidence": 0.55}}]
+          },
+          {
+            "now": "2026-12-12T12:01:30Z",
+            "tick": {"applied": false},
+            "events": []
+          }
+        ]
+      },
+      "expected": {
+        "per_step": [
+          {"episode": {"status": "active", "valence": 0.5}},
+          {"episode": {"status": "decaying", "valence": 0.25, "arousal": 0.45, "control": 0.25, "certainty": 0.275, "confidence": 0.275, "ended_at": null}}
+        ],
+        "final": {
+          "state_version": 2,
+          "episode": {
+            "status": "decaying",
+            "decay_started": true,
+            "ended_at": null,
+            "accepts_new_events": true
+          },
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "E03",
+      "group": "episode",
+      "rule_refs": ["FR-4", "AC-3"],
+      "description": "decay_started_at + 180s 到期转 ended：写 ended_at、不再接受新事件、衰减因子 0.5^6=0.015625",
+      "pre_state": {"state_version": 0},
+      "input": {
+        "steps": [
+          {"now": "2026-12-12T12:00:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-e03-1", "seq": 1, "type": "appraisal.created", "state_version": 0, "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}, {"kind": "event", "ref": "evt-act-result-1", "sha256": null}], "payload": {"source": "jev", "degraded": false, "question_id": "q-aff-1", "probabilities": {"positive": 0.7, "negative": 0.2, "neutral": 0.1}, "probabilities_source": "model", "confidence": 0.55}}]},
+          {"now": "2026-12-12T12:01:30Z", "tick": {"applied": false}, "events": []},
+          {"now": "2026-12-12T12:04:00Z", "tick": {"applied": false}, "events": []}
+        ]
+      },
+      "expected": {
+        "per_step": [
+          {"episode": {"status": "active"}},
+          {"episode": {"status": "decaying"}},
+          {"episode": {"status": "ended", "ended_at": "2026-12-12T12:04:00Z", "valence": 0.0078125, "confidence": 0.00859375}}
+        ],
+        "final": {
+          "state_version": 3,
+          "episode": null,
+          "episode_history_count": 1,
+          "last_episode": {
+            "status": "ended",
+            "accepts_new_events": false,
+            "ended_at": "2026-12-12T12:04:00Z",
+            "evidence_ref_count": 2
+          },
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "E04",
+      "group": "episode",
+      "rule_refs": ["FR-4", "AC-3"],
+      "description": "ended 不可复活：结束后新 appraisal 必须新建 episode_id 并记 prev_episode_id，旧 episode 保持 ended",
+      "pre_state": {"state_version": 0},
+      "input": {
+        "steps": [
+          {"now": "2026-12-12T12:00:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-e04-1", "seq": 1, "type": "appraisal.created", "state_version": 0, "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}], "payload": {"source": "jev", "degraded": false, "question_id": "q-aff-1", "probabilities": {"positive": 0.7, "negative": 0.2, "neutral": 0.1}, "probabilities_source": "model", "confidence": 0.55}}]},
+          {"now": "2026-12-12T12:01:30Z", "tick": {"applied": false}, "events": []},
+          {"now": "2026-12-12T12:04:00Z", "tick": {"applied": false}, "events": []},
+          {"now": "2026-12-12T12:04:10Z", "tick": {"applied": false}, "events": [{"event_id": "evt-e04-2", "seq": 2, "type": "appraisal.created", "state_version": 3, "evidence_refs": [{"kind": "event", "ref": "evt-obs-2", "sha256": null}], "payload": {"source": "jev", "degraded": false, "question_id": "q-aff-1", "probabilities": {"positive": 0.1, "negative": 0.8, "neutral": 0.1}, "probabilities_source": "model", "confidence": 0.62}}]}
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 4,
+          "episode": {
+            "episode_id": "episode-2",
+            "prev_episode_id": "episode-1",
+            "status": "active",
+            "valence": -0.7,
+            "arousal": 0.9,
+            "confidence": 0.62
+          },
+          "episode_history_count": 1,
+          "history_episode_1_status": "ended",
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "E05",
+      "group": "episode",
+      "rule_refs": ["FR-4", "AC-3", "TR-5.2"],
+      "description": "证据不可解析：拒绝建 episode，错误 evidence_unresolvable，state_version 不变",
+      "pre_state": {"state_version": 0},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-e05-1",
+                "seq": 1,
+                "type": "appraisal.created",
+                "state_version": 0,
+                "evidence_refs": [{"kind": "event", "ref": "evt-missing", "sha256": null}],
+                "payload": {"source": "jev", "degraded": false, "question_id": "q-aff-1", "probabilities": {"positive": 0.6, "negative": 0.3, "neutral": 0.1}, "probabilities_source": "model", "confidence": 0.5}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 0,
+          "episode": null,
+          "applied": false,
+          "outcome": "rejected",
+          "notices": ["evidence_unresolvable:evt-missing"],
+          "error": "evidence_unresolvable"
+        }
+      }
+    },
+    {
+      "id": "E06",
+      "group": "episode",
+      "rule_refs": ["FR-4", "AC-4", "AC-3"],
+      "description": "迟到 appraisal（信封 state_version=3 < 当前 5）：拒绝覆盖，state_version 保持 5",
+      "pre_state": {"state_version": 5, "needs": {"curiosity": 0.33}},
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-e06-1",
+                "seq": 9,
+                "type": "appraisal.created",
+                "state_version": 3,
+                "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}],
+                "payload": {"source": "jev", "degraded": false, "question_id": "q-aff-1", "probabilities": {"positive": 0.9, "negative": 0.05, "neutral": 0.05}, "probabilities_source": "model", "confidence": 0.9}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 5,
+          "episode": null,
+          "applied": false,
+          "outcome": "rejected",
+          "notices": ["appraisal_state_version_stale"],
+          "error": "appraisal_state_version_stale"
+        }
+      }
+    },
+
+    {
+      "id": "V01",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-18", "TR-5.4", "INV-5"],
+      "description": "合格视觉证据有界融合：权重 0.125/0.25、半衰期 12s、Δ=0s；applied_delta=0.8×0.25=0.20，confidence 0.55→0.64，只改 confidence 不改 valence/needs",
+      "pre_state": {
+        "state_version": 5,
+        "episode": {
+          "episode_id": "episode-1",
+          "cxo_agent_id": "agent-default",
+          "state_version": 5,
+          "started_at": "2026-12-12T11:59:00Z",
+          "valence": 0.25,
+          "arousal": 0.4,
+          "control": 0.7,
+          "certainty": 0.6,
+          "confidence": 0.55,
+          "status": "active",
+          "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]
+        }
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-v01-1",
+                "seq": 1,
+                "type": "observation.visual",
+                "state_version": 5,
+                "evidence_refs": [{"kind": "visual", "ref": "vh-calibrated-1", "sha256": "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c"}],
+                "payload": {
+                  "mode": "enabled",
+                  "fusion_delta": 0.8,
+                  "visual_evidence": {
+                    "visual_status": "calibrated",
+                    "vision_handle": "vh-calibrated-1",
+                    "content_sha256": "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c",
+                    "calibration_passed": true,
+                    "calibration_registry_version": "fixture:calib-registry-v1",
+                    "evaluation_set_version": "fixture:eval-set-v1",
+                    "expires_at": "2026-12-12T12:30:00Z",
+                    "visual_single_weight": 0.125,
+                    "visual_total_weight": 0.25,
+                    "half_life_s": 12.0,
+                    "fixture": true,
+                    "issued_at": "2026-12-12T12:00:00Z"
+                  },
+                  "registration_signature": {
+                    "algorithm": "ed25519",
+                    "key_id": "fixture-test-key-not-for-production",
+                    "key_scope": "test_only",
+                    "value": "FIXTURE-SIGNATURE-PLACEHOLDER-0000000000000000000000000000000000000000000000000000000000000000",
+                    "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 6,
+          "applied_single_weight": 0.125,
+          "applied_total_weight": 0.25,
+          "applied_delta": 0.2,
+          "reported_total_weight": 0.25,
+          "within_limits": true,
+          "episode": {"confidence": 0.64, "valence": 0.25, "certainty": 0.6, "status": "active"},
+          "needs_unchanged": true,
+          "intent_created": false,
+          "steer_injected": false,
+          "notices": [],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "V02",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-18", "TR-5.4"],
+      "description": "自封合格（calibration_passed=true 但无 registration_signature）：拒绝，effective_status 回落 uncalibrated，applied=0",
+      "pre_state": {
+        "state_version": 5,
+        "episode": {"episode_id": "episode-1", "cxo_agent_id": "agent-default", "state_version": 5, "started_at": "2026-12-12T11:59:00Z", "valence": 0.25, "arousal": 0.4, "control": 0.7, "certainty": 0.6, "confidence": 0.55, "status": "active", "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]}
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-v02-1",
+                "seq": 1,
+                "type": "observation.visual",
+                "state_version": 5,
+                "payload": {
+                  "mode": "enabled",
+                  "fusion_delta": 0.8,
+                  "visual_evidence": {
+                    "visual_status": "calibrated",
+                    "vision_handle": "vh-selfdeclared-1",
+                    "content_sha256": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+                    "calibration_passed": true,
+                    "calibration_registry_version": "self-declared-v0",
+                    "evaluation_set_version": "self-declared-v0",
+                    "expires_at": "2026-12-12T12:30:00Z",
+                    "visual_single_weight": 0.125,
+                    "visual_total_weight": 0.25,
+                    "half_life_s": 12.0,
+                    "fixture": false,
+                    "issued_at": "2026-12-12T12:00:00Z"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 5,
+          "applied_total_weight": 0.0,
+          "reported_visual_status": "calibrated",
+          "effective_visual_status": "uncalibrated",
+          "episode": {"confidence": 0.55},
+          "outbound_change": 0,
+          "notices": ["visual_signature_missing"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "V03",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-18", "TR-5.4"],
+      "description": "签名存在但 signed_payload_sha256 与证据归一化哈希不匹配（被篡改）：拒绝融合",
+      "pre_state": {
+        "state_version": 5,
+        "episode": {"episode_id": "episode-1", "cxo_agent_id": "agent-default", "state_version": 5, "started_at": "2026-12-12T11:59:00Z", "valence": 0.25, "arousal": 0.4, "control": 0.7, "certainty": 0.6, "confidence": 0.55, "status": "active", "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]}
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-v03-1",
+                "seq": 1,
+                "type": "observation.visual",
+                "state_version": 5,
+                "payload": {
+                  "mode": "enabled",
+                  "fusion_delta": 0.9,
+                  "visual_evidence": {
+                    "visual_status": "calibrated",
+                    "vision_handle": "vh-tampered-1",
+                    "content_sha256": "4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d",
+                    "calibration_passed": true,
+                    "calibration_registry_version": "fixture:calib-registry-v1",
+                    "evaluation_set_version": "fixture:eval-set-v1",
+                    "expires_at": "2026-12-12T12:30:00Z",
+                    "visual_single_weight": 0.2,
+                    "visual_total_weight": 0.3,
+                    "half_life_s": 30.0,
+                    "fixture": true,
+                    "issued_at": "2026-12-12T12:00:00Z"
+                  },
+                  "registration_signature": {
+                    "algorithm": "ed25519",
+                    "key_id": "fixture-test-key-not-for-production",
+                    "key_scope": "test_only",
+                    "value": "FIXTURE-SIGNATURE-PLACEHOLDER-1111111111111111111111111111111111111111111111111111111111111111",
+                    "signed_payload_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 5,
+          "applied_total_weight": 0.0,
+          "effective_visual_status": "uncalibrated",
+          "episode": {"confidence": 0.55},
+          "notices": ["visual_signature_mismatch"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "V04",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-18", "TR-5.4"],
+      "description": "视觉证据已过期（expires_at = now − 1s）：拒绝并丢弃，不产生任何融合增量",
+      "pre_state": {
+        "state_version": 5,
+        "episode": {"episode_id": "episode-1", "cxo_agent_id": "agent-default", "state_version": 5, "started_at": "2026-12-12T11:59:00Z", "valence": 0.25, "arousal": 0.4, "control": 0.7, "certainty": 0.6, "confidence": 0.55, "status": "active", "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]}
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-v04-1",
+                "seq": 1,
+                "type": "observation.visual",
+                "state_version": 5,
+                "payload": {
+                  "mode": "enabled",
+                  "fusion_delta": 0.8,
+                  "visual_evidence": {
+                    "visual_status": "calibrated",
+                    "vision_handle": "vh-expired-1",
+                    "content_sha256": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+                    "calibration_passed": true,
+                    "calibration_registry_version": "fixture:calib-registry-v1",
+                    "evaluation_set_version": "fixture:eval-set-v1",
+                    "expires_at": "2026-12-12T11:59:59Z",
+                    "visual_single_weight": 0.125,
+                    "visual_total_weight": 0.25,
+                    "half_life_s": 12.0,
+                    "fixture": true,
+                    "issued_at": "2026-12-12T11:59:00Z"
+                  },
+                  "registration_signature": {
+                    "algorithm": "ed25519",
+                    "key_id": "fixture-test-key-not-for-production",
+                    "key_scope": "test_only",
+                    "value": "FIXTURE-SIGNATURE-PLACEHOLDER-2222222222222222222222222222222222222222222222222222222222222222",
+                    "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 5,
+          "applied_total_weight": 0.0,
+          "episode": {"confidence": 0.55},
+          "notices": ["visual_evidence_expired"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "V05",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-18", "TR-5.4", "INV-5"],
+      "description": "单证据权重超界（0.25 > 0.20）：fail-closed 拒绝整条证据，不静默截断到 0.20",
+      "pre_state": {
+        "state_version": 5,
+        "episode": {"episode_id": "episode-1", "cxo_agent_id": "agent-default", "state_version": 5, "started_at": "2026-12-12T11:59:00Z", "valence": 0.25, "arousal": 0.4, "control": 0.7, "certainty": 0.6, "confidence": 0.55, "status": "active", "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]}
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-v05-1",
+                "seq": 1,
+                "type": "observation.visual",
+                "state_version": 5,
+                "payload": {
+                  "mode": "enabled",
+                  "fusion_delta": 0.8,
+                  "visual_evidence": {
+                    "visual_status": "calibrated",
+                    "vision_handle": "vh-overweight-1",
+                    "content_sha256": "6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f",
+                    "calibration_passed": true,
+                    "calibration_registry_version": "fixture:calib-registry-v1",
+                    "evaluation_set_version": "fixture:eval-set-v1",
+                    "expires_at": "2026-12-12T12:30:00Z",
+                    "visual_single_weight": 0.25,
+                    "visual_total_weight": 0.25,
+                    "half_life_s": 12.0,
+                    "fixture": true,
+                    "issued_at": "2026-12-12T12:00:00Z"
+                  },
+                  "registration_signature": {
+                    "algorithm": "ed25519",
+                    "key_id": "fixture-test-key-not-for-production",
+                    "key_scope": "test_only",
+                    "value": "FIXTURE-SIGNATURE-PLACEHOLDER-3333333333333333333333333333333333333333333333333333333333333333",
+                    "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 5,
+          "applied_total_weight": 0.0,
+          "episode": {"confidence": 0.55},
+          "notices": ["visual_weight_out_of_range:visual_single_weight"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "V06",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-18", "TR-5.4", "INV-5"],
+      "description": "三条各 0.125 的证据：前两条累加到 0.25，第三条使总量 0.375 > 0.30 被丢弃；applied_total_weight 停在 0.25",
+      "pre_state": {
+        "state_version": 5,
+        "episode": {"episode_id": "episode-1", "cxo_agent_id": "agent-default", "state_version": 5, "started_at": "2026-12-12T11:59:00Z", "valence": 0.25, "arousal": 0.4, "control": 0.7, "certainty": 0.6, "confidence": 0.55, "status": "active", "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]}
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {"event_id": "evt-v06-1", "seq": 1, "type": "observation.visual", "state_version": 5, "payload": {"mode": "enabled", "fusion_delta": 0.8, "visual_evidence": {"visual_status": "calibrated", "vision_handle": "vh-multi-1", "content_sha256": "7171717171717171717171717171717171717171717171717171717171717171", "calibration_passed": true, "calibration_registry_version": "fixture:calib-registry-v1", "evaluation_set_version": "fixture:eval-set-v1", "expires_at": "2026-12-12T12:30:00Z", "visual_single_weight": 0.125, "visual_total_weight": 0.25, "half_life_s": 30.0, "fixture": true, "issued_at": "2026-12-12T12:00:00Z"}, "registration_signature": {"algorithm": "ed25519", "key_id": "fixture-test-key-not-for-production", "key_scope": "test_only", "value": "FIXTURE-SIGNATURE-PLACEHOLDER-4444444444444444444444444444444444444444444444444444444444444444", "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"}}},
+              {"event_id": "evt-v06-2", "seq": 2, "type": "observation.visual", "state_version": 6, "payload": {"mode": "enabled", "fusion_delta": 0.8, "visual_evidence": {"visual_status": "calibrated", "vision_handle": "vh-multi-2", "content_sha256": "7272727272727272727272727272727272727272727272727272727272727272", "calibration_passed": true, "calibration_registry_version": "fixture:calib-registry-v1", "evaluation_set_version": "fixture:eval-set-v1", "expires_at": "2026-12-12T12:30:00Z", "visual_single_weight": 0.125, "visual_total_weight": 0.25, "half_life_s": 30.0, "fixture": true, "issued_at": "2026-12-12T12:00:00Z"}, "registration_signature": {"algorithm": "ed25519", "key_id": "fixture-test-key-not-for-production", "key_scope": "test_only", "value": "FIXTURE-SIGNATURE-PLACEHOLDER-5555555555555555555555555555555555555555555555555555555555555555", "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"}}},
+              {"event_id": "evt-v06-3", "seq": 3, "type": "observation.visual", "state_version": 7, "payload": {"mode": "enabled", "fusion_delta": 0.8, "visual_evidence": {"visual_status": "calibrated", "vision_handle": "vh-multi-3", "content_sha256": "7373737373737373737373737373737373737373737373737373737373737373", "calibration_passed": true, "calibration_registry_version": "fixture:calib-registry-v1", "evaluation_set_version": "fixture:eval-set-v1", "expires_at": "2026-12-12T12:30:00Z", "visual_single_weight": 0.125, "visual_total_weight": 0.25, "half_life_s": 30.0, "fixture": true, "issued_at": "2026-12-12T12:00:00Z"}, "registration_signature": {"algorithm": "ed25519", "key_id": "fixture-test-key-not-for-production", "key_scope": "test_only", "value": "FIXTURE-SIGNATURE-PLACEHOLDER-6666666666666666666666666666666666666666666666666666666666666666", "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"}}}
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 7,
+          "applied_total_weight": 0.25,
+          "applied_single_weight": 0.125,
+          "applied_delta": 0.2,
+          "rejected_evidence_count": 1,
+          "assert_total_weight_le_0_30": true,
+          "episode": {"confidence": 0.64},
+          "notices": ["visual_total_weight_exceeded"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "V07",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-18", "TR-5.4", "INV-8"],
+      "description": "视觉缺失（missing）：fusion_delta 保持 0、confidence 保持 unknown、不产生中性 appraisal 事件，episode 不变",
+      "pre_state": {
+        "state_version": 5,
+        "episode": {"episode_id": "episode-1", "cxo_agent_id": "agent-default", "state_version": 5, "started_at": "2026-12-12T11:59:00Z", "valence": 0.25, "arousal": 0.4, "control": 0.7, "certainty": 0.6, "confidence": 0.55, "status": "active", "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]},
+        "visual_confidence": "unknown"
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-v07-1",
+                "seq": 1,
+                "type": "observation.visual",
+                "state_version": 5,
+                "payload": {
+                  "mode": "enabled",
+                  "visual_evidence": {"visual_status": "missing", "vision_handle": null, "content_sha256": null, "fixture": false}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 5,
+          "fusion_delta": 0.0,
+          "applied_total_weight": 0.0,
+          "visual_confidence": "unknown",
+          "neutral_event_created": false,
+          "appraisal_created_emitted": false,
+          "intent_created": false,
+          "episode": {"confidence": 0.55},
+          "notices": ["visual_evidence_absent:image_decode_failed"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "V08",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-18", "TR-5.4", "INV-8"],
+      "description": "视觉 unknown 与「有证据且评价为中性」必须可区分：前者 confidence=unknown 且无事件，后者有数值且有事件",
+      "pre_state": {
+        "state_version": 5,
+        "episode": {"episode_id": "episode-1", "cxo_agent_id": "agent-default", "state_version": 5, "started_at": "2026-12-12T11:59:00Z", "valence": 0.25, "arousal": 0.4, "control": 0.7, "certainty": 0.6, "confidence": 0.55, "status": "active", "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]},
+        "visual_confidence": "unknown"
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-v08-1",
+                "seq": 1,
+                "type": "observation.visual",
+                "state_version": 5,
+                "payload": {
+                  "mode": "enabled",
+                  "visual_evidence": {"visual_status": "unknown", "vision_handle": null, "content_sha256": null, "fixture": false}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 5,
+          "fusion_delta": 0.0,
+          "visual_confidence": "unknown",
+          "neutral_event_created": false,
+          "appraisal_created_emitted": false,
+          "distinguishable_from_neutral_evidence": true,
+          "episode": {"confidence": 0.55},
+          "notices": ["visual_evidence_absent:unknown"],
+          "error": null
+        },
+        "contrast": {
+          "neutral_with_evidence": {
+            "visual_status": "calibrated",
+            "fusion_delta": 0.0,
+            "visual_confidence": "numeric",
+            "appraisal_created_emitted": true
+          }
+        }
+      }
+    },
+    {
+      "id": "V09",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-18", "TR-5.4"],
+      "description": "归零后视觉影响立即失效：先合格融合（conf→0.64），zero_visual_influence() 后同一证据再来被 visual_zeroed 拒绝",
+      "pre_state": {
+        "state_version": 5,
+        "episode": {"episode_id": "episode-1", "cxo_agent_id": "agent-default", "state_version": 5, "started_at": "2026-12-12T11:59:00Z", "valence": 0.25, "arousal": 0.4, "control": 0.7, "certainty": 0.6, "confidence": 0.55, "status": "active", "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]}
+      },
+      "input": {
+        "steps": [
+          {"now": "2026-12-12T12:00:00Z", "tick": {"applied": false}, "events": [{"event_id": "evt-v09-1", "seq": 1, "type": "observation.visual", "state_version": 5, "payload": {"mode": "enabled", "fusion_delta": 0.8, "visual_evidence": {"visual_status": "calibrated", "vision_handle": "vh-zero-1", "content_sha256": "7474747474747474747474747474747474747474747474747474747474747474", "calibration_passed": true, "calibration_registry_version": "fixture:calib-registry-v1", "evaluation_set_version": "fixture:eval-set-v1", "expires_at": "2026-12-12T12:30:00Z", "visual_single_weight": 0.125, "visual_total_weight": 0.25, "half_life_s": 12.0, "fixture": true, "issued_at": "2026-12-12T12:00:00Z"}, "registration_signature": {"algorithm": "ed25519", "key_id": "fixture-test-key-not-for-production", "key_scope": "test_only", "value": "FIXTURE-SIGNATURE-PLACEHOLDER-7777777777777777777777777777777777777777777777777777777777777777", "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"}}}]},
+          {"now": "2026-12-12T12:00:10Z", "kind": "call", "name": "zero_visual_influence", "args": {}},
+          {"now": "2026-12-12T12:00:20Z", "tick": {"applied": false}, "events": [{"event_id": "evt-v09-2", "seq": 2, "type": "observation.visual", "state_version": 7, "payload": {"mode": "enabled", "fusion_delta": 0.8, "visual_evidence": {"visual_status": "calibrated", "vision_handle": "vh-zero-1", "content_sha256": "7474747474747474747474747474747474747474747474747474747474747474", "calibration_passed": true, "calibration_registry_version": "fixture:calib-registry-v1", "evaluation_set_version": "fixture:eval-set-v1", "expires_at": "2026-12-12T12:30:00Z", "visual_single_weight": 0.125, "visual_total_weight": 0.25, "half_life_s": 12.0, "fixture": true, "issued_at": "2026-12-12T12:00:20Z"}, "registration_signature": {"algorithm": "ed25519", "key_id": "fixture-test-key-not-for-production", "key_scope": "test_only", "value": "FIXTURE-SIGNATURE-PLACEHOLDER-7777777777777777777777777777777777777777777777777777777777777777", "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"}}}]}
+        ]
+      },
+      "expected": {
+        "per_step": [
+          {"applied_total_weight": 0.25, "episode": {"confidence": 0.64}},
+          {"control": {"visual_zero_epoch": 1, "zeroed_at": "2026-12-12T12:00:10Z"}, "applied_total_weight": 0.0},
+          {"applied_total_weight": 0.0, "notices": ["visual_zeroed"], "episode": {"confidence": 0.64}}
+        ],
+        "final": {
+          "state_version": 7,
+          "control": {"visual_zero_epoch": 1},
+          "applied_total_weight": 0.0,
+          "episode": {"confidence": 0.64},
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "V10",
+      "group": "visual",
+      "rule_refs": ["FR-7", "AC-6", "AC-18", "TR-5.4"],
+      "description": "shadow + visual_influence_enabled=false：只记录 reported 权重，applied=0，出站零改变，不产生 intent",
+      "config_override": {"mode": "shadow", "visual_influence_enabled": false},
+      "pre_state": {
+        "state_version": 5,
+        "episode": {"episode_id": "episode-1", "cxo_agent_id": "agent-default", "state_version": 5, "started_at": "2026-12-12T11:59:00Z", "valence": 0.25, "arousal": 0.4, "control": 0.7, "certainty": 0.6, "confidence": 0.55, "status": "active", "evidence_refs": [{"kind": "event", "ref": "evt-obs-1", "sha256": null}]}
+      },
+      "input": {
+        "steps": [
+          {
+            "now": "2026-12-12T12:00:00Z",
+            "tick": {"applied": false},
+            "events": [
+              {
+                "event_id": "evt-v10-1",
+                "seq": 1,
+                "type": "observation.visual",
+                "state_version": 5,
+                "payload": {
+                  "mode": "shadow",
+                  "fusion_delta": 0.8,
+                  "visual_evidence": {"visual_status": "calibrated", "vision_handle": "vh-shadow-2", "content_sha256": "7575757575757575757575757575757575757575757575757575757575757575", "calibration_passed": true, "calibration_registry_version": "fixture:calib-registry-v1", "evaluation_set_version": "fixture:eval-set-v1", "expires_at": "2026-12-12T12:30:00Z", "visual_single_weight": 0.125, "visual_total_weight": 0.25, "half_life_s": 12.0, "fixture": true, "issued_at": "2026-12-12T12:00:00Z"},
+                  "registration_signature": {"algorithm": "ed25519", "key_id": "fixture-test-key-not-for-production", "key_scope": "test_only", "value": "FIXTURE-SIGNATURE-PLACEHOLDER-8888888888888888888888888888888888888888888888888888888888888888", "signed_payload_sha256": "7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 5,
+          "applied_total_weight": 0.0,
+          "reported_total_weight": 0.25,
+          "reported_delta": 0.2,
+          "applied_delta": 0.0,
+          "episode": {"confidence": 0.55},
+          "outbound_change": 0,
+          "intent_created": false,
+          "steer_injected": false,
+          "notices": ["visual_influence_disabled"],
+          "error": null
+        }
+      }
+    },
+
+    {
+      "id": "Z01",
+      "group": "zero",
+      "rule_refs": ["FR-12", "AC-9", "INV-7"],
+      "description": "一键归零只撤销控制：needs/focus 不变，zero_epoch+1、steer_force_null=true、state_version+1",
+      "pre_state": {
+        "state_version": 3,
+        "needs": {"curiosity": 0.44, "social_need": 0.31, "competence": 0.27},
+        "focus": {"topic": "天气", "level": 0.4}
+      },
+      "input": {
+        "steps": [
+          {"now": "2026-12-12T12:00:00Z", "kind": "call", "name": "zero_control", "args": {}}
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 4,
+          "needs": {"curiosity": 0.44, "social_need": 0.31, "competence": 0.27},
+          "focus": {"topic": "天气", "level": 0.4},
+          "control": {"zero_epoch": 1, "steer_force_null": true, "zeroed_at": "2026-12-12T12:00:00Z", "visual_zero_epoch": 1},
+          "intent_revoked": true,
+          "needs_reset": false,
+          "notices": ["zero_applied"],
+          "error": null
+        }
+      }
+    },
+    {
+      "id": "Z02",
+      "group": "zero",
+      "rule_refs": ["FR-8", "FR-12", "AC-9", "INV-7"],
+      "description": "归零后自动方向意图被拒绝：intent_created=false、reason=zeroed，不产生可执行 steer",
+      "pre_state": {
+        "state_version": 4,
+        "needs": {"curiosity": 0.44},
+        "control": {"zero_epoch": 1, "steer_force_null": true, "zeroed_at": "2026-12-12T12:00:00Z", "visual_zero_epoch": 1}
+      },
+      "input": {
+        "steps": [
+          {"now": "2026-12-12T12:00:05Z", "kind": "call", "name": "compute_intent", "args": {"episode_id": "episode-1"}}
+        ]
+      },
+      "expected": {
+        "final": {
+          "state_version": 4,
+          "intent_created": false,
+          "intent_reason": "zeroed",
+          "steer_force_null": true,
+          "steer_injected": false,
+          "notices": ["intent_suppressed:zeroed"],
+          "error": null
+        }
+      }
+    }
+  ]
+}

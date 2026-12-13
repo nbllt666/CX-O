@@ -1,11 +1,12 @@
 """WebSocket 聊天处理器——通过 WebSocket 处理实时聊天消息。"""
 import asyncio
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set
 
 from server.core.logging_config import get_contextual_logger
 from server.core.utils import run_io
 from server.core.llm.client import LLMError, raise_for_llm_error
+from server.core.chat.stream import create_steer_context, steer_request_fields
 
 from .manager import get_websocket_manager
 
@@ -22,6 +23,9 @@ class ChatWebSocketHandler:
         self.ws_manager = get_websocket_manager()
         self._active_tasks: Dict[str, asyncio.Task] = {}
         self._cancel_flags: Dict[str, bool] = {}
+        # E5：当前存在活跃流式响应的客户端集合。用于让 cancelled 帧只发一次
+        # （有活跃流时由流循环发，无活跃流时由 _handle_cancel 直接回发）。
+        self._streaming_clients: Set[str] = set()
         self._register_handlers()
 
     def _register_handlers(self):
@@ -116,6 +120,12 @@ class ChatWebSocketHandler:
                 agent_config, memory_mgr, user_message, session_id
             )
 
+            # 动机 v2（E06 旧 type=chat）：生成前取一次仲裁结果
+            steer_ctx = create_steer_context(
+                agent_id=agent_id, session_id=session_id, entry="E06"
+            )
+            await steer_ctx.prepare()
+
             messages = build_messages(
                 agent_config=agent_config,
                 context_mgr=context_mgr,
@@ -123,9 +133,14 @@ class ChatWebSocketHandler:
                 user_message=user_message,
                 memory_context=memory_context,
                 history=history,
+                motivation_context=steer_ctx.prompt_state,
             )
 
-            response = await llm.chat(messages=messages, stream=False)
+            # 动机 v2（E06）：首轮 generation_round=1 申请当轮 steer
+            steer = await steer_ctx.round(1)
+            response = await llm.chat(
+                messages=messages, stream=False, **steer_request_fields(llm, steer)
+            )
             raise_for_llm_error(response)
 
             # 动作预设展开（Task 4.2）：下发/落库前将 [action:预设名] 展开为标签序列，
@@ -233,6 +248,11 @@ class ChatWebSocketHandler:
             )
 
             # 构建消息列表
+            # 动机 v2（E07 旧 type=chat_stream）：生成前取一次仲裁结果
+            steer_ctx = create_steer_context(
+                agent_id=agent_id, session_id=session_id, entry="E07"
+            )
+            await steer_ctx.prepare()
             messages = build_messages(
                 agent_config=agent_config,
                 context_mgr=context_mgr,
@@ -240,15 +260,20 @@ class ChatWebSocketHandler:
                 user_message=user_message,
                 memory_context=memory_context,
                 history=history,
+                motivation_context=steer_ctx.prompt_state,
             )
 
             # 流式响应（full_response 已在 try 前初始化，供取消/异常路径补写半截回复）
             self._cancel_flags[client_id] = False
+            self._streaming_clients.add(client_id)
 
+            # 动机 v2：该链路无工具轮，单次生成即 generation_round=1
+            steer = await steer_ctx.round(1)
             async for chunk in llm.stream_chat(
                 messages=messages,
                 temperature=agent_config.get("temperature", 0.7),
                 max_tokens=agent_config.get("max_tokens", 4096),
+                **steer_request_fields(llm, steer),
             ):
                 if self._cancel_flags.get(client_id, False):
                     # E4: 取消时已生成的半截回复补写入库，避免「用户问了没回答」断层。
@@ -354,6 +379,7 @@ class ChatWebSocketHandler:
             await self.ws_manager.send_to_client(client_id, {"type": "error", "error": str(e)})
         finally:
             self._cancel_flags.pop(client_id, None)
+            self._streaming_clients.discard(client_id)
 
     async def _handle_subscribe(self, client_id: str, message: Dict[str, Any]):
         """处理订阅请求"""
@@ -380,9 +406,16 @@ class ChatWebSocketHandler:
         )
 
     async def _handle_cancel(self, client_id: str, message: Dict[str, Any]):
-        """处理取消响应请求"""
+        """处理取消响应请求
+
+        E5 修复：cancelled 帧只发一次。此前本方法置标志后立即发一帧，流循环
+        检测到标志后又发一帧，前端一次取消会收到两条 cancelled。现在有活跃流时
+        仅置标志（由流循环统一发送）；无活跃流时仍直接回发一帧，避免取消无响应。
+        """
         logger.info(f"客户端 {client_id} 请求取消响应")
         self._cancel_flags[client_id] = True
+        if client_id in self._streaming_clients:
+            return
         await self.ws_manager.send_to_client(
             client_id, {"type": "cancelled", "timestamp": datetime.now().isoformat()}
         )

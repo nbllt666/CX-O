@@ -176,6 +176,10 @@ function sharedWebPreferences(): Electron.WebPreferences {
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: false,
+    // 桌宠/弹幕窗常被其它窗口完全遮挡或最小化：Chromium 默认按 hidden 处理会停摆
+    // requestAnimationFrame，导致 OBS 窗口采集的画面定格（口型/待机动画静止）。
+    // 共用本函数的三窗（桌宠/弹幕/管理）均关闭后台节流，保证不可见时仍持续渲染。
+    backgroundThrottling: false,
   };
 }
 

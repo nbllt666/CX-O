@@ -12,7 +12,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -101,6 +101,66 @@ class SafetyConfig(BaseModel):
     leave_mode_authorize: bool = True
 
 
+# 动机 v2 needs 目录键集（对齐 motivation_v2_ext.schema.json needDescriptor.need_id 八值枚举）
+MOTIVATION_V2_NEED_IDS: List[str] = [
+    "curiosity",
+    "social_need",
+    "creative_drive",
+    "fatigue",
+    "belonging",
+    "competence",
+    "autonomy",
+    "safety",
+]
+
+
+class AutonomyMotivationV2AffectConfig(BaseModel):
+    """动机 v2 affect 开关（契约 motivation_v2.affect）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    event_emit_enabled: bool = False
+    appraisal_enabled: bool = False
+
+
+class AutonomyMotivationV2Config(BaseModel):
+    """动机 v2 配置子节（契约 motivation_v2；全部可选，整节缺省等价全默认）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["off", "observe", "shadow", "enabled"] = "shadow"
+    prompt_context_enabled: bool = False
+    tts_enabled: bool = False
+    steer_enabled: bool = False
+    visual_influence_enabled: bool = False
+    cx_agent_mapping: Dict[str, int] = Field(default_factory=dict)
+    cx_s_base_url: str = "http://127.0.0.1:8082"
+    event_retention_days: int = Field(default=30, ge=1, le=3650)
+    deletion_slo_target_s: int = Field(default=60, ge=60, le=60)
+    needs_overrides: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    affect: AutonomyMotivationV2AffectConfig = Field(
+        default_factory=AutonomyMotivationV2AffectConfig
+    )
+
+    @field_validator("cx_agent_mapping")
+    @classmethod
+    def _check_agent_mapping(cls, v: Dict[str, int]) -> Dict[str, int]:
+        for key, agent in v.items():
+            if not key:
+                raise ValueError("cx_agent_mapping 的键不得为空字符串")
+            if agent < 1:
+                raise ValueError(f"cx_agent_mapping 的值必须 >= 1，收到 {agent!r}")
+        return v
+
+    @field_validator("needs_overrides")
+    @classmethod
+    def _check_needs_overrides(cls, v: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+        for need_id, override in v.items():
+            if need_id not in MOTIVATION_V2_NEED_IDS:
+                raise ValueError(f"needs_overrides 含非法 need_id {need_id!r}")
+            if not override:
+                raise ValueError(f"needs_overrides.{need_id} 不得为空对象（写了等于没写）")
+        return v
+
+
 class AutonomyConfig(BaseModel):
     """CX-O-Autonomy 自主系统配置（对齐 autonomy_config.schema.json）。
 
@@ -118,6 +178,9 @@ class AutonomyConfig(BaseModel):
     platforms: List[str] = Field(default_factory=list)
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
+    motivation_v2: AutonomyMotivationV2Config = Field(
+        default_factory=AutonomyMotivationV2Config
+    )
     store_path: str = ""
 
 

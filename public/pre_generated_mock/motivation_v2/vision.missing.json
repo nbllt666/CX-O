@@ -1,0 +1,24 @@
+{
+  "scenario": "vision.missing",
+  "input": {
+    "visual_influence_enabled": true,
+    "mode": "enabled",
+    "visual_evidence": {
+      "visual_status": "missing",
+      "vision_handle": null,
+      "content_sha256": null,
+      "fixture": false
+    }
+  },
+  "expected": {
+    "visual_status": "missing",
+    "confidence": "unknown",
+    "fusion_increment": 0.0,
+    "fusion_delta": 0.0,
+    "neutral_event_created": false,
+    "intent_created": false,
+    "steer_injected": false,
+    "decode_error": "image_decode_failed",
+    "error_code": null
+  }
+}

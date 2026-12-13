@@ -24,6 +24,7 @@ class _AdvancedSearchMixin:
         weights: Tuple[float, float, float] = (0.35, 0.25, 0.4),
         workspace_id: str = "default",
         relevance_map: Dict[int, float] = None,
+        agent_id: str = "default",
     ) -> List[Dict]:
         """3D 检索：以相关性为乘性门控计算最终分数。
 
@@ -46,6 +47,13 @@ class _AdvancedSearchMixin:
         conn = self._get_connection()
         cursor = conn.cursor()
 
+        # per-agent 表解析：default 直接读 memories（与 _get_table_name 的 default 分支等价），
+        # 非 default 走 Agent 专属表，避免 3D 召回跨 agent 串库 / 恒空
+        if agent_id and agent_id != "default":
+            table_name = self._get_table_name(agent_id)
+        else:
+            table_name = "memories"
+
         try:
             conditions = ["workspace_id = ?", "is_deleted = FALSE"]
             params = [workspace_id]
@@ -67,7 +75,7 @@ class _AdvancedSearchMixin:
             params.append(limit * 2)
 
             cursor.execute(
-                f"SELECT * FROM memories WHERE {where_clause} ORDER BY importance DESC, created_at DESC LIMIT ?",
+                f"SELECT * FROM {table_name} WHERE {where_clause} ORDER BY importance DESC, created_at DESC LIMIT ?",
                 params,
             )
 

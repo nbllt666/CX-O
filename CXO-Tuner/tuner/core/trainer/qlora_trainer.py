@@ -7,6 +7,9 @@
     不占用 GPU、不需安装重型依赖。
   - 资源限制：apply_resource_caps() 依据 config.trainer 设置 CUDA_VISIBLE_DEVICES
     （os.environ）与 torch.cuda.set_per_process_memory_fraction(max_memory_fraction)。
+    该函数已拆为两阶段：apply_cuda_env_caps()（仅写环境变量）与 torch 显存上限阶段。
+    env 阶段必须在任何 torch/unsloth import 之前执行，否则多卡机器上 CUDA 运行时
+    已完成初始化，CUDA_VISIBLE_DEVICES 不再生效（训练会抢占全部显卡）。
   - 数据：DPO 数据集（chosen/rejected）+ 锚点子集（anchors.sample_anchor_subset）。
   - 真实训练主循环：
       1. 加载 base_model 4bit 量化 + 挂 LoRA 适配（unsloth FastLanguageModel）；
@@ -59,21 +62,44 @@ class TrainRuntimeError(RuntimeError):
     """训练运行期错误（携带可读中文信息）。"""
 
 
-def apply_resource_caps(config: TunerConfig) -> None:
-    """应用 GPU 资源限制：CUDA 可见设备 + 每进程显存上限（0.8 默认）。
+def _cuda_caps_source(config: TunerConfig) -> Any:
+    """取资源上限声明源：优先 config.trainer，缺失时回退旧字段 CUDA_VISIBLE_DEVICES。"""
+    return (getattr(config, "trainer", None) or getattr(config, "CUDA_VISIBLE_DEVICES", ""))
 
-    显存上限在无 CUDA 环境下静默跳过，不影响纯 CPU 加载流程。
-    """
-    devices = (getattr(config, "trainer", None) or getattr(config, "CUDA_VISIBLE_DEVICES", ""))
-    raw_dev = ""
+
+def _cuda_visible_devices(config: TunerConfig) -> str:
+    """解析声明的可见设备串（纯读取，不触碰 os.environ）。"""
+    devices = _cuda_caps_source(config)
     if isinstance(devices, str):
         # 死路径修复（批E-3）：trainer 为字符串（如 "0"）时直接取该串，
         # 而不是对 str 做 getattr("0","CUDA_VISIBLE_DEVICES","") 恒得 ""，env 永不设置。
-        raw_dev = devices
-    elif devices is not None:
-        raw_dev = getattr(devices, "CUDA_VISIBLE_DEVICES", "") or ""
+        return devices
+    if devices is not None:
+        return getattr(devices, "CUDA_VISIBLE_DEVICES", "") or ""
+    return ""
+
+
+def apply_cuda_env_caps(config: TunerConfig) -> None:
+    """env 阶段：仅写入 CUDA_VISIBLE_DEVICES，不含任何 torch 依赖。
+
+    必须在任何 torch / unsloth import（CUDA 运行时初始化）之前调用，否则限制不生效。
+    幂等：重复调用与 apply_resource_caps 内的调用互不冲突。
+    """
+    raw_dev = _cuda_visible_devices(config)
     if raw_dev:
         os.environ["CUDA_VISIBLE_DEVICES"] = str(raw_dev)
+
+
+def apply_resource_caps(config: TunerConfig) -> None:
+    """应用 GPU 资源限制：env 阶段（CUDA 可见设备）+ torch 阶段（每进程显存上限）。
+
+    env 阶段委托给 apply_cuda_env_caps()，调用方若已在重依赖 import 之前前置写入，
+    此处重复设置无副作用；torch 阶段（显存上限）必须在 torch import 之后执行。
+    显存上限在无 CUDA 环境下静默跳过，不影响纯 CPU 加载流程。
+    """
+    devices = _cuda_caps_source(config)
+    raw_dev = _cuda_visible_devices(config)
+    apply_cuda_env_caps(config)
     try:
         import torch
         frac = float(getattr(devices, "max_memory_fraction", 0.8) or 0.8)
@@ -299,8 +325,12 @@ class QLoRATrainer:
         离线（无 GPU / 未装 unsloth）时依赖懒加载在 #1 抛可读错误，不会假训练；
         本环境未实算，真实前向/反向仅在 GPU 环境执行（见模块 docstring 诚实登记）。
         """
+        # env 阶段必须先于懒加载：_import_unsloth() 会 import torch/unsloth 并初始化
+        # CUDA 运行时，一旦初始化完成，CUDA_VISIBLE_DEVICES 再写入就无法限卡
+        # （多卡机器上训练会抢占全部显卡）。显存上限仍需 torch，留在其后的 torch 阶段。
+        apply_cuda_env_caps(self.config)       # env 阶段：CUDA 可见设备（前置）
         deps = self._import_unsloth()          # 未安装时抛可读错误（绝不静默占位）
-        apply_resource_caps(self.config)       # CUDA 可见设备 + 显存上限
+        apply_resource_caps(self.config)       # torch 阶段：显存上限（env 阶段幂等重入）
 
         FastLanguageModel = deps["FastLanguageModel"]
         DPOTrainer = deps["DPOTrainer"]

@@ -1,0 +1,41 @@
+{
+  "scenario": "payload.action_result",
+  "input": {
+    "event": {
+      "schema_version": 1,
+      "event_id": "evt-act-result-1",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-3",
+      "generation_round": 2,
+      "seq": 13,
+      "ts": "2026-12-12T12:01:00Z",
+      "type": "action.result",
+      "privacy_class": "local_metadata",
+      "causation_id": "evt-obs-text-1",
+      "evidence_refs": [],
+      "state_version": 16,
+      "payload": {
+        "action_id": "act-1",
+        "outcome": "failure",
+        "tool_name": "web_search",
+        "error_code": "tool_timeout",
+        "result_sha256": null,
+        "latency_ms": 1200,
+        "state_version": 16
+      }
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "state_version_advanced_to": 16,
+    "payload_definition": "actionResultPayload（ext）",
+    "event_payload_union_accepts": true,
+    "outcome_used_for_need_feedback": "action_failure",
+    "outcome_must_be_execution_truth": true,
+    "model_self_reported_success_ignored": true,
+    "payload_error_code_is_tool_level_not_motivation_error_code": true
+  }
+}

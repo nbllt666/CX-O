@@ -71,7 +71,16 @@ class AsyncMemoryManager:
             ]
             for idx in indexes:
                 await self._pool.execute(idx)
-            
+
+        # permanent_memories 的建表判断与 memories 相互独立：历史库/仅有 memories
+        # 表的库不会进入上面的分支，若把本表建在 if 内则永久缺失，写永久记忆时
+        # 直接抛 "no such table: permanent_memories"。
+        cursor = await self._pool.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='permanent_memories'"
+        )
+        permanent_exists = await cursor.fetchone()
+
+        if not permanent_exists:
             await self._pool.execute(
                 """
                 CREATE TABLE IF NOT EXISTS permanent_memories (
@@ -89,9 +98,9 @@ class AsyncMemoryManager:
                 )
                 """
             )
-            
-            await self._pool.commit()
-            logger.info("数据库表结构初始化完成")
+
+        await self._pool.commit()
+        logger.info("数据库表结构初始化完成")
 
     async def _get_connection(self) -> aiosqlite.Connection:
         """获取数据库连接"""
@@ -539,7 +548,9 @@ class AsyncMemoryManager:
                 json_dumps(metadata or {}),
                 datetime.now().isoformat(),
                 source,
-                0,
+                # 与 public/schema/memory.schema.json 的 verified DEFAULT TRUE 对齐：
+                # 历史实现写 0 会让每条永久记忆落库即为「未验证」。
+                1,
             )
         )
         await conn.commit()
@@ -622,7 +633,15 @@ class AsyncMemoryManager:
         return cursor.rowcount > 0
 
     async def sync_decay_values(self, workspace_id: str = "default") -> Dict:
-        """同步衰减数值"""
+        """同步衰减数值
+
+        .. deprecated::
+            口径与 ``server/core/memory/decay.py`` 的双阶段指数衰减不一致
+            （此处为 30 天线性衰减，且可为负值），且生产环境已无调用方——
+            衰减统计走 ``MemoryManager.sync_decay_values``（advanced_mixin，
+            实时计算模式）。保留本方法仅为对外接口兼容，不得作为衰减口径依据；
+            如需启用必须先对齐 decay.py 的指数口径并加 0 下限。
+        """
         conn = await self._get_connection()
         
         cursor = await conn.execute(

@@ -39,6 +39,7 @@
 | `dream.pyi` | CX-O-Dream 梦境引擎（spec `add-dream-engine-embedded` 冻结决策；源真理 `c:/CX-O/CX-O-SERVER/server/autonomy/dream/`（config/engine/buffer/consolidator/purge）+ `server/core/memory/mixins/dream_mixin.py`（_DreamMixin）+ `public/schema/dream_config.schema.json` + `dream_status.schema.json`） | P0 | ✅ s0201 补全 |
 | `physio.pyi` | CX-O-Dream 生理信号（spec `add-dream-physio-heartrate` 冻结决策；源真理 `c:/CX-O/CX-O-SERVER/server/autonomy/dream/physio/`（estimator/store/runtime）+ `sleep_sensor.py` + `config.py` + `public/schema/dream_physio_config.schema.json` + `sleep_sensor_state.schema.json`） | P0 | ✅ s0201 补全 |
 | `knowledge_service.pyi` | 模块11 独立知识库（spec `sync-cxhms-knowledge-base` 冻结决策；源真理 `c:/CX-O/CX-O-SERVER/server/api/routers/knowledge.py` + `server/core/knowledge/manager.py` + `public/schema/knowledge.schema.json`） | P0 | ✅ 契约冻结（spec `sync-cxhms-knowledge-base`） |
+| `cxo_motivation_v2.pyi` | 动机 v2 自治侧接口（spec `implement-motivation-affect-engine` 冻结决策，`HUMAN-CONTRACT-FREEZE` ASK-15；源真理 `public/schema/motivation_v2.schema.json` + `motivation_v2_ext.schema.json` + `motivation_v2_error_codes.schema.json`；5 个类型：`MotivationV2Error` / `AutonomyMotivationV2Config` / `EventStore` / `AffectPolicy` / `CxoAffectClient`） | P0 | ✅ 契约冻结（CHANGELOG v1.18.0；`AffectPolicy.arbitrate` 只收 `effective_mode` + `mode_cause`，不收配置原文 `mode`） |
 
 ### Qwen3 TTS 存根清单（spec `unify-qwen3-tts-migration`）
 

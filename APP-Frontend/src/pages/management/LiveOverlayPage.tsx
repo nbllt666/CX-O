@@ -10,7 +10,7 @@
  * - OBS 顶层路由（/source/live-overlay）：自包含、透明背景、1920×1080，无管理布局依赖，
  *   隐藏控制条以保持采集画面干净。
  */
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eye, Layers, MonitorPlay } from 'lucide-react';
 import { PetAvatar, type PetAvatarHandle } from '@/components/pet/PetAvatar';
@@ -38,6 +38,10 @@ export default function LiveOverlayPage() {
 
   const [feed, dispatch] = useReducer(danmakuFeedReducer, initialDanmakuFeedState);
   const [subtitleText, setSubtitleText] = useState('');
+  /** 本轮已累计文本的镜像（回调闭包里读 state 会拿到旧值，故以 ref 为准） */
+  const accumulatedRef = useRef('');
+  /** 上一轮是否已结束：true 表示下一个分片属于新一轮，需要先清空再累加 */
+  const roundEndedRef = useRef(true);
   const seqRef = useRef(0);
   // 直播头像句柄：收到新弹幕时触发"读弹幕"视线（仅 VRM 头像生效，2s 后自动复位）
   const petAvatarRef = useRef<PetAvatarHandle>(null);
@@ -61,6 +65,16 @@ export default function LiveOverlayPage() {
   // 本页只建 WebSocket 与 RAF，不建 AudioContext、不播声音 → 不与桌宠主窗重复出声。
   const lip = useLiveLipSync();
 
+  const applyText = useCallback((next: string) => {
+    accumulatedRef.current = next;
+    setSubtitleText(next);
+  }, []);
+
+  const resetText = useCallback(() => {
+    roundEndedRef.current = true;
+    applyText('');
+  }, [applyText]);
+
   useLiveWebSocket({
     onDanmaku: (data) => {
       const item = toDanmakuItem(data, Date.now(), seqRef.current++);
@@ -68,11 +82,30 @@ export default function LiveOverlayPage() {
       // 触发头像"读弹幕"视线（2s 后由 VRMViewer 自动复位）
       petAvatarRef.current?.setReadingDanmaku();
     },
-    onStreamContent: (content) => setSubtitleText(content),
+    // 后端 live_client 的 stream 事件只推增量分片（delta），response 事件才推整轮终稿；
+    // 旧实现「分片直接替换全文」导致 OBS 字幕只剩最后一个分片、且每片都从头重打。
+    // 现按「分片累加 → 终稿校准 → 轮次结束重置」处理（与 SubtitleSourcePage 同口径）：
+    // 协议中没有显式的「轮次开始」事件，故用「上一轮已结束 ⇒ 本分片视为新一轮首片，先重置再累加」替代。
+    onStreamContent: (content, meta) => {
+      if (meta?.final) {
+        // 终稿：以全文为准（累计结果可能因分片丢失/重连而不准），并标记本轮结束
+        roundEndedRef.current = true;
+        applyText(content);
+        return;
+      }
+      const base = roundEndedRef.current ? '' : accumulatedRef.current;
+      roundEndedRef.current = false;
+      applyText(base + content);
+    },
     onTTSSync: lip.onTTSSync,
     onTTSTick: lip.onTTSTick,
     onTTSEnd: lip.onTTSEnd,
-    onDisconnect: lip.reset,
+    // 首连（空态无副作用）与重连/断线：清空上一轮残留字幕，避免重连后继续拼接旧文本
+    onConnect: resetText,
+    onDisconnect: () => {
+      resetText();
+      lip.reset();
+    },
   });
 
   return (

@@ -1,7 +1,7 @@
 """DreamTalk 配置节测试：与配置契约逐键一致、非法值拒绝、UnifiedConfig 可读写。
 
 覆盖：
-1. ``DreamTalkSection`` 16 键默认值与 ``public/config_template/dreamtalk_config.json`` 一致；
+1. ``DreamTalkSection`` 17 键默认值与 ``public/config_template/dreamtalk_config.json`` 一致；
 2. 未知字段 / 越界数值被拒绝；
 3. ``UnifiedConfig.dreamtalk`` 可读写并随 model_dump 往返；
 4. ``config_hot_reload.REQUIRES_RESTART`` 与 ``control_plane`` 白名单 / 数值区间已登记。
@@ -52,11 +52,11 @@ def _contract_defaults() -> dict:
 
 
 def test_defaults_match_config_contract():
-    """DreamTalkSection 默认值与配置契约逐键一致（16 键）。"""
+    """DreamTalkSection 默认值与配置契约逐键一致（17 键，含 T7b 章节拐点子节）。"""
     defaults = _contract_defaults()
     dumped = DreamTalkSection().model_dump()
 
-    assert len(defaults) == 16
+    assert len(defaults) == 17
     assert set(dumped.keys()) == set(defaults.keys())
     for key, expected in defaults.items():
         assert dumped[key] == expected, key
@@ -110,16 +110,16 @@ def test_unified_config_dreamtalk_read_write():
 
 
 def test_hot_reload_and_control_plane_registration():
-    """热更新登记需重启；管理面白名单覆盖 16 键且数值区间与任务口径一致。"""
+    """热更新登记需重启；管理面白名单覆盖 17 键且数值区间与任务口径一致。"""
     assert REQUIRES_RESTART["dreamtalk"] is True
 
     whitelist = ADMIN_CONFIG_UPDATE_WHITELIST["dreamtalk"]
     assert whitelist == set(_contract_defaults().keys())
-    assert len(whitelist) == 16
+    assert len(whitelist) == 17
 
     for field, bounds in _EXPECTED_BOUNDS.items():
         assert _CONFIG_NUMERIC_BOUNDS[("dreamtalk", field)] == bounds, field
 
-    # 布尔 / 字符串字段不进入数值区间表
-    for field in ("enabled", "mode_weights", "db_dir", "db_filename", "model"):
+    # 布尔 / 字符串 / 嵌套节字段不进入数值区间表
+    for field in ("enabled", "mode_weights", "db_dir", "db_filename", "model", "chapters"):
         assert ("dreamtalk", field) not in _CONFIG_NUMERIC_BOUNDS

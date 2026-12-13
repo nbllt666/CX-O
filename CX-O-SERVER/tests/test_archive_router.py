@@ -33,7 +33,7 @@ class FakeArchiver:
         self.merge_calls = []
         self.statistics = {"archived": 5, "by_level": {1: 5}}
 
-    async def archive_memory(self, memory_id, target_level, compress=True):
+    async def archive_memory(self, memory_id, target_level, compress=True, agent_id="default"):
         self.archive_calls.append((memory_id, target_level, compress))
         return SimpleBox(archive_id="a1", memory_id=memory_id, level=target_level)
 
@@ -47,7 +47,7 @@ class FakeArchiver:
             message="ok",
         )
 
-    async def merge_duplicate_memories(self, memory_ids, strategy="smart"):
+    async def merge_duplicate_memories(self, memory_ids, strategy="smart", agent_id="default"):
         self.merge_calls.append((memory_ids, strategy))
         return self._merge_result()
 

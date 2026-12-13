@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-12",
+  "contract": "../README.md",
+  "schema": "../../core/motivation_v2.schema.json",
+  "ext_schema": "../../core/motivation_v2_ext.schema.json",
+  "validator": "validate_scenarios.py",
+  "ext_validator": "ext/validate_ext_scenarios.py",
+  "scenarios": {
+    "event.duplicate": {"file": "event.duplicate.json", "group": "event", "schema_definitions": ["event"]},
+    "event.seq_conflict": {"file": "event.seq_conflict.json", "group": "event", "schema_definitions": ["event"]},
+    "event.gap": {"file": "event.gap.json", "group": "event", "schema_definitions": ["event"]},
+    "appraisal.timeout": {"file": "appraisal.timeout.json", "group": "appraisal", "schema_definitions": ["jevQuestion", "event"]},
+    "appraisal.invalid_json": {"file": "appraisal.invalid_json.json", "group": "appraisal", "schema_definitions": ["jevQuestion"]},
+    "vision.shadow": {"file": "vision.shadow.json", "group": "vision", "schema_definitions": [], "ext_schema_definitions": ["visualEvidence"]},
+    "vision.missing": {"file": "vision.missing.json", "group": "vision", "schema_definitions": [], "ext_schema_definitions": ["visualEvidence"]},
+    "vision.calibrated": {"file": "vision.calibrated.json", "group": "vision", "schema_definitions": [], "ext_schema_definitions": ["visualEvidence"]},
+    "vision.missing_reason": {"file": "vision.missing_reason.json", "group": "vision", "schema_definitions": [], "ext_schema_definitions": ["visualEvidence"]},
+    "intent.expired": {"file": "intent.expired.json", "group": "intent", "schema_definitions": [], "ext_schema_definitions": ["intent"]},
+    "intent.state_stale": {"file": "intent.state_stale.json", "group": "intent", "schema_definitions": [], "ext_schema_definitions": ["intent"]},
+    "a10.ok": {"file": "a10.ok.json", "group": "a10", "schema_definitions": ["issuedBinding"], "ext_schema_definitions": ["a10Attestation"], "truth_source": "placeholder"},
+    "a10.tampered": {"file": "a10.tampered.json", "group": "a10", "schema_definitions": ["issuedBinding"], "ext_schema_definitions": ["a10Attestation"], "truth_source": "placeholder"},
+    "steer.applied": {"file": "steer.applied.json", "group": "steer", "schema_definitions": ["issuedBinding"], "ext_schema_definitions": ["steerAck"]},
+    "steer.join_timeout": {"file": "steer.join_timeout.json", "group": "steer", "schema_definitions": ["issuedBinding"]},
+    "steer.bind_uncertain": {"file": "steer.bind_uncertain.json", "group": "steer", "schema_definitions": ["issuedBinding"]},
+    "cx_s.unavailable": {"file": "cx_s.unavailable.json", "group": "cx_s", "schema_definitions": []},
+    "qwen4.unsupported": {"file": "qwen4.unsupported.json", "group": "model", "schema_definitions": []}
+  },
+  "ext_scenarios": {
+    "episode.active": {
+      "file": "ext/episode.active.json",
+      "group": "episode",
+      "checks": [{"schema": "main", "definition": "episode", "pointer": "input/episode"}]
+    },
+    "episode.ended": {
+      "file": "ext/episode.ended.json",
+      "group": "episode",
+      "checks": [{"schema": "main", "definition": "episode", "pointer": "input/episode"}]
+    },
+    "precheck.empty_candidates": {
+      "file": "ext/precheck.empty_candidates.json",
+      "group": "precheck",
+      "checks": [{"schema": "main", "definition": "precheckResult", "pointer": "input/precheck"}]
+    },
+    "precheck.a10_unavailable": {
+      "file": "ext/precheck.a10_unavailable.json",
+      "group": "precheck",
+      "checks": [{"schema": "main", "definition": "precheckResult", "pointer": "input/precheck"}]
+    },
+    "payload.observation_text": {
+      "file": "ext/payload.observation_text.json",
+      "group": "payload",
+      "checks": [
+        {"schema": "main", "definition": "event", "pointer": "input/event"},
+        {"schema": "ext", "definition": "observationTextPayload", "pointer": "input/event/payload"}
+      ],
+      "event_payload_projection": "required"
+    },
+    "payload.observation_asr": {
+      "file": "ext/payload.observation_asr.json",
+      "group": "payload",
+      "checks": [
+        {"schema": "main", "definition": "event", "pointer": "input/event"},
+        {"schema": "ext", "definition": "observationAsrPayload", "pointer": "input/event/payload"}
+      ],
+      "event_payload_projection": "required"
+    },
+    "payload.observation_visual": {
+      "file": "ext/payload.observation_visual.json",
+      "group": "payload",
+      "checks": [
+        {"schema": "main", "definition": "event", "pointer": "input/event"},
+        {"schema": "ext", "definition": "observationVisualPayload", "pointer": "input/event/payload"}
+      ],
+      "event_payload_projection": "required"
+    },
+    "payload.action_result": {
+      "file": "ext/payload.action_result.json",
+      "group": "payload",
+      "checks": [
+        {"schema": "main", "definition": "event", "pointer": "input/event"},
+        {"schema": "ext", "definition": "actionResultPayload", "pointer": "input/event/payload"}
+      ],
+      "event_payload_projection": "required"
+    },
+    "payload.appraisal_created": {
+      "file": "ext/payload.appraisal_created.json",
+      "group": "payload",
+      "checks": [
+        {"schema": "main", "definition": "event", "pointer": "input/event"},
+        {"schema": "ext", "definition": "appraisalCreatedPayload", "pointer": "input/event/payload"}
+      ],
+      "event_payload_projection": "required"
+    },
+    "payload.calibration_manual": {
+      "file": "ext/payload.calibration_manual.json",
+      "group": "payload",
+      "checks": [
+        {"schema": "main", "definition": "event", "pointer": "input/event"},
+        {"schema": "ext", "definition": "calibrationManualPayload", "pointer": "input/event/payload"}
+      ],
+      "event_payload_projection": "required"
+    },
+    "payload.lifecycle": {
+      "file": "ext/payload.lifecycle.json",
+      "group": "payload",
+      "checks": [
+        {"schema": "main", "definition": "event", "pointer": "input/event"},
+        {"schema": "ext", "definition": "lifecyclePayload", "pointer": "input/event/payload"}
+      ],
+      "event_payload_projection": "required"
+    },
+    "payload.deletion_tombstone": {
+      "file": "ext/payload.deletion_tombstone.json",
+      "group": "payload",
+      "checks": [
+        {"schema": "main", "definition": "event", "pointer": "input/event"},
+        {"schema": "ext", "definition": "deletionTombstonePayload", "pointer": "input/event/payload"}
+      ],
+      "event_payload_projection": "required"
+    },
+    "needsCatalog.default": {
+      "file": "ext/needsCatalog.default.json",
+      "group": "needs_catalog",
+      "checks": [{"schema": "ext", "definition": "needsCatalog", "pointer": "input/needs_catalog"}],
+      "equals_schema_default": "needsCatalog"
+    },
+    "intent.rejected": {
+      "file": "ext/intent.rejected.json",
+      "group": "intent",
+      "checks": [{"schema": "ext", "definition": "intent", "pointer": "input/intent"}]
+    },
+    "intent.superseded": {
+      "file": "ext/intent.superseded.json",
+      "group": "intent",
+      "checks": [{"schema": "ext", "definition": "intent", "pointer": "input/intent"}]
+    }
+  },
+  "already_implemented_in_provider": [
+    "jev.choice_ok",
+    "jev.score_ok",
+    "jev.noul_ok",
+    "binding.precheck",
+    "binding.tool_round",
+    "deletion.deleted",
+    "deletion.partial"
+  ],
+  "provider_checks": {
+    "binding.precheck": {"schema": "main", "definition": "precheckResponse", "negative_control_drop": "bindings"},
+    "binding.tool_round": {"schema": "main", "definition": "bindingContext", "negative_control_drop": "intent_version"}
+  }
+}

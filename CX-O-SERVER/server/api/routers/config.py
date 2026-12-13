@@ -20,8 +20,16 @@ logger = get_contextual_logger(__name__)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 
 # settings.json 读改写（RMW）串行化锁：保护本文件内各端点对
-# config/settings.json 的 读→改→写 复合操作，避免并发请求交叉覆盖
-_SETTINGS_RW_LOCK = threading.Lock()
+# config/settings.json 的 读→改→写 复合操作，避免并发请求交叉覆盖。
+# 用 RLock 而非 Lock：_save_services_config 自身也持锁（节级合并需读再写），
+# 而 _update_services_section_locked 已在持锁区内调用它，同线程重入不可死锁。
+_SETTINGS_RW_LOCK = threading.RLock()
+
+# audio 节可写入 UnifiedConfig.tts 的字段（engine 为 legacy 只读标识，TTSConfig 无此字段）
+_AUDIO_TTS_FIELDS = (
+    "ref_audio_path", "ref_text", "speed", "cross_fade_duration",
+    "emotion_enabled", "effects_enabled",
+)
 
 
 class SenseVoiceStreamingConfigRequest(BaseModel):
@@ -72,9 +80,59 @@ def _get_services_config() -> Dict[str, Any]:
 
 
 def _save_services_config(config_data: Dict[str, Any]) -> None:
-    """保存服务配置到 config/settings.json（原子写，避免半写损坏）"""
+    """保存服务配置到 config/settings.json（原子写，避免半写损坏）。
+
+    调用方传入的通常只有 ``{"services": {...}}`` 结构（``_get_services_config``
+    的返回值），直接整文件覆盖会把 settings.json 顶层其他键（``tts`` 等）与
+    未提及的 services 子节永久抹除。故此处做「读现文件 → 仅合并传入的
+    services 各节（未提及的顶层键与子节原样保留）→ 原子写回」。
+
+    全程持 ``_SETTINGS_RW_LOCK``（RLock，允许调用方已在持锁区内重入），
+    与 ``_update_audio_section_locked`` 等 settings.json 写入方互斥。
+    """
     config_file = _PROJECT_ROOT / "config" / "settings.json"
-    atomic_write_json(str(config_file), config_data)
+    with _SETTINGS_RW_LOCK:
+        existing: Dict[str, Any] = {}
+        if config_file.exists():
+            try:
+                with open(config_file, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except Exception as e:
+                logger.warning(f"读取服务配置失败，按空配置合并: {e}")
+
+        incoming_services = config_data.get("services")
+        if not isinstance(incoming_services, dict):
+            incoming_services = {}
+        existing_services = existing.get("services")
+        if not isinstance(existing_services, dict):
+            existing_services = {}
+
+        merged = dict(existing)
+        merged["services"] = deep_merge(existing_services, incoming_services)
+        atomic_write_json(str(config_file), merged)
+
+
+def _sync_tts_runtime(section_data: Dict[str, Any]) -> bool:
+    """把 audio 节同步进 UnifiedConfig 的 ``config.tts`` 并落盘 config.json。
+
+    运行时 ``audio._load_tts_config`` 与 GET /config 均读 ``get_settings().config.tts``，
+    仅写 legacy ``config/settings.json`` 会让写入后 GET 回显旧值、热更新静默失效。
+    返回是否实际写了字段（配置缺少 tts 节时不写、不落盘）。
+    """
+    settings = get_settings()
+    tts = getattr(settings.config, "tts", None)
+    if tts is None:
+        return False
+    changed = False
+    for key in _AUDIO_TTS_FIELDS:
+        if key in section_data:
+            setattr(tts, key, section_data[key])
+            changed = True
+    if changed:
+        settings.save_config()
+    return changed
 
 
 def _update_audio_section_locked(config_file: Path, section_data: Dict[str, Any]) -> None:
@@ -354,7 +412,11 @@ async def update_unified_config(request: Request, _: bool = Depends(verify_admin
             # threading.Lock 随辅助函数进入工作线程，锁语义不变），避免并发请求交叉覆盖 settings.json
             await run_io(_update_audio_section_locked, config_file, section_data)
 
-            logger.info("音频配置已更新")
+            # 运行时真相源同步：audio._load_tts_config 与 GET /config 均读
+            # get_settings().config.tts，仅落 legacy settings.json 会导致改完回显旧值、
+            # 热更新静默失效（_apply_and_broadcast 却返回 applied=True）。
+            synced = await run_io(_sync_tts_runtime, section_data)
+            logger.info(f"音频配置已更新（运行时 tts 同步: {synced}）")
             result = await _apply_and_broadcast(request, section, section_data)
             return {"status": "success", "message": "Audio config saved", **result}
 
@@ -695,6 +757,8 @@ async def update_audio_config(request: Request, _: bool = Depends(verify_admin_a
         # RMW 串行化：读→改→写全程持锁（经 run_io 卸载到 IO 线程池执行，锁语义不变），
         # 避免并发请求交叉覆盖 settings.json
         await run_io(_update_audio_config_locked, config_file, data)
+        # 同 PUT /config audio：运行期真相源为 config.tts，需同步并落盘
+        await run_io(_sync_tts_runtime, data)
         logger.info("音频配置已更新")
         return {"status": "success", "message": "音频配置已保存"}
     except Exception as e:

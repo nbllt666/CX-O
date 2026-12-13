@@ -79,34 +79,71 @@ class DeduplicationEngine:
         id_str = ",".join(map(str, sorted_ids))
         return hashlib.md5(id_str.encode()).hexdigest()[:16]
 
-    async def _load_all_memories(self) -> List[Dict]:
+    async def _load_all_memories(self, agent_id: str = "default") -> List[Dict]:
         """兼容同步/异步 memory_manager 的全量记忆加载。
 
         D4: 旧代码直接调用 search_memories(...) 且不 await——若管理器为
         AsyncMemoryManager 会拿到裸协程（迭代 TypeError 被吞、静默返回空）。
         统一 await-safe 包装，同步管理器原样直通。
+
+        Args:
+            agent_id: Agent 唯一标识；非 default 时按 Agent 表加载，避免只查
+                default 表导致 per-agent 去重恒失效。default 保持原调用形式。
         """
-        res = self.memory_manager.search_memories(
-            memory_type=None, limit=10000, include_deleted=False
-        )
+        if agent_id and agent_id != "default":
+            res = self.memory_manager.search_memories(
+                memory_type=None, limit=10000, include_deleted=False, agent_id=agent_id
+            )
+        else:
+            res = self.memory_manager.search_memories(
+                memory_type=None, limit=10000, include_deleted=False
+            )
         if inspect.isawaitable(res):
             res = await res
         return res or []
 
-    async def check_similarity(self, memory_id_1: int, memory_id_2: int) -> float:
+    def _get_memory(self, memory_id: int, agent_id: str = "default") -> Optional[Dict]:
+        """按 agent 上下文取单条记忆（default 时保持原调用形式，向后兼容）。
+
+        部分管理器（如 AsyncMemoryManager）的 get_memory 尚不接受 agent_id，
+        故先探测签名，仅在支持时透传，避免退化为异常吞掉后的相似度恒 0。
+        """
+        accepts_agent = self.__dict__.get("_get_memory_accepts_agent")
+        if accepts_agent is None:
+            try:
+                accepts_agent = "agent_id" in inspect.signature(
+                    self.memory_manager.get_memory
+                ).parameters
+            except (TypeError, ValueError):
+                accepts_agent = False
+            self.__dict__["_get_memory_accepts_agent"] = accepts_agent
+
+        if agent_id and agent_id != "default" and accepts_agent:
+            return self.memory_manager.get_memory(memory_id, agent_id=agent_id)
+        return self.memory_manager.get_memory(memory_id)
+
+    async def check_similarity(
+        self, memory_id_1: int, memory_id_2: int, agent_id: str = "default"
+    ) -> float:
         """检查两个记忆的相似度
 
         使用文本内容的相似度计算（基于向量存储或文本相似度）
+
+        Args:
+            memory_id_1: 记忆 ID 1
+            memory_id_2: 记忆 ID 2
+            agent_id: Agent 唯一标识，非 default 时从对应 Agent 表取记忆内容
         """
-        cache_key = f"{min(memory_id_1, memory_id_2)}:{max(memory_id_1, memory_id_2)}"
+        agent_key = "" if not agent_id or agent_id == "default" else f"{agent_id}:"
+        cache_key = f"{agent_key}{min(memory_id_1, memory_id_2)}:{max(memory_id_1, memory_id_2)}"
 
         if cache_key in self._similarity_cache:
             return self._similarity_cache[cache_key]
 
         try:
             # 获取记忆内容
-            memory_1 = self.memory_manager.get_memory(memory_id_1)
-            memory_2 = self.memory_manager.get_memory(memory_id_2)
+            memory_1 = self._get_memory(memory_id_1, agent_id)
+            memory_2 = self._get_memory(memory_id_2, agent_id)
 
             if not memory_1 or not memory_2:
                 return 0.0
@@ -188,7 +225,11 @@ class DeduplicationEngine:
         return len(grams1 & grams2) / len(grams1 | grams2)
 
     async def find_similar_memories(
-        self, memory_id: int, threshold: float = None, limit: int = 10
+        self,
+        memory_id: int,
+        threshold: float = None,
+        limit: int = 10,
+        agent_id: str = "default",
     ) -> List[SimilarityRecord]:
         """查找与指定记忆相似的其他记忆"""
         if threshold is None:
@@ -198,14 +239,14 @@ class DeduplicationEngine:
 
         try:
             # 获取所有记忆
-            all_memories = await self._load_all_memories()
+            all_memories = await self._load_all_memories(agent_id)
 
             for other_memory in all_memories:
                 other_id = other_memory["id"]
                 if other_id == memory_id:
                     continue
 
-                similarity = await self.check_similarity(memory_id, other_id)
+                similarity = await self.check_similarity(memory_id, other_id, agent_id)
 
                 if similarity >= threshold:
                     record = SimilarityRecord(
@@ -226,7 +267,7 @@ class DeduplicationEngine:
             return []
 
     async def detect_duplicates_batch(
-        self, memory_ids: List[int] = None, threshold: float = None
+        self, memory_ids: List[int] = None, threshold: float = None, agent_id: str = "default"
     ) -> List[DuplicateGroup]:
         """批量检测重复记忆"""
         if threshold is None:
@@ -234,7 +275,7 @@ class DeduplicationEngine:
 
         if memory_ids is None:
             # 获取所有记忆
-            all_memories = await self._load_all_memories()
+            all_memories = await self._load_all_memories(agent_id)
             memory_ids = [m["id"] for m in all_memories]
 
         # 构建相似性图
@@ -245,7 +286,7 @@ class DeduplicationEngine:
         # 计算所有记忆对的相似度
         for i, id_1 in enumerate(memory_ids):
             for id_2 in memory_ids[i + 1 :]:
-                similarity = await self.check_similarity(id_1, id_2)
+                similarity = await self.check_similarity(id_1, id_2, agent_id)
 
                 if similarity >= threshold:
                     similarity_graph[id_1].add(id_2)
@@ -265,12 +306,12 @@ class DeduplicationEngine:
                 for id_1 in group_memories:
                     for id_2 in group_memories:
                         if id_1 < id_2:
-                            sim = await self.check_similarity(id_1, id_2)
+                            sim = await self.check_similarity(id_1, id_2, agent_id)
                             similarity_matrix[f"{id_1}:{id_2}"] = sim
 
                 # 选择代表性记忆（创建时间最早的）
                 def get_created_time(memory_id):
-                    memory = self.memory_manager.get_memory(memory_id)
+                    memory = self._get_memory(memory_id, agent_id)
                     if memory is None:
                         return ""
                     return memory.get("created_at", "")

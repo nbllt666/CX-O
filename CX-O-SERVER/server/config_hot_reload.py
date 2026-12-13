@@ -86,8 +86,8 @@ async def apply_section(
 
     if section == "live":
         # live 节（danmaku/firewall/firewall_v3/vad/sensevoice_streaming）即时生效：
-        # UnifiedConfig 未为这些节声明专有 Pydantic 字段，仍需 object.__setattr__
-        # 直写运行时 UnifiedConfig 对象，但改为原子应用流程：
+        # sensevoice_streaming 的权威位置是 cfg.services.sensevoice_streaming；
+        # 其余子节 UnifiedConfig 未建模，只能挂运行时属性。原子应用流程：
         # 1) 先深拷贝组装完整新值集合并逐一做 dict 浅结构校验（与保存路径一致的
         #    宽松契约：子节必须为 dict；sensevoice_streaming 仅允许数值型
         #    chunk_size/hop_size/look_back 键，与 config.py 保存分支的键过滤一致）；
@@ -98,7 +98,8 @@ async def apply_section(
         _LIVE_KEYS = ("danmaku", "firewall", "firewall_v3", "vad", "sensevoice_streaming")
         _SV_ALLOWED = ("chunk_size", "hop_size", "look_back")
         try:
-            from server.config import get_settings
+            from server.config import SenseVoiceStreamingConfig, get_settings
+
             cfg = get_settings().config
 
             new_values: Dict[str, Any] = {}
@@ -123,7 +124,18 @@ async def apply_section(
                 new_values[key] = _copy.deepcopy(value)
 
             for key, value in new_values.items():
-                object.__setattr__(cfg, key, value)
+                if key == "sensevoice_streaming":
+                    # 权威落点是 cfg.services.sensevoice_streaming：UnifiedConfig 无
+                    # 同名根字段，根级直写只落实例属性，model_dump/落盘与重启重载
+                    # 都不认它，导致「文件已改、权威配置未更新、重启回退」。
+                    cfg.services.sensevoice_streaming = SenseVoiceStreamingConfig(**value)
+                else:
+                    # danmaku/firewall/firewall_v3/vad 在 UnifiedConfig 尚未建模，
+                    # 只能挂运行时属性（结构化持久化由 config/settings.json 承担）
+                    object.__setattr__(cfg, key, value)
+                    logger.debug(
+                        f"live.{key} 无 UnifiedConfig 专有字段，仅挂运行时属性"
+                    )
             logger.info(f"live 配置已同步到运行时: {list(new_values.keys())}")
             return {"applied": True, "requires_restart": False}
         except Exception as e:

@@ -10,7 +10,7 @@
  *
  * 无 QueryClientProvider，使用 useState + useEffect + useCallback 管理数据。
  */
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BookOpen, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { agentsApi } from '@/api/clients/agents';
@@ -75,6 +75,8 @@ export default function KnowledgePage() {
   const [itemsLoading, setItemsLoading] = useState(true);
   const [itemsError, setItemsError] = useState('');
   const [searchFallback, setSearchFallback] = useState(false);
+  // 条目请求序号：切 Agent / 连续搜索时丢弃过期响应，避免旧请求覆盖新结果
+  const itemsSeqRef = useRef(0);
 
   const [selectedItem, setSelectedItem] = useState<KnowledgeItem | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -124,6 +126,8 @@ export default function KnowledgePage() {
   );
 
   const loadItems = useCallback(async () => {
+    const seq = itemsSeqRef.current + 1;
+    itemsSeqRef.current = seq;
     setItemsLoading(true);
     setItemsError('');
     setSearchFallback(false);

@@ -1,0 +1,25 @@
+{
+  "scenario": "intent.expired",
+  "input": {
+    "now": "2026-12-12T12:00:00Z",
+    "intent": {
+      "intent_id": "intent-1",
+      "intent_version": 3,
+      "state_version": 9,
+      "cxo_agent_id": "agent-default",
+      "expires_at": "2026-12-12T11:59:00Z",
+      "status": "expired"
+    },
+    "steer_request_id": 1001
+  },
+  "expected": {
+    "error_code": "intent_expired",
+    "http_status": 409,
+    "retry": "rearbitrate",
+    "bound": false,
+    "binding_issued": false,
+    "state_version_unchanged": true,
+    "reuse_expired_intent_allowed": false,
+    "expired_by_ms": 60000
+  }
+}

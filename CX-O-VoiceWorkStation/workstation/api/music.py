@@ -194,7 +194,8 @@ async def delete_song(song_id: str):
     删除歌曲：移除歌曲目录（含成品音频与 metadata）并弹出内存注册。
 
     - song_id 非法（路径穿越尝试）或不存在 → 404（复用流水线白名单正则）；
-    - 任务 pending/running → 409（运行中任务不可删除，避免后台流水线写半截文件）；
+    - 任务 pending/running 且仍有活跃后台任务 → 409（避免后台流水线写半截文件）；
+      服务重启后遗留的 pending/running 元数据无后台任务推进，按可删处理；
     - 目录删除前做 resolve + is_relative_to 防穿越双保险。
     """
     pipeline = get_song_pipeline()
@@ -202,7 +203,7 @@ async def delete_song(song_id: str):
     if info is None:
         raise HTTPException(status_code=404, detail=f"歌曲不存在: {song_id}")
 
-    if info.get("status") in ("pending", "running"):
+    if info.get("status") in ("pending", "running") and pipeline.has_active_task(song_id):
         raise HTTPException(status_code=409, detail=f"歌曲任务进行中，不可删除: {song_id}")
 
     songs_dir = Path(get_settings().music.songs_dir).resolve()

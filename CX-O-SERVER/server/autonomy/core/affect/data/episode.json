@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "config_version": "episode-v1.0.0-draft",
+  "description": "episode 参数示例：触发阈值 / 峰值 / 半衰期 / 合并规则。quiet_s=60 / end_s=180 / half_life_s=30 / confidence_min=0.30 与 reducer.ReducerConfig 默认值一致。",
+  "trigger": {
+    "confidence_min": 0.3,
+    "sustain_s": 0.0
+  },
+  "peak": {
+    "valence_abs_min": 0.05,
+    "arousal_min": 0.05,
+    "hold_s": 0.0
+  },
+  "quiet_s": 60.0,
+  "end_s": 180.0,
+  "half_life_s": 30.0,
+  "merge": {
+    "mode": "merge",
+    "window_s": 60.0,
+    "max_confidence": 1.0
+  }
+}

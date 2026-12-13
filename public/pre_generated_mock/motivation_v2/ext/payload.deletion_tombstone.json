@@ -1,0 +1,40 @@
+{
+  "scenario": "payload.deletion_tombstone",
+  "input": {
+    "event": {
+      "schema_version": 1,
+      "event_id": "evt-deletion-tombstone-1",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "seq": 17,
+      "ts": "2026-12-12T12:05:00Z",
+      "type": "deletion.tombstone",
+      "privacy_class": "ephemeral",
+      "causation_id": null,
+      "evidence_refs": [],
+      "state_version": 20,
+      "payload": {
+        "deletion_id": "del-2026-12-12-001",
+        "deletion_epoch": 7,
+        "scope": "session",
+        "redacted_counts": { "cxo": 12, "cx_s": 9 },
+        "failed_counts": { "cxo": 0, "cx_s": 0 },
+        "next_retry_at": null
+      }
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "state_version_advanced_to": 20,
+    "payload_definition": "deletionTombstonePayload（ext）",
+    "event_payload_union_accepts": true,
+    "deletion_epoch_monotonic": true,
+    "old_refs_must_be_unreadable_after_tombstone": true,
+    "replay_after_tombstone_is_redacted": true,
+    "failed_counts_nonzero_requires_next_retry_at": true,
+    "counts_are_aggregate_only_no_content": true,
+    "removed_pending_field": "tombstone_sha256 未进入契约：tombstone 身份由 deletion_id + deletion_epoch 承载，内容 hash 的机器可读位置待契约负责人裁决（core/README_ext.md §5）"
+  }
+}

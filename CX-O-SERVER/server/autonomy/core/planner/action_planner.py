@@ -141,11 +141,13 @@ class ActionPlanner:
             response = await self.llm_client.chat(messages=messages, **kwargs)
         except Exception as e:
             logger.error("LLM 规划器首轮调用失败: %s", e)
+            self._record_affect_outcome(context, "", "failure", error_code="plan_llm_error")
             return {"action": "wait", "reason": "llm_error"}
 
         # 工具调用循环：最多执行 max_tool_rounds 轮，随后按最终轮文本 content 解析
         for _ in range(self.max_tool_rounds):
             if response.error:
+                self._record_affect_outcome(context, "", "failure", error_code="plan_llm_error")
                 return {"action": "wait", "reason": "llm_error"}
             if not response.tool_calls:
                 break
@@ -167,19 +169,25 @@ class ActionPlanner:
                 response = await self.llm_client.chat(messages=messages, **kwargs)
             except Exception as e:
                 logger.error("LLM 规划器工具轮调用失败: %s", e)
+                self._record_affect_outcome(context, "", "failure", error_code="plan_llm_error")
                 return {"action": "wait", "reason": "llm_error"}
 
         if response.error:
+            self._record_affect_outcome(context, "", "failure", error_code="plan_llm_error")
             return {"action": "wait", "reason": "llm_error"}
 
         data = self._extract_json(response.content)
         if data is None:
+            self._record_affect_outcome(context, "", "failure", error_code="plan_parse_failed")
             return {"action": "wait", "reason": "parse_failed"}
         blocked_actions = self.blocked_actions
         ctx_blocked = context.get("blocked_actions")
         if isinstance(ctx_blocked, (list, tuple, set)) and ctx_blocked:
             blocked_actions = self.blocked_actions | set(ctx_blocked)
-        return self._validate_action(data, blocked_actions=blocked_actions)
+        decision = self._validate_action(data, blocked_actions=blocked_actions)
+        # T12：规划成功只记 outcome=unknown（真实执行结果由执行层上报，禁止模型自报 success）
+        self._record_affect_outcome(context, str(decision.get("action") or ""), "unknown")
+        return decision
 
     # ================================================================ 提示词组装
     def _build_system_prompt(self) -> str:
@@ -258,10 +266,60 @@ class ActionPlanner:
         snapshot = context.get("context_snapshot", {}) or {}
         if isinstance(snapshot, dict) and snapshot:
             parts.append(f"环境上下文: {json.dumps(snapshot, ensure_ascii=False)}")
+        affect_text = self._affect_prompt_context(context)
+        if affect_text:
+            parts.append("")
+            parts.append(affect_text)
         if memory_text:
             parts.append("")
             parts.append(f"相关记忆:\n{memory_text}")
         return "\n".join(parts)
+
+    @staticmethod
+    def _affect_prompt_context(context: dict) -> str:
+        """T12：``prompt_context_enabled`` 打开时补充 needs/emotion/reason，关闭时返回空串。
+
+        关闭（含 mode 非 enabled、无数据、通道不可用）返回空串，规划提示词与 v1
+        逐字一致；``needs`` 缺省回落到 v1 四维动机（四个 need_id 与目录同名）。
+        本段只读观测，不增删 ``allowed_actions``，因此不改变任何工具权限。
+        """
+        try:
+            from server.services.emotion_instruction_service import (
+                resolve_affect_prompt_context,
+            )
+
+            return resolve_affect_prompt_context(
+                agent_id=str(context.get("agent_id") or "autonomy"),
+                session_id=str(context.get("session_id") or "autonomy"),
+                needs=context.get("needs") or context.get("motivations"),
+                emotion=context.get("emotion"),
+                reason=context.get("reason") or context.get("last_action_reason"),
+            ) or ""
+        except Exception as e:  # noqa: BLE001 - 动机通道绝不阻断规划
+            logger.debug("动机 v2 规划上下文降级: %s", e)
+            return ""
+
+    @staticmethod
+    def _record_affect_outcome(
+        context: dict, action_id: str, outcome: str, *, error_code: str | None = None
+    ) -> None:
+        """T12：自主行动结果入库（``outcome`` 只反映真实规划结果，失败静默）。
+
+        规划失败记 ``failure``；规划成功记 ``unknown``——真实成功/失败由执行层经
+        同一入口 ``record_action_result`` 上报，禁止由模型自报成功。
+        """
+        try:
+            from server.services.emotion_instruction_service import record_action_result
+
+            record_action_result(
+                action_id=action_id or "plan",
+                outcome=outcome,
+                agent_id=str(context.get("agent_id") or "autonomy"),
+                session_id=str(context.get("session_id") or "autonomy"),
+                error_code=error_code,
+            )
+        except Exception as e:  # noqa: BLE001 - 动机通道绝不阻断规划
+            logger.debug("动机 v2 自主行动事件入库降级: %s", e)
 
     @staticmethod
     def _build_candidates(motivations: Any) -> List[str]:

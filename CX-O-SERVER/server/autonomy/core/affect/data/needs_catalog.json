@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "catalog_version": "draft-v1",
+  "config_version": "motivation-dynamics-v2.0.0-draft-nonlinear",
+  "description": "八维 need 目录示例：数值与 dynamics.PRESET_NEEDS（needs_catalog.md draft-v1）一致；可追加新 need（可扩展），字段也可用契约别名 min_value/max_value/time_evolution_per_hour/homeostasis_target。",
+  "needs": [
+    {
+      "need_id": "curiosity",
+      "initial_value": 0.2,
+      "setpoint": 0.2,
+      "lo": 0.02,
+      "hi": 1.0,
+      "growth": 0.05,
+      "decay": 0.08,
+      "curve": "",
+      "description": "信息缺口驱动的探索动机（事件注入后回落设定点）"
+    },
+    {
+      "need_id": "social_need",
+      "initial_value": 0.2,
+      "setpoint": 0.2,
+      "lo": 0.02,
+      "hi": 1.0,
+      "growth": 0.04,
+      "decay": 0.08,
+      "curve": "",
+      "description": "社交互动需求"
+    },
+    {
+      "need_id": "creative_drive",
+      "initial_value": 0.2,
+      "setpoint": 0.2,
+      "lo": 0.02,
+      "hi": 1.0,
+      "growth": -0.02,
+      "decay": 0.08,
+      "curve": "",
+      "description": "创造表达驱动（growth 为负：无输入时缓慢自降）"
+    },
+    {
+      "need_id": "fatigue",
+      "initial_value": 0.02,
+      "setpoint": 0.02,
+      "lo": 0.02,
+      "hi": 1.0,
+      "growth": -0.1,
+      "decay": 0.1,
+      "curve": "",
+      "description": "疲劳累积（活动冲量抬升、休息冲量回落）"
+    },
+    {
+      "need_id": "belonging",
+      "initial_value": 0.2,
+      "setpoint": 0.2,
+      "lo": 0.02,
+      "hi": 1.0,
+      "growth": 0.01,
+      "decay": 0.06,
+      "curve": "",
+      "description": "归属感"
+    },
+    {
+      "need_id": "competence",
+      "initial_value": 0.2,
+      "setpoint": 0.2,
+      "lo": 0.02,
+      "hi": 1.0,
+      "growth": 0.0,
+      "decay": 0.05,
+      "curve": "",
+      "description": "胜任感"
+    },
+    {
+      "need_id": "autonomy",
+      "initial_value": 0.2,
+      "setpoint": 0.2,
+      "lo": 0.02,
+      "hi": 1.0,
+      "growth": 0.0,
+      "decay": 0.05,
+      "curve": "",
+      "description": "自主性"
+    },
+    {
+      "need_id": "safety",
+      "initial_value": 0.8,
+      "setpoint": 0.8,
+      "lo": 0.02,
+      "hi": 1.0,
+      "growth": 0.0,
+      "decay": 0.04,
+      "curve": "",
+      "description": "安全感（初值/设定点高于其余 need）"
+    }
+  ]
+}

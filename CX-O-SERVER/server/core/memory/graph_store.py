@@ -293,6 +293,51 @@ class SQLiteGraphStore(GraphStoreBase):
             self._entity_from_node(GraphNode.from_dict(dict(row)), library) for row in rows
         ]
 
+    def append_memory_id(self, entity_id: str, memory_id: str, library: GraphLibrary) -> bool:
+        """原子追加 memory_id 到实体 ``properties.memory_ids``（单条 UPDATE，无读改写窗口）。
+
+        并发同步同一实体时，「读 memory_ids → 拼接 → 整列回写」会互相覆盖丢更新；
+        此处用 SQLite ``json_insert(..., '$.memory_ids[#]', ?)`` 在一条 UPDATE 内完成
+        追加，并以 ``NOT EXISTS(json_each(...))`` 做原子去重，整条语句由
+        ``execute_modify`` 的单连接事务提交，不存在脏读/丢更新窗口。
+        memory_ids 缺失时 json_insert 会自建数组；已存在该值时不写入并返回 False。
+        agent 隔离由 per-agent 数据库文件承担（与 find_entity 一致，不附加 agent_id 条件）。
+        """
+        if not entity_id or memory_id is None or memory_id == "":
+            return False
+        sql = (
+            "UPDATE nodes "
+            "SET properties = json_insert(properties, '$.memory_ids[#]', ?), updated_at = ? "
+            "WHERE id = ? AND NOT EXISTS ("
+            "SELECT 1 FROM json_each(nodes.properties, '$.memory_ids') AS j WHERE j.value = ?)"
+        )
+        affected = self._db.db.execute_modify(
+            sql, (str(memory_id), datetime.now().isoformat(), entity_id, str(memory_id))
+        )
+        return affected > 0
+
+    def find_relation_pairs(
+        self, entity_ids: list[str], relation_type: str, library: GraphLibrary
+    ) -> set[tuple[str, str]]:
+        """批量查询一组实体之间**已存在**的无向关系对（一次 SQL 取代逐对邻居查询）。
+
+        返回 ``{(较小 id, 较大 id), ...}`` 集合，供调用方在批量建关系前一轮判定
+        「这对实体是否已有关系」，避免对每对实体各调一次 find_related_entities
+        造成的 O(n²) 查询开销。语义与 find_related_entities(depth=1) 对齐：按
+        ``{library}_{relation_type}`` 边类型匹配，source/target 任一方向命中即算存在。
+        """
+        ids = [eid for eid in dict.fromkeys(entity_ids) if eid]
+        if len(ids) < 2:
+            return set()
+        placeholders = ",".join("?" for _ in ids)
+        rows = self._db.db.execute(
+            "SELECT source_id, target_id FROM edges "
+            f"WHERE relation_type = ? AND (source_id IN ({placeholders}) "
+            f"OR target_id IN ({placeholders}))",
+            (self._edge_type(library, relation_type), *ids, *ids),
+        )
+        return {tuple(sorted((row["source_id"], row["target_id"]))) for row in rows}
+
     def find_related_entities(
         self, entity_id: str, relation_type: str | None, library: GraphLibrary, depth: int = 1
     ) -> list[Entity]:

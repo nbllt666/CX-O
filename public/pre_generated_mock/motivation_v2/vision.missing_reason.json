@@ -1,0 +1,41 @@
+{
+  "scenario": "vision.missing_reason",
+  "input": {
+    "visual_influence_enabled": true,
+    "mode": "observe",
+    "visual_evidence": {
+      "visual_status": "unknown",
+      "vision_handle": "sve-0007-expired",
+      "content_sha256": null,
+      "fixture": false,
+      "missing_reason": "expired",
+      "latent_shape": {
+        "n_rows": 729,
+        "nx": 27,
+        "ny": 27,
+        "n_embd": 4096,
+        "dtype": "f32"
+      }
+    }
+  },
+  "expected": {
+    "visual_status": "unknown",
+    "missing_reason": "expired",
+    "confidence": "unknown",
+    "fusion_increment": 0.0,
+    "fusion_delta": 0.0,
+    "neutral_event_created": false,
+    "intent_created": false,
+    "steer_injected": false,
+    "latent_shape_echo": {
+      "n_rows": 729,
+      "nx": 27,
+      "ny": 27,
+      "n_embd": 4096,
+      "dtype": "f32"
+    },
+    "latent_shape_product_check": "n_rows == nx * ny",
+    "error_code": null,
+    "diagnostic_carrier": "visualEvidence.missing_reason + visualEvidence.latent_shape（D-09）"
+  }
+}

@@ -20,6 +20,30 @@ logger = logging.getLogger(__name__)
 _router_cache: Dict[int, object] = {}
 _router_cache_lock = threading.Lock()
 
+# 主模型 provider 缺省值：历史实现硬编码 ollama，配置缺失/不可读时保持该行为。
+_DEFAULT_LLM_PROVIDER = "ollama"
+
+
+def _resolve_main_provider(model_router) -> str:
+    """按主模型配置解析 provider（缺省回退 ``ollama``，向后兼容）。
+
+    旧实现把 ``"ollama"`` 硬编码在 ``LLMFactory.create_client`` 调用上，主模型配成
+    vllm/trtllm/cxs 时仍会创建 OllamaClient，传输语义（尤其 CX-S 的顶层 steer）随之
+    丢失。改为读 ``model_router.get_config("main").provider``；路由器不提供该能力或
+    配置不可读时回退 ``ollama``，不阻断聊天链路。
+    """
+    try:
+        get_config = getattr(model_router, "get_config", None)
+        if get_config is None:
+            return _DEFAULT_LLM_PROVIDER
+        config = get_config("main")
+        provider = getattr(config, "provider", None) if config else None
+        if isinstance(provider, str) and provider.strip():
+            return provider.strip().lower()
+    except Exception as e:
+        logger.warning(f"Failed to resolve main model provider: {e}")
+    return _DEFAULT_LLM_PROVIDER
+
 
 def get_shared_memory_router(memory_mgr):
     """获取与 memory_mgr 绑定的共享 MemoryRouter 单例（不存在则惰性创建）。"""
@@ -168,11 +192,13 @@ def get_llm_client_for_agent(agent_config: dict):
             if main_client:
                 # P5: 改经 LLMFactory 缓存复用——旧实现每请求直接新建
                 # OllamaClient 造成实例churn；工厂缓存键并入 host/model/
-                # temperature/max_tokens，不同 host 或采样参数不会互串缓存
+                # temperature/max_tokens，不同 host 或采样参数不会互串缓存。
+                # provider 不再硬编码 "ollama"：主模型配成 vllm/trtllm/cxs 时复用
+                # 同一 provider 的传输语义（cxs 需 steer 能力位）。
                 from server.core.llm.client import LLMFactory
 
                 return LLMFactory.create_client(
-                    "ollama",
+                    _resolve_main_provider(model_router),
                     host=main_client.host,
                     model=model,
                     temperature=agent_config.get("temperature", 0.7),

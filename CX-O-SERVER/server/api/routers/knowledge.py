@@ -55,6 +55,8 @@ router = APIRouter(
 logger = get_contextual_logger(__name__)
 
 _READ_CHUNK_BYTES = 1024 * 1024
+# 去重命中但这些状态时仍需重跑解析（上次解析未成功或未真正执行）
+_REPARSE_STATUSES = ("pending", "failed", "unsupported")
 
 
 class ExperienceCreateRequest(BaseModel):
@@ -183,12 +185,23 @@ async def upload_document(
         except OSError:
             pass
 
-    if not stored.get("deduplicated"):
+    deduplicated = bool(stored.get("deduplicated"))
+    parse_status = str(stored.get("parse_status") or "pending")
+    # 去重命中但上次解析未成功（pending/failed/unsupported）时必须重投：
+    # 否则同一文件在失败状态下重传只会拿到旧状态，解析永不重跑
+    requeue = deduplicated and parse_status in _REPARSE_STATUSES
+    if requeue:
+        refreshed = manager.requeue_document(stored["document_id"])
+        if refreshed is not None:
+            stored = refreshed
+            parse_status = str(stored.get("parse_status") or "pending")
+
+    if not deduplicated or requeue:
         background_tasks.add_task(manager.process_document, stored["document_id"])
     return {
         "document_id": stored["document_id"],
-        "parse_status": stored.get("parse_status", "pending"),
-        "deduplicated": bool(stored.get("deduplicated")),
+        "parse_status": parse_status,
+        "deduplicated": deduplicated,
     }
 
 

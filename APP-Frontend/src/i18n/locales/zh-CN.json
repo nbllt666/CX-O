@@ -758,6 +758,226 @@
         "failed": "失败",
         "blocked": "被拦截",
         "skipped": "已跳过"
+      },
+      "disclaimer": "AI 状态推断，非心理诊断",
+      "disclaimerEvidence": "对用户的表达只作为带不确定性的评价证据，不视为其内心事实",
+      "affect": {
+        "mode": {
+          "title": "模式与生成影响",
+          "configured": "配置模式",
+          "effective": "有效模式",
+          "off": "关闭",
+          "observe": "观察",
+          "shadow": "影子",
+          "enabled": "启用",
+          "hint": {
+            "off": "不启动新增感知/评价，原有行为不变",
+            "observe": "可见但不影响生成",
+            "shadow": "保存候选，实际出站零改变",
+            "enabled": "需逐个开启开关才生效"
+          },
+          "forcedOff": "已强制关闭（原因：{{cause}}）",
+          "cause": {
+            "enabled_false": "自主系统未启用",
+            "auto_start_false": "未开启自动启动",
+            "mode_off": "用户选择关闭",
+            "ok": "—"
+          },
+          "shadowNotice": "当前模式为影子：开关仅记录偏好，实际出站零改变"
+        },
+        "switch": {
+          "promptContext": "提示词上下文",
+          "tts": "语音情绪",
+          "steer": "方向注入（STEER）",
+          "visualInfluence": "视觉影响",
+          "egress": {
+            "applied": "已生效",
+            "notSent": "未发出",
+            "unknown": "当前不可判定"
+          },
+          "visualGateBlocked": "已开启但未达校准门槛（仅影子，融合零增量）",
+          "loadFailed": "无法读取当前设置，开关已禁用"
+        },
+        "reset": {
+          "action": "立即归零",
+          "confirm": "确认归零",
+          "cancel": "取消",
+          "confirmHint": "归零只撤销控制面；已发出的方向不承诺当轮撤销",
+          "done": "归零于 {{at}}，state_version={{version}}",
+          "failed": "归零失败，未生效",
+          "nextTurnOnly": "下一轮起失效"
+        },
+        "needs": {
+          "title": "需求（值＝行动倾向，不是满足度）",
+          "tendencyNote": "值＝行动倾向，不是满足度",
+          "safetyNote": "安全基线，不是行动冲动",
+          "belonging": "归属感",
+          "competence": "胜任感",
+          "autonomy": "自主性",
+          "safety": "安全感",
+          "cooldown": "冷却 {{s}}s · 单次上限 {{max}}",
+          "confidence": "置信 {{pct}}%",
+          "unavailable": "扩展需求目录不可用",
+          "confirmSafety": "我已确认（safety 调整需显式确认）",
+          "source": {
+            "v1Time": "时间演化",
+            "actionSuccess": "行动成功",
+            "actionFailure": "行动失败",
+            "manual": "人工校准",
+            "appraisal": "评价推断",
+            "migration": "迁移",
+            "unknown": "未知来源"
+          }
+        },
+        "episode": {
+          "title": "情绪 episode",
+          "empty": "暂无进行中的情绪 episode",
+          "valence": "愉悦度",
+          "arousal": "唤醒度",
+          "control": "掌控感",
+          "certainty": "确定性",
+          "confidence": "置信度",
+          "status": {
+            "active": "进行中",
+            "decaying": "衰减中",
+            "ended": "已结束"
+          },
+          "evidenceCount": "证据 {{count}} 条"
+        },
+        "appraisal": {
+          "title": "判定概率与证据",
+          "probabilityNote": "候选概率（非准确率、非心理读数）",
+          "noProbability": "无概率",
+          "degraded": "已降级",
+          "degradedReason": "降级原因：{{reason}}",
+          "degradedReasonMissing": "降级原因缺失",
+          "evidence": "证据 {{count}} 条",
+          "evidenceEmpty": "无证据引用",
+          "headVersion": "判定头 {{v}}",
+          "promptVersion": "提示词 {{v}}",
+          "modelRevision": "模型 {{v}}"
+        },
+        "visual": {
+          "title": "视觉模式",
+          "status": {
+            "observed": "已观测",
+            "missing": "视觉证据缺失",
+            "unknown": "视觉状态未知",
+            "uncalibrated": "视觉未校准，仅影子",
+            "calibrated": "视觉已校准"
+          },
+          "calibrationSource": "校准判据来源：{{v}}",
+          "expiresAt": "有效期至 {{v}}",
+          "weights": "单条/总权重 {{single}}/{{total}}"
+        },
+        "source": {
+          "rule": "规则推断",
+          "jev": "JEV 判定",
+          "independentLlm": "独立 LLM：契约待补",
+          "visualUncalibrated": "视觉未校准",
+          "applied": "已注入 units={{units}}",
+          "notInjected": "未注入",
+          "manual": "人工校准",
+          "unavailable": "来源不可用（契约待补）"
+        },
+        "timeline": {
+          "title": "意图与注入时间线",
+          "empty": "暂无意向记录",
+          "loadMore": "加载更多",
+          "loadingMore": "加载中...",
+          "loadFailed": "时间线加载失败",
+          "intent": "意图 {{id}} v{{version}}",
+          "status": "状态 {{status}}",
+          "a10": "A10 {{verdict}} / {{status}}",
+          "candidateHash": "指纹 {{hash}}",
+          "ack": "ack applied={{applied}} units={{units}}",
+          "notDeterminable": "当前不可判定",
+          "ttl": "TTL {{s}}s"
+        },
+        "calibration": {
+          "title": "手动校准与反馈",
+          "need": "需求项",
+          "delta": "增量",
+          "value": "目标值",
+          "apply": "应用校准",
+          "applied": "已校准：{{before}} → {{after}}（{{delta}}）",
+          "failed": "校准失败，未生效",
+          "cooldown": "冷却中，剩余 {{s}}s"
+        },
+        "emotionEdit": {
+          "unavailable": "情绪（愉悦度/唤醒度）首版只读，不支持人工覆盖"
+        },
+        "feedback": {
+          "title": "方向感受",
+          "appropriate": "合适",
+          "tooStrong": "过强",
+          "uncomfortable": "不适",
+          "recorded": "已记录 {{at}}",
+          "failed": "反馈失败，可重试",
+          "noIntent": "无本轮方向意图可评价",
+          "contractGap": "契约缺口：反馈事件类型待补"
+        }
+      },
+      "privacy": {
+        "title": "授权与隐私",
+        "unknown": "未知",
+        "granted": "已授权",
+        "revoked": "已撤回",
+        "revokedAt": "已撤回于 {{at}}",
+        "loadFailed": "授权状态无法读取",
+        "revokeStopOnly": "已撤回采集，未删除历史数据",
+        "consent": {
+          "textObservation": "文本观测",
+          "asrObservation": "语音转写",
+          "cameraCapture": "摄像头采集",
+          "screenCapture": "屏幕采集",
+          "videoCapture": "视频关键帧",
+          "rawMediaRetention": "原始媒体留存",
+          "visualLatentRetention": "视觉隐状态落盘",
+          "researchExport": "研究数据导出"
+        },
+        "deletion": {
+          "title": "删除进度",
+          "note": "只有 CX-O 与 CX-S 两仓都删除成功且旧引用不可读时才显示“已删除”；其余状态只陈述进行中或失败。",
+          "revokedHint": "检测到 {{total}} 项授权已撤回（已停止新采集，历史数据未删除）；如需清除历史数据，可在下方创建删除。",
+          "create": {
+            "scope": "范围",
+            "scopeAgent": "整个智能体",
+            "scopeSession": "单个会话",
+            "scopeEpisode": "情绪 episode",
+            "scopeExport": "研究导出",
+            "targetId": "目标 ID",
+            "agentId": "智能体 ID",
+            "includeHistory": "包含历史",
+            "submit": "创建删除",
+            "submitting": "正在创建…",
+            "invalid": "请填写目标 ID（会话/episode 范围还需智能体 ID）",
+            "failed": "删除请求失败（未受理，不得视为已删除）"
+          },
+          "status": {
+            "accepted": "已受理，等待传播",
+            "propagating": "正在删除",
+            "deleted": "已删除",
+            "failed": "删除失败",
+            "pendingRetry": "等待重试"
+          },
+          "statusIndeterminate": "当前不可判定",
+          "counts": "CX-O 已删 {{cxo}} 条 · CX-S 已删 {{cxS}} 条",
+          "failures": "失败项",
+          "failuresEmpty": "无失败项",
+          "nextRetryAt": "下次重试 {{at}}",
+          "nextRetryUnknown": "重试时间未知（当前不可判定）",
+          "sloTarget": "对端在线时目标 {{seconds}} 秒内完成（超时不等于成功）",
+          "epoch": "deletion_epoch={{epoch}}",
+          "redactedReplay": "删除后回放为 redacted，epoch={{epoch}}",
+          "deletionId": "删除 ID",
+          "refresh": "刷新状态",
+          "refreshing": "刷新中…",
+          "loadFailed": "删除状态无法读取（不得视为已删除）",
+          "evidenceMismatch": "服务端回执与“已删除”判据不一致（两仓未全成功或旧引用仍可能可读），当前不可判定",
+          "oldRefsReadable": "旧引用仍可能可读，旧数据未确认清除",
+          "noReceipt": "尚未创建删除请求"
+        }
       }
     },
     "dream": {

@@ -344,6 +344,9 @@ class MeetingCoordinator:
         text = (text or "").strip()
         meta = meta or {}
 
+        # T12 接入点：用户/观众消息单点入库（会议 E20 与直播 E19-B 共用此入口，失败静默）
+        self._record_meeting_affect(room, text, role, meta)
+
         # 1) 追加转录
         if role == "audience":
             username = meta.get("username") or meta.get("userid") or "guest"
@@ -562,6 +565,32 @@ class MeetingCoordinator:
             }
         )
         return reply
+
+    def _record_meeting_affect(
+        self, room: MeetingRoom, text: str, role: str, meta: Dict[str, Any]
+    ) -> None:
+        """T12 接入点：会议消息单点入库（用户/观众同一入口，失败静默）。
+
+        只记观测、不改回复与权限：会议三条回复分支（注入 responder / session.speak /
+        模型直呼）之外的任何逻辑都不因动机通道改变；通道不可用时异常被吞掉。
+        ``role``（user/audience）随事件作为 ``turn_id`` 审计标注。
+        """
+        body = (text or "").strip()
+        if not body:
+            return
+        try:
+            from server.services.emotion_instruction_service import record_affect_event
+
+            session_id = getattr(room, "room_id", "") or "meeting"
+            record_affect_event(
+                "meeting_message",
+                agent_id=str(meta.get("agent_id") or "meeting"),
+                session_id=str(session_id),
+                text=body,
+                turn_id=str(meta.get("turn_id") or role or "") or None,
+            )
+        except Exception as e:  # noqa: BLE001 - 动机通道绝不阻断会议
+            logger.debug("动机 v2 会议事件入库降级: %s", e)
 
     def _agent_ref_asset_id(self, agent_id: str) -> Optional[str]:
         """返回 Agent 绑定的参考音频资产 id（无绑定返回 None）。"""

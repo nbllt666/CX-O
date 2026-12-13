@@ -1,0 +1,37 @@
+{
+  "scenario": "payload.observation_text",
+  "input": {
+    "event": {
+      "schema_version": 1,
+      "event_id": "evt-obs-text-1",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "generation_round": 1,
+      "seq": 11,
+      "ts": "2026-12-12T12:00:00Z",
+      "type": "observation.text",
+      "privacy_class": "sensitive_content",
+      "causation_id": null,
+      "evidence_refs": [{ "kind": "request", "ref": "req-1", "sha256": null }],
+      "state_version": 14,
+      "payload": {
+        "text": "刚跑完一次长任务，有点累但还好。",
+        "lang": "zh",
+        "is_final": true,
+        "turn_id": "turn-1"
+      }
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "state_version_advanced_to": 14,
+    "payload_definition": "observationTextPayload（ext）",
+    "event_payload_union_accepts": true,
+    "text_required_and_non_empty": true,
+    "privacy_class_required": true,
+    "evidence_refs_may_be_empty": true
+  }
+}

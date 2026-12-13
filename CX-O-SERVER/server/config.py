@@ -14,9 +14,9 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Literal, Optional, Set
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from server.core.utils import deep_merge
 
@@ -393,6 +393,37 @@ class LoggingConfig(BaseModel):
     backup_count: int = 5
 
 
+# 受支持的 LLM provider 枚举，与 `LLMFactory.create_client` 与
+# `ModelRouter._create_client` 的分支保持一致。`cxs` 为 CX-S 本地服务
+# （OpenAI 兼容 /v1/chat/completions，额外要求每轮带顶层 steer）。
+LLM_PROVIDER_ENUM: tuple = ("ollama", "vllm", "trtllm", "cxs")
+
+
+def normalize_llm_provider(value: Any, field_path: str) -> Any:
+    """归一化 provider 取值：去首尾空白 + 小写，未知取值仅告警不拒绝。
+
+    向后兼容优先：历史配置可能写着 `openai` 等客户端尚不支持的值，配置加载
+    不得因此失败。未知值原样保留，由 `ModelRouter._create_client` 以
+    warning + None 暴露，行为与改造前一致。
+
+    Args:
+        value: 原始取值（非字符串时原样返回，交给 Pydantic 类型校验报错）。
+        field_path: 配置路径前缀（仅用于日志，如 ``llm`` / ``models``）。
+
+    Returns:
+        归一化后的取值。
+    """
+    if not isinstance(value, str):
+        return value
+    normalized = value.strip().lower()
+    if normalized not in LLM_PROVIDER_ENUM:
+        logger.warning(
+            f"CONFIG_FIELD_OUT_OF_RANGE: {field_path}.provider={value!r} 不在支持枚举 "
+            f"{list(LLM_PROVIDER_ENUM)} 内，保留原值（创建客户端时将报告不支持）"
+        )
+    return normalized
+
+
 class LLMConfig(BaseModel):
     """LLM 配置节：模型提供方、服务地址、模型名与采样参数。"""
 
@@ -407,6 +438,12 @@ class LLMConfig(BaseModel):
     stream: bool = True
     api_key: Optional[str] = None
 
+    @field_validator("provider")
+    @classmethod
+    def _normalize_provider(cls, value: str) -> str:
+        """归一化 llm.provider（去空白/小写，未知取值仅告警）。"""
+        return normalize_llm_provider(value, "llm")
+
 
 class ModelConfig(BaseModel):
     provider: str = "ollama"
@@ -420,6 +457,12 @@ class ModelConfig(BaseModel):
     timeout: int = 60
     top_p: Optional[float] = None  # 核采样参数，None 表示不启用
     api_key: Optional[str] = None
+
+    @field_validator("provider")
+    @classmethod
+    def _normalize_provider(cls, value: str) -> str:
+        """归一化 models.<type>.provider（去空白/小写，未知取值仅告警）。"""
+        return normalize_llm_provider(value, "models")
 
     def get_model_config(self, model_type: str) -> "ModelConfig":
         """按模型类型返回自身（单模型场景恒返回当前实例）。"""
@@ -1226,6 +1269,65 @@ class AutonomySafetySection(BaseModel):
     leave_mode_authorize: bool = True
 
 
+# 动机 v2 needs 目录键集（对齐 motivation_v2_ext.schema.json needDescriptor.need_id 八值枚举）
+AUTONOMY_MOTIVATION_V2_NEED_IDS: List[str] = [
+    "curiosity",
+    "social_need",
+    "creative_drive",
+    "fatigue",
+    "belonging",
+    "competence",
+    "autonomy",
+    "safety",
+]
+
+
+class AutonomyMotivationV2AffectSection(BaseModel):
+    """自主系统动机 v2 affect 开关（对齐 autonomy_config.json motivation_v2.affect）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    event_emit_enabled: bool = False
+    appraisal_enabled: bool = False
+
+
+class AutonomyMotivationV2Section(BaseModel):
+    """自主系统动机 v2 子节（对齐 autonomy_config.json motivation_v2）。
+
+    默认值与 server/autonomy/config.py AutonomyMotivationV2Config 逐字段一致
+    （镜像测试 test_sections_mirror_engine_config_fields 守护）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["off", "observe", "shadow", "enabled"] = "shadow"
+    prompt_context_enabled: bool = False
+    tts_enabled: bool = False
+    steer_enabled: bool = False
+    visual_influence_enabled: bool = False
+    cx_agent_mapping: Dict[str, int] = Field(default_factory=dict)
+    cx_s_base_url: str = "http://127.0.0.1:8082"
+    event_retention_days: int = Field(default=30, ge=1, le=3650)
+    deletion_slo_target_s: int = Field(default=60, ge=60, le=60)
+    needs_overrides: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    affect: AutonomyMotivationV2AffectSection = Field(
+        default_factory=AutonomyMotivationV2AffectSection
+    )
+
+    @model_validator(mode="after")
+    def _check_agent_mapping_and_needs(self) -> "AutonomyMotivationV2Section":
+        """cx_agent_mapping 非空键/正整数 与 needs_overrides 键集/非空体校验。"""
+        for key, agent in self.cx_agent_mapping.items():
+            if not key:
+                raise ValueError("cx_agent_mapping 的键不得为空字符串")
+            if agent < 1:
+                raise ValueError(f"cx_agent_mapping 的值必须 >= 1，收到 {agent!r}")
+        for need_id, override in self.needs_overrides.items():
+            if need_id not in AUTONOMY_MOTIVATION_V2_NEED_IDS:
+                raise ValueError(f"needs_overrides 含非法 need_id {need_id!r}")
+            if not override:
+                raise ValueError(f"needs_overrides.{need_id} 不得为空对象（写了等于没写）")
+        return self
+
+
 class AutonomySection(BaseModel):
     """CX-O-Autonomy 自主系统配置节（autonomy，迁移自 autonomy_config.json）。
 
@@ -1258,6 +1360,9 @@ class AutonomySection(BaseModel):
         )
     )
     safety: AutonomySafetySection = Field(default_factory=AutonomySafetySection)
+    motivation_v2: AutonomyMotivationV2Section = Field(
+        default_factory=AutonomyMotivationV2Section
+    )
     store_path: str = ""
 
 
@@ -1421,8 +1526,28 @@ class KnowledgeConfig(BaseModel):
     preview_chars: int = 500
 
 
+class DreamChaptersSection(BaseModel):
+    """DreamTalk 章节拐点配置节（dreamtalk.chapters，默认关闭，零侵入）。
+
+    字段口径对齐 ``server.autonomy.core.affect.dream_chapters.ChapterRule``：
+    ``emotion_threshold`` 在装配时映射为 ``emotion_turn_threshold``（配置键取名更短）。
+    ``enabled=False``（默认）时整篇梦境只有一个章节、一个方向，装配点不注入任何
+    章节判定/发布入口，行为与未接章节拐点时完全一致。
+    """
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    enabled: bool = False
+    turns_per_chapter: int = Field(default=4, ge=1, le=50)
+    # 与 dream_chapters.DEFAULT_PLOT_MARKERS 逐字一致（测试守护漂移）
+    plot_markers: List[str] = Field(
+        default_factory=lambda: ["忽然", "突然", "猛然", "转身", "坠落", "醒来", "推开门"]
+    )
+    emotion_threshold: float = Field(default=0.45, ge=0.0, le=2.0)
+
+
 class DreamTalkSection(BaseModel):
-    """DreamTalk 双 LLM 梦境配置节（dreamtalk，16 键）。
+    """DreamTalk 双 LLM 梦境配置节（dreamtalk，17 键）。
 
     默认值必须与 public/config_template/dreamtalk_config.json 配置契约逐键一致。
     此处内联声明默认值，不在本模块顶层 import server.autonomy.dreamtalk.*
@@ -1447,6 +1572,8 @@ class DreamTalkSection(BaseModel):
     recall_limit: int = Field(default=20, ge=1, le=100)
     summary_title_max_chars: int = Field(default=12, ge=1, le=200)
     summary_max_chars: int = Field(default=120, ge=1, le=1000)
+    # 章节拐点（T7b 装配）：默认关闭，关闭时不注入判定/发布入口，行为零变更
+    chapters: DreamChaptersSection = Field(default_factory=DreamChaptersSection)
 
 
 class UnifiedConfig(BaseModel):
@@ -1492,7 +1619,7 @@ class UnifiedConfig(BaseModel):
     dream: DreamSection = Field(default_factory=DreamSection)
     # 模块11 独立知识库（39 键与 public/config_template/knowledge_config.json 契约同步）
     knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
-    # DreamTalk 双 LLM 梦境（16 键与 public/config_template/dreamtalk_config.json 契约同步）
+    # DreamTalk 双 LLM 梦境（17 键与 public/config_template/dreamtalk_config.json 契约同步）
     dreamtalk: DreamTalkSection = Field(default_factory=DreamTalkSection)
 
 

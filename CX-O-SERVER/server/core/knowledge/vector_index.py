@@ -26,6 +26,7 @@
 
 import inspect
 import os
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -58,6 +59,10 @@ _DEFAULT_WEAVIATE_GRPC_PORT = 50061
 _DEFAULT_WEAVIATE_EMBEDDED = False
 _DEFAULT_TOP_K_DEFAULT = 8
 _DEFAULT_TOP_K_MAX = 50
+
+# 连接失败重试退避：首次 30s，指数递增，上限 300s
+_DEFAULT_CONNECT_RETRY_BACKOFF = 30.0
+_DEFAULT_CONNECT_RETRY_BACKOFF_MAX = 300.0
 
 
 def _as_dict(value: Any) -> dict:
@@ -92,6 +97,32 @@ def _coerce_bool(value: Any, default: bool) -> bool:
     if isinstance(value, str):
         return value.strip().lower() not in ("false", "0", "no", "off", "")
     return bool(value)
+
+
+def _build_search_filters(tags: Optional[list], item_type: Optional[str]) -> Any:
+    """构造向量检索过滤条件：tags 全部命中（AND）+ item_type 精确匹配。
+
+    Args:
+        tags: 标签列表（语义为「全部包含」，与 store 侧 ``issubset`` 对齐）
+        item_type: 条目类型（`doc_chunk` / `experience`），None 表示不过滤
+
+    Returns:
+        weaviate ``Filter``（多条件为 ``all_of`` 组合）；无过滤条件返回 None
+    """
+    from weaviate.classes.query import Filter
+
+    conditions = []
+    if tags:
+        conditions.append(
+            Filter.by_property("tags").contains_all([str(tag) for tag in tags])
+        )
+    if item_type:
+        conditions.append(Filter.by_property("item_type").equal(str(item_type)))
+    if not conditions:
+        return None
+    if len(conditions) == 1:
+        return conditions[0]
+    return Filter.all_of(conditions)
 
 
 def _settings_defaults() -> dict:
@@ -236,9 +267,11 @@ class KnowledgeVectorIndex:
 
         self.embedding_model = embedding_model
 
-        # 懒连接状态：构造阶段不建连
+        # 懒连接状态：构造阶段不建连；失败后按退避窗口重试
         self._client = None
         self._connect_failed = False
+        self._connect_failed_at: Optional[float] = None
+        self._connect_fail_count = 0
         # collection 名解析缓存（同一 agent 恒定落到同一 collection）
         self._collection_name_cache: dict[str, str] = {}
 
@@ -304,15 +337,50 @@ class KnowledgeVectorIndex:
     # 连接与可用性
     # ------------------------------------------------------------------ #
 
+    def _mark_connect_failed(self) -> None:
+        """记录一次连接失败：置不可用并开始退避计时（指数退避 30s→300s）。"""
+        self._connect_failed = True
+        self._connect_failed_at = time.monotonic()
+        self._connect_fail_count = min(self._connect_fail_count + 1, 16)
+
+    def _mark_connect_success(self) -> None:
+        """清空连接失败状态（连接成功后允许正常使用）。"""
+        self._connect_failed = False
+        self._connect_failed_at = None
+        self._connect_fail_count = 0
+
+    def _connect_retry_interval(self) -> float:
+        """当前退避间隔（秒）：30s 起指数递增，上限 300s。"""
+        exponent = max(0, self._connect_fail_count - 1)
+        return min(
+            _DEFAULT_CONNECT_RETRY_BACKOFF * (2**exponent),
+            _DEFAULT_CONNECT_RETRY_BACKOFF_MAX,
+        )
+
+    def _in_connect_backoff(self) -> bool:
+        """连接失败后是否仍处于退避窗口（窗口内不再重连，窗口外允许重试）。"""
+        if not self._connect_failed:
+            return False
+        if self._connect_failed_at is None:  # 无失败时间戳视为可立即重试
+            return False
+        elapsed = time.monotonic() - self._connect_failed_at
+        return elapsed < self._connect_retry_interval()
+
     def _ensure_client(self):
         """懒连接 Weaviate；失败返回 None 且不抛异常。
+
+        连接失败后不永久降级：按指数退避（30s 起，上限 300s）允许重试，
+        成功后清空失败状态，避免 Weaviate 短暂抖动或启动顺序倒置导致
+        进程生命周期内永久不可用。
 
         Returns:
             已连接的 weaviate 客户端，或 None
         """
         if self._client is not None:
             return self._client
-        if self._connect_failed or not self.vector_enabled:
+        if not self.vector_enabled:
+            return None
+        if self._in_connect_backoff():
             return None
 
         try:
@@ -320,7 +388,7 @@ class KnowledgeVectorIndex:
             from weaviate.classes.init import AdditionalConfig, Timeout
         except ImportError:
             logger.warning("weaviate-client 未安装，知识库向量索引降级为不可用")
-            self._connect_failed = True
+            self._mark_connect_failed()
             return None
 
         try:
@@ -350,13 +418,14 @@ class KnowledgeVectorIndex:
                 except Exception:
                     pass
                 self._client = None
-                self._connect_failed = True
+                self._mark_connect_failed()
                 return None
+            self._mark_connect_success()
             return self._client
-        except Exception as exc:  # 连接失败不抛，置不可用
+        except Exception as exc:  # 连接失败不抛，置不可用（退避窗口后允许重试）
             logger.warning(f"知识库 Weaviate 连接失败，降级为不可用: {exc}")
             self._client = None
-            self._connect_failed = True
+            self._mark_connect_failed()
             return None
 
     def is_available(self) -> bool:
@@ -694,6 +763,7 @@ class KnowledgeVectorIndex:
         query: str,
         limit: int = 8,
         tags: Optional[list[str]] = None,
+        item_type: Optional[str] = None,
     ) -> list[dict]:
         """在 per-agent collection 中执行向量检索。
 
@@ -701,7 +771,8 @@ class KnowledgeVectorIndex:
             agent_id: 原始 agent 标识
             query: 查询文本
             limit: 返回条数上限（受 ``vector_top_k_max`` 约束）
-            tags: 可选标签过滤（任一命中）
+            tags: 可选标签过滤（全部命中，AND 语义，与 store 侧一致）
+            item_type: 可选的条目类型过滤（在候选阶段生效，避免无关类型占满候选）
 
         Returns:
             命中列表 ``[{item_id,title,content,score,item_type,document_id,tags}]``；
@@ -738,12 +809,9 @@ class KnowledgeVectorIndex:
                 limit=effective_limit,
                 return_metadata=["distance"],
             )
-            if tags:
-                from weaviate.classes.query import Filter
-
-                vector_query = vector_query.with_filters(
-                    Filter.by_property("tags").contains_any([str(t) for t in tags])
-                )
+            filters = _build_search_filters(tags, item_type)
+            if filters is not None:
+                vector_query = vector_query.with_filters(filters)
             results = vector_query.objects
         except Exception as exc:
             logger.warning(f"知识库向量检索失败 ({name}): {exc}")
@@ -817,7 +885,7 @@ class KnowledgeVectorIndex:
             logger.warning(f"关闭知识库 Weaviate 客户端失败: {exc}")
         finally:
             self._client = None
-            self._connect_failed = False
+            self._mark_connect_success()
 
 
 __all__ = ["KnowledgeVectorIndex"]

@@ -493,18 +493,61 @@ class SessionStore:
 
             return [self._row_to_session(row) for row in rows]
 
-    def cleanup_expired_sessions(self) -> int:
-        """清理过期会话"""
-        expired = self.get_expired_sessions()
-        count = 0
+    @staticmethod
+    def _hard_delete_sessions(cursor, session_ids: List[str]) -> int:
+        """在同一事务内硬删指定会话及其关联消息，返回实际删除的会话行数。
 
-        for session in expired:
-            if self.delete_session(session.id, soft_delete=False):
-                count += 1
+        显式级联硬删关联消息：防老库 FK 未开/表定义无 CASCADE 时残留孤儿。
+        调用方负责提交事务与分批循环。
+        """
+        placeholders = ",".join("?" * len(session_ids))
+        cursor.execute(f"DELETE FROM messages WHERE session_id IN ({placeholders})", session_ids)
+        cursor.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", session_ids)
+        return cursor.rowcount
 
-        if count > 0:
-            logger.info(f"已清理 {count} 个过期会话")
-        return count
+    def cleanup_expired_sessions(self, page_size: int = 500) -> int:
+        """清理过期会话（固定谓词游标 + 单条批量 DELETE）。
+
+        旧实现逐行 ``delete_session``：每个过期会话各自 ``_get_connection()``
+        新开一条 sqlite 连接并单独删除一行，数千过期行时连接建立/PRAGMA/外键
+        检查的固定开销叠加，同步段可达数秒。改为与
+        ``delete_sessions_last_accessed_before`` 同一批删范式：同一连接、同一
+        事务内反复取 ``LIMIT page_size`` 的 id 批，再以
+        ``DELETE ... WHERE id IN (...)`` 一次删掉整批子行与父行。
+
+        Args:
+            page_size: 单批大小（默认 500，远低于 SQLite 变量参数上限）。
+
+        Returns:
+            实际删除的会话行数。
+        """
+        batch = max(1, int(page_size))
+        now_iso = datetime.now().isoformat()
+        total = 0
+
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            while True:
+                cursor.execute(
+                    """
+                    SELECT id FROM sessions
+                    WHERE expires_at IS NOT NULL AND expires_at < ? AND is_active = TRUE
+                    LIMIT ?
+                    """,
+                    (now_iso, batch),
+                )
+                rows = cursor.fetchall()
+                if not rows:
+                    break
+                total += self._hard_delete_sessions(cursor, [r["id"] for r in rows])
+                # 同事务内已删行不再匹配谓词，循环天然收敛；批未取满即终止
+                if len(rows) < batch:
+                    break
+            conn.commit()
+
+        if total > 0:
+            logger.info(f"已清理 {total} 个过期会话")
+        return total
 
     def delete_sessions_last_accessed_before(self, cutoff: datetime, page_size: int = 500) -> int:
         """硬删最后访问时间早于 cutoff 的会话及其关联消息（游标分页）。
@@ -535,13 +578,7 @@ class SessionStore:
                 if not rows:
                     break
                 ids = [r["id"] for r in rows]
-                placeholders = ",".join("?" * len(ids))
-                # 显式级联硬删关联消息：防老库 FK 未开/表定义无 CASCADE 时残留孤儿
-                cursor.execute(
-                    f"DELETE FROM messages WHERE session_id IN ({placeholders})", ids
-                )
-                cursor.execute(f"DELETE FROM sessions WHERE id IN ({placeholders})", ids)
-                total += len(ids)
+                total += self._hard_delete_sessions(cursor, ids)
                 if len(rows) < page_size:
                     break
             conn.commit()

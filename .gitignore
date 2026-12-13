@@ -361,3 +361,27 @@ CXO-ModelStation/frontend/dist-electron/
 
 # Keep the training lifecycle regression suite under version control.
 !CXO-ModelStation/tests/test_training_lifecycle.py
+
+# ----------------------------------------
+# 2026-12-13 快照加固：密钥 / 运行数据 / 临时目录补漏
+# （config.json 已由上方 `config.json` 规则覆盖，node_modules/dist/models/*.db 亦已覆盖）
+# ----------------------------------------
+# 密钥与凭据
+*.env
+*.key
+*.pem
+
+# 运行数据（情绪状态与导出产物，运行时可再生）
+CX-O-SERVER/data/affect/
+CX-O-SERVER/data/exports/
+*.jsonl
+
+# 临时目录 / 工具缓存
+.trae-cn/
+
+# 大模型权重
+*.gguf
+*.npz
+
+# 备份目录
+backup_*/

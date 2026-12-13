@@ -238,6 +238,13 @@ class ACPManager:
         # （asyncio 不持有裸 create_task 的引用，任务完成前被回收会静默中断）。
         self._background_tasks: set[asyncio.Task] = set()
 
+        # per-agent 自动回复串行化信号量（key = effective_agent_id）：
+        # _deliver_to_local_agent / receive_external_message 对同一 agent 的 session
+        # （session_id = f"agent-{effective_agent_id}"）各起一个后台任务，并发多条
+        # LLM 回复会写同一会话造成交错/覆盖，且后台任务无界增长。以自旋信号量
+        # 按 agent 串行化（不同 agent 之间仍可并行）。
+        self._auto_reply_locks: Dict[str, asyncio.Semaphore] = {}
+
         self._local_agent_id = ""
         self._local_agent_name = ""
 
@@ -342,6 +349,18 @@ class ACPManager:
         if self._discovery:
             await self._discovery.stop()
             logger.info("ACP Discovery服务已停止")
+
+        # 取消全部后台任务（_trigger_auto_reply 等）：旧实现只停心跳与 discovery，
+        # 自动回复任务在 stop 后继续跑并写会话，且引用集合无界增长。
+        # 统一 cancel + gather(return_exceptions=True)，任何取消失败都不外抛。
+        pending = [t for t in list(self._background_tasks) if not t.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            try:
+                await asyncio.gather(*pending, return_exceptions=True)
+            except Exception as e:  # noqa: BLE001 - stop 不得因任务取消失败而抛错
+                logger.warning(f"取消 ACP 后台任务异常: {e}")
 
         await self._save_data()
 
@@ -1031,6 +1050,22 @@ class ACPManager:
         return message
 
     async def _trigger_auto_reply(
+        self, message: ACPMessageInfo, target_agent_id: str = None
+    ) -> None:
+        """自动回复入口：按 agent 串行化后进入聊天管线（防同会话并发写）。
+
+        同一 effective_agent_id 的 ACP 自动回复共享 session_id
+        （`f"agent-{effective_agent_id}"`），并发执行会交错/覆盖同一会话内容。
+        此处以 per-agent `asyncio.Semaphore(1)` 串行化；不同 agent 之间不受影响。
+        """
+        key = target_agent_id or self.DEFAULT_AGENT_ID
+        sem = self._auto_reply_locks.get(key)
+        if sem is None:
+            sem = self._auto_reply_locks[key] = asyncio.Semaphore(1)
+        async with sem:
+            await self._process_auto_reply(message, target_agent_id)
+
+    async def _process_auto_reply(
         self, message: ACPMessageInfo, target_agent_id: str = None
     ) -> None:
         """通过正常聊天管线处理 ACP 消息，agent 可使用工具回复（移植自 CXHMS v3.1.0）

@@ -336,6 +336,200 @@ export interface AutonomyConfig {
   store_path: string;
 }
 
+// ── T13a 动机/情绪界面与隐私（对齐 contracts/design/t13_ui_privacy.md §6.4） ──
+
+/** 生效档位四值（与 motivation_v2_config.schema.json 的 mode 同域） */
+export type AffectMode = 'off' | 'observe' | 'shadow' | 'enabled';
+
+/** 求交原因（与 effectiveMode.cause 逐字一致） */
+export type AffectModeCause = 'enabled_false' | 'auto_start_false' | 'mode_off' | 'ok';
+
+/** 实际出站三态：true=已生效 / false=未发出 / null=当前不可判定（禁止把 null 当 false） */
+export type AffectEgressState = boolean | null;
+
+/** 四个生成影响开关的实际出站状态 */
+export interface AffectEgress {
+  prompt_context: AffectEgressState;
+  tts: AffectEgressState;
+  steer: AffectEgressState;
+  visual_influence: AffectEgressState;
+}
+
+/** 单项 need（motivation_v2.schema.json#/definitions/need） */
+export interface AffectNeed {
+  need_id: string;
+  value: number;
+  confidence: number;
+  source: string;
+  updated_at: string;
+}
+
+/** 情绪 episode（motivation_v2.schema.json#/definitions/episode + evidence_count 投影） */
+export interface AffectEpisode {
+  episode_id: string;
+  cxo_agent_id?: string;
+  state_version?: number;
+  started_at: string;
+  valence: number;
+  arousal: number;
+  control: number;
+  certainty: number;
+  confidence: number;
+  status: 'active' | 'decaying' | 'ended';
+  need_ids?: string[];
+  ended_at?: string | null;
+  evidence_refs?: Array<Record<string, unknown>>;
+  evidence_count?: number;
+}
+
+/** 判定来源与概率（appraisalCreatedPayload 投影） */
+export interface AffectAppraisal {
+  source: string;
+  degraded: boolean;
+  reason?: string | null;
+  probabilities?: Record<string, number> | null;
+  probabilities_source?: string | null;
+  confidence?: number | null;
+  question_id?: string | null;
+  model_revision?: string | null;
+  head_version?: string | null;
+  prompt_version?: string | null;
+  calibration_version?: string | null;
+  episode_id?: string | null;
+}
+
+/** 视觉状态词表（B8 徽章文案固定使用该词表） */
+export type AffectVisualStatus =
+  | 'observed'
+  | 'missing'
+  | 'unknown'
+  | 'uncalibrated'
+  | 'calibrated';
+
+/** 视觉模式卡投影（不采信入站自称 calibration_passed） */
+export interface AffectVisual {
+  visual_status: AffectVisualStatus;
+  calibration_passed: boolean;
+  calibration_source?: string | null;
+  calibration_registry_version?: string | null;
+  evaluation_set_version?: string | null;
+  expires_at?: string | null;
+  expired?: boolean;
+  visual_single_weight?: number | null;
+  visual_total_weight?: number | null;
+  has_evidence?: boolean;
+}
+
+/** steer ack（cx_serve/affect.py 线路形态的投影） */
+export interface AffectAck {
+  intent_id?: string | null;
+  intent_version?: number | null;
+  state_version?: number | null;
+  applied: boolean;
+  units: number;
+  degraded: boolean;
+  degraded_reason?: string | null;
+  t4_ms?: number | null;
+  t5_ms?: number | null;
+  stream_started?: boolean | null;
+}
+
+/** A1 状态投影（GET /api/autonomy/affect/status） */
+export interface AffectStatus {
+  state_version: number;
+  motivations: AutonomyMotivations;
+  needs: AffectNeed[];
+  focus: AutonomyFocus;
+  episode: AffectEpisode | null;
+  last_appraisal: AffectAppraisal | null;
+  visual: AffectVisual;
+  effective_mode: AffectMode;
+  configured_mode: AffectMode;
+  cause: AffectModeCause;
+  forced_off: boolean;
+  effective_egress: AffectEgress;
+  last_intent?: Record<string, unknown> | null;
+  last_ack?: AffectAck | null;
+  degraded_reasons: string[];
+}
+
+/** A3/A4 设置（不允许写进 autonomy_config.schema.json） */
+export interface AffectSettings {
+  mode: AffectMode;
+  prompt_context_enabled: boolean;
+  tts_enabled: boolean;
+  steer_enabled: boolean;
+  visual_influence_enabled: boolean;
+  updated_at?: string | null;
+}
+
+/** A2 时间线单项（某段缺失即 null，禁止补默认值） */
+export interface AffectTimelineItem {
+  intent_id: string | null;
+  intent_version?: number | null;
+  state_version?: number | null;
+  status: string;
+  ttl_s?: number | null;
+  expires_at?: string | null;
+  candidate_execution_hash?: string | null;
+  a10?: {
+    verdict?: string | null;
+    a10_status?: string | null;
+    coverage?: { mode?: string | null; spec_count?: number | null } | null;
+  } | null;
+  ack?: AffectAck | null;
+  at?: string | null;
+}
+
+/** A2 分页响应 */
+export interface AffectTimelinePage {
+  items: AffectTimelineItem[];
+  total: number;
+}
+
+/** A8 单项授权 */
+export interface PrivacyConsent {
+  consent_key: string;
+  granted: boolean;
+  updated_at?: string | null;
+  revoked_at?: string | null;
+}
+
+/** A8 授权列表 */
+export interface PrivacyConsents {
+  items: PrivacyConsent[];
+  version: number;
+}
+
+/** A6 手动校准回执（calibration.manual 投影） */
+export interface AffectCalibrationResult {
+  need_id: string;
+  before: number;
+  after: number;
+  delta: number;
+  cooldown_s: number;
+  state_version: number;
+  event_id: string;
+  source: 'manual';
+}
+
+/** A7 反馈回执（contract_gap 显式声明契约缺口，不冒充 action.result） */
+export interface AffectFeedbackResult {
+  recorded: boolean;
+  at: string;
+  event_id: string;
+  contract_gap?: string;
+}
+
+/** A5 归零回执 */
+export interface AffectResetResult {
+  state_version: number;
+  invalidated_intents: Array<{ intent_id: string; reason: string }>;
+  at: string;
+  zero_epoch?: number;
+  next_turn_only?: boolean;
+}
+
 // ── CX-O DreamTalk 双 LLM 梦境类型（对齐 dreamtalk.schema.json 与 /api/dreamtalk/*） ──
 
 /** 入睡模式：auto 由后端按权重与偏置规则判定，其余为显式模式 */

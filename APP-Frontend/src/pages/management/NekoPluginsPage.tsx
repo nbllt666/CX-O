@@ -237,7 +237,9 @@ function PluginsTab() {
           onClose={() => setUiPlugin(null)}
         />
       )}
-      {detail && <PluginDetailDrawer plugin={detail} onClose={() => setDetail(null)} />}
+      {detail && (
+        <PluginDetailDrawer key={detail.id} plugin={detail} onClose={() => setDetail(null)} />
+      )}
     </div>
   );
 }
@@ -306,23 +308,29 @@ function PluginDetailDrawer({ plugin, onClose }: { plugin: NekoPluginItem; onClo
   const [loadingMsgs, setLoadingMsgs] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
       try {
-        setConfig(await nekoApi.getPluginConfig(plugin.id));
+        const next = await nekoApi.getPluginConfig(plugin.id);
+        if (!cancelled) setConfig(next);
       } catch {
-        setConfig(null);
+        if (!cancelled) setConfig(null);
       }
     })();
     void (async () => {
       setLoadingMsgs(true);
       try {
-        setMessages(normalizeMessages(await nekoApi.getPluginMessages(plugin.id, 50)));
+        const next = normalizeMessages(await nekoApi.getPluginMessages(plugin.id, 50));
+        if (!cancelled) setMessages(next);
       } catch {
-        setMessages([]);
+        if (!cancelled) setMessages([]);
       } finally {
-        setLoadingMsgs(false);
+        if (!cancelled) setLoadingMsgs(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [plugin.id]);
 
   const entries = (Array.isArray(plugin.entries_preview) ? plugin.entries_preview : []) as EntryPreview[];

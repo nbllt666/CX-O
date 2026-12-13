@@ -371,83 +371,95 @@ export async function createLive2DRuntime(
     antialias: true,
   });
 
-  container.replaceChildren(app.canvas as HTMLCanvasElement);
+  try {
+    container.replaceChildren(app.canvas as HTMLCanvasElement);
 
-  const rawSettings = await fetchJson<Record<string, unknown>>(avatar.modelJson);
-  const settings = createAugmentedSettings(rawSettings, avatar);
-  const nativeExpressions = buildLive2DNativeExpressions(
-    (rawSettings.FileReferences as { Expressions?: Array<{ Name?: string; File?: string }> } | undefined)
-      ?.Expressions,
-    avatar.modelJson,
-  );
-  const model = await Live2DModel.from(settings, {
-    autoInteract: false,
-  });
+    const rawSettings = await fetchJson<Record<string, unknown>>(avatar.modelJson);
+    const settings = createAugmentedSettings(rawSettings, avatar);
+    const nativeExpressions = buildLive2DNativeExpressions(
+      (rawSettings.FileReferences as { Expressions?: Array<{ Name?: string; File?: string }> } | undefined)
+        ?.Expressions,
+      avatar.modelJson,
+    );
+    const model = await Live2DModel.from(settings, {
+      autoInteract: false,
+    });
 
-  app.stage.addChild(model as unknown as PIXI.ContainerChild);
-  const display = asDisplay(model);
-  display.scale.set(1);
+    app.stage.addChild(model as unknown as PIXI.ContainerChild);
+    const display = asDisplay(model);
+    display.scale.set(1);
 
-  const localBounds = display.getLocalBounds();
-  const modelBaseWidth = Math.max(localBounds.width, 1);
-  const modelBaseHeight = Math.max(localBounds.height, 1);
+    const localBounds = display.getLocalBounds();
+    const modelBaseWidth = Math.max(localBounds.width, 1);
+    const modelBaseHeight = Math.max(localBounds.height, 1);
 
-  const runtime: Live2DRuntimeState = {
-    model,
-    activeParams: null,
-    overlayCurrentParams: new Map(),
-    overlayTargetParams: new Map(),
-    baselineParams: new Map(),
-    trackedParamIds: new Set(),
-    app,
-    avatar,
-    modelBaseWidth,
-    modelBaseHeight,
-    currentTransform: avatar.transformDefaults,
-    resolvedBindingCache: new Map(),
-    nativeExpressions,
-    expressionMix: [],
-    parameterOverrides: [],
-    watermarkVisible: avatar.watermark?.enabledByDefault ?? false,
-    idle: {
-      enabled: true,
-      config: {},
-      time: 0,
-      blinkTimer: 3,
-      isBlinking: false,
-      blinkPhase: 0,
-      swayRandomWalk: 0,
-      breathFreqJitter: 0,
-      breathFreqJitterTimer: 0,
-    },
-    disposed: false,
-  };
+    const runtime: Live2DRuntimeState = {
+      model,
+      activeParams: null,
+      overlayCurrentParams: new Map(),
+      overlayTargetParams: new Map(),
+      baselineParams: new Map(),
+      trackedParamIds: new Set(),
+      app,
+      avatar,
+      modelBaseWidth,
+      modelBaseHeight,
+      currentTransform: avatar.transformDefaults,
+      resolvedBindingCache: new Map(),
+      nativeExpressions,
+      expressionMix: [],
+      parameterOverrides: [],
+      watermarkVisible: avatar.watermark?.enabledByDefault ?? false,
+      idle: {
+        enabled: true,
+        config: {},
+        time: 0,
+        blinkTimer: 3,
+        isBlinking: false,
+        blinkPhase: 0,
+        swayRandomWalk: 0,
+        breathFreqJitter: 0,
+        breathFreqJitterTimer: 0,
+      },
+      disposed: false,
+    };
 
-  app.ticker.add(() => {
-    const coreModel = getCoreModel(runtime);
-    const dt = app.ticker.deltaMS / 1000;
+    app.ticker.add(() => {
+      const coreModel = getCoreModel(runtime);
+      const dt = app.ticker.deltaMS / 1000;
 
-    if (runtime.trackedParamIds.size > 0) {
-      for (const paramId of runtime.trackedParamIds) {
-        const baseline = runtime.baselineParams.get(paramId) ?? 0;
-        const hasExplicitTarget = runtime.overlayTargetParams.has(paramId);
-        const target = runtime.overlayTargetParams.get(paramId) ?? baseline;
-        const current = runtime.overlayCurrentParams.get(paramId) ?? baseline;
-        const next = easeTowards(current, target, getOverlayFactor(paramId, hasExplicitTarget));
+      if (runtime.trackedParamIds.size > 0) {
+        for (const paramId of runtime.trackedParamIds) {
+          const baseline = runtime.baselineParams.get(paramId) ?? 0;
+          const hasExplicitTarget = runtime.overlayTargetParams.has(paramId);
+          const target = runtime.overlayTargetParams.get(paramId) ?? baseline;
+          const current = runtime.overlayCurrentParams.get(paramId) ?? baseline;
+          const next = easeTowards(current, target, getOverlayFactor(paramId, hasExplicitTarget));
 
-        runtime.overlayCurrentParams.set(paramId, next);
-        coreModel.setParameterValueById(paramId, next);
+          runtime.overlayCurrentParams.set(paramId, next);
+          coreModel.setParameterValueById(paramId, next);
+        }
       }
-    }
 
-    if (runtime.idle.enabled) {
-      updateIdleAnimation(runtime, coreModel, dt);
-    }
-  });
+      if (runtime.idle.enabled) {
+        updateIdleAnimation(runtime, coreModel, dt);
+      }
+    });
 
-  fitModel(runtime, container);
-  getFocusController(runtime).focus(0, 0, true);
-  return runtime;
+    fitModel(runtime, container);
+    getFocusController(runtime).focus(0, 0, true);
+    return runtime;
+  } catch (error) {
+    // app.init() 已成功 → 渲染器与 WebGL 上下文已创建。创建链中途失败
+    // （model3.json 拉取失败 / Live2DModel.from 抛错）必须销毁 Application，
+    // 否则每次失败残留一个带 WebGL 上下文的 canvas，累积到浏览器上限后整窗画布黑屏。
+    try {
+      app.destroy(true, { children: true, texture: true, textureSource: true });
+    } catch (destroyError) {
+      console.warn('[live2d] 创建失败后销毁 Application 亦失败（已忽略）:', destroyError);
+    }
+    throw error;
+  }
 }
 
 function updateIdleAnimation(

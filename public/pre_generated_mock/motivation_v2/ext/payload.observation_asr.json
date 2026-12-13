@@ -1,0 +1,37 @@
+{
+  "scenario": "payload.observation_asr",
+  "input": {
+    "event": {
+      "schema_version": 1,
+      "event_id": "evt-obs-asr-1",
+      "cxo_agent_id": "agent-default",
+      "session_id": "session-1",
+      "turn_id": "turn-2",
+      "generation_round": 1,
+      "seq": 12,
+      "ts": "2026-12-12T12:00:02Z",
+      "type": "observation.asr",
+      "privacy_class": "sensitive_content",
+      "causation_id": "evt-obs-text-1",
+      "evidence_refs": [],
+      "state_version": 15,
+      "payload": {
+        "text": "帮我看看这个方案还有哪里没闭合",
+        "lang": "zh",
+        "confidence": 0.91,
+        "duration_ms": 1830,
+        "is_final": true
+      }
+    }
+  },
+  "expected": {
+    "error_code": null,
+    "http_status": 200,
+    "accepted": true,
+    "state_version_advanced_to": 15,
+    "payload_definition": "observationAsrPayload（ext）",
+    "event_payload_union_accepts": true,
+    "confidence_is_asr_confidence_not_emotion_probability": true,
+    "text_required_and_non_empty": true
+  }
+}

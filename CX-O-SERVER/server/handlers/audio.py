@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import asyncio
 import time
@@ -370,6 +371,65 @@ class DualStreamSession:
             self._last_speaker_name = name
         # 说话人标签永远按当前 asr_result 刷新（含 pending 态"识别中"/空串）
         self._last_speaker_label = _speaker_label_from(asr_result)
+
+    def _record_asr_affect(self, text: str, asr_result: Optional[dict]) -> None:
+        """T12 接入点：ASR 终稿与**已授权**声学事件各入库一次（单点，失败静默）。
+
+        不新增常驻采集：只消费 ASR 已产出的 final 结果；声学通道仅在声纹命中
+        （``speaker_registered`` 为真＝该声学特征已获用户授权）时记录。
+        动机通道不可用时异常被吞掉，ASR/LLM/TTS 主路径不受影响。
+        """
+        try:
+            from server.services.emotion_instruction_service import record_affect_event
+
+            asr_result = asr_result if isinstance(asr_result, dict) else {}
+            common = {
+                "agent_id": self.agent_id,
+                "session_id": self.session_id,
+                "text": text,
+                "turn_id": self.request_id,
+                "lang": asr_result.get("lang"),
+                "confidence": asr_result.get("confidence"),
+                "duration_ms": asr_result.get("duration_ms"),
+            }
+            record_affect_event("asr_final", is_final=True, **common)
+            if asr_result.get("speaker_registered"):
+                # 授权声学事件：只有注册说话人（显式授权声纹）才产生
+                record_affect_event("asr_acoustic", is_final=False, authorized=True, **common)
+        except Exception as e:  # noqa: BLE001 - 动机通道绝不阻断语音主路径
+            logger.debug("动机 v2 ASR 事件入库降级: %s", e)
+
+    @staticmethod
+    async def _inject_tts_affect_instruction(stream, instruction: dict):
+        """T12 接入点：把动机情绪指令前置注入 TTS token 流（仅 enabled 且开关打开时调用）。
+
+        注入的是既有 ``<tts_instruction>`` 协议块，由 TTS 侧解析并剥离，因此
+        文本内容与上下文记录不受影响；``shadow``/关闭/失败时调用方根本不走本函数。
+        """
+        payload = {
+            "text": instruction.get("text"),
+            "intensity": instruction.get("intensity"),
+            "confidence": instruction.get("confidence"),
+        }
+        yield f"<tts_instruction>{json.dumps(payload, ensure_ascii=False)}</tts_instruction>"
+        async for chunk in stream:
+            yield chunk
+
+    def _tts_affect_stream(self, stream):
+        """T12 接入点：按 TTS 独立开关决定是否给 token 流加情绪指令前缀。
+
+        通道关闭/无 episode/shadow/失败一律原样返回 ``stream``（不复制、不改内容），
+        保证 shadow 与基线的 TTS payload 逐字节一致（TR-12.2）。
+        """
+        try:
+            from server.services.emotion_instruction_service import resolve_affect_tts
+
+            result = resolve_affect_tts(None, agent_id=self.agent_id, session_id=self.session_id)
+            if result.applied and isinstance(result.instruction, dict) and result.instruction.get("text"):
+                return self._inject_tts_affect_instruction(stream, result.instruction)
+        except Exception as e:  # noqa: BLE001 - TTS 通道失败不影响文本与 STEER
+            logger.debug("动机 v2 TTS 通道降级（沿用基线）: %s", e)
+        return stream
 
     def _track_background_task(self, task: asyncio.Task) -> asyncio.Task:
         """追踪后台任务，防止被 GC 回收；任务完成后自动从集合中移除。"""
@@ -778,6 +838,8 @@ class DualStreamSession:
             return
 
         self._store_speaker(asr_result)
+        # T12：ASR 终稿/授权声学事件单点入库（失败静默，不影响语音主路径）
+        self._record_asr_affect(text, asr_result)
         # 推送 Final 转写文本给前端（语音识别的最终确认）
         await self._send_partial(text, is_final=True, speaker=self._last_speaker_name, speaker_label=self._last_speaker_label)
         # 语音延迟埋点（spec Task 4）：asr_final（final 文本产生处，零阻断）
@@ -953,6 +1015,8 @@ class DualStreamSession:
             smoothed_stream = TextSmoother.smooth(
                 llm_stream, window_ms=30, char_threshold=2
             )
+            # T12：TTS 情绪通道（独立订阅 episode）——关闭/失败/shadow 时原样保留基线流
+            smoothed_stream = self._tts_affect_stream(smoothed_stream)
 
             # 7. TTS 细粒度流式合成（边收边切边合成）
             # synthesize_stream_fine 接受 token 流，4 字即切片送 TTS，
@@ -1264,9 +1328,9 @@ class DualStreamSession:
         self._current_assistant_text = ""
         try:
             async for chunk in self.tts_service.synthesize_stream_fine(
-                token_stream=TextSmoother.smooth(
+                token_stream=self._tts_affect_stream(TextSmoother.smooth(
                     _reply_tokens(), window_ms=30, char_threshold=2
-                ),
+                )),
                 **self._build_tts_kwargs(),
             ):
                 if chunk.get("is_final"):
