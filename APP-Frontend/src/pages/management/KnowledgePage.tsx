@@ -17,7 +17,7 @@ import { agentsApi } from '@/api/clients/agents';
 import { knowledgeApi } from '@/api/clients/knowledge';
 import type { KnowledgeDocument, KnowledgeItem } from '@/api/clients/knowledge';
 import type { BadgeVariant } from '@/components/ui-v2';
-import { Badge, Button, Card, CardBody, Input } from '@/components/ui-v2';
+import { Badge, Button, Card, CardBody, Input, SkeletonList } from '@/components/ui-v2';
 import { KnowledgeUploadPanel } from '@/components/knowledge/KnowledgeUploadPanel';
 import { KnowledgeItemCard } from '@/components/knowledge/KnowledgeItemCard';
 import { KnowledgeDetailDrawer } from '@/components/knowledge/KnowledgeDetailDrawer';
@@ -405,11 +405,7 @@ export default function KnowledgePage() {
         </div>
 
         {documentsLoading ? (
-          <Card>
-            <CardBody className="text-center text-sm text-[var(--text-secondary)]">
-              {t('management.knowledge.documentsLoading')}
-            </CardBody>
-          </Card>
+          <SkeletonList rows={2} label={t('management.knowledge.documentsLoading')} />
         ) : documentsError ? (
           <Card>
             <CardBody className="space-y-3 text-center" role="alert">
@@ -492,11 +488,7 @@ export default function KnowledgePage() {
         </div>
 
         {itemsLoading ? (
-          <Card>
-            <CardBody className="text-center text-sm text-[var(--text-secondary)]">
-              {t('management.knowledge.itemsLoading')}
-            </CardBody>
-          </Card>
+          <SkeletonList rows={3} label={t('management.knowledge.itemsLoading')} />
         ) : itemsError ? (
           <Card>
             <CardBody className="space-y-3 text-center" role="alert">

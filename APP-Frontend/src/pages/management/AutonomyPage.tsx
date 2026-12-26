@@ -77,6 +77,7 @@ import type {
   PrivacyConsents,
 } from '@/api/types';
 import { cn } from '@/lib/utils';
+import { SkeletonList } from '@/components/ui-v2';
 
 const AUDIT_PAGE_SIZE = 20;
 const TIMELINE_PAGE_SIZE = 10;
@@ -333,7 +334,7 @@ function Bar({ pct, tone, testId }: { pct: number; tone: string; testId?: string
       className="h-2 w-full overflow-hidden rounded-full bg-[rgba(255,255,255,0.08)]"
     >
       <div
-        className={cn('h-full rounded-full transition-all', tone)}
+        className={cn('h-full rounded-full transition-[width] duration-normal', tone)}
         style={{ width: `${width}%` }}
       />
     </div>
@@ -910,9 +911,7 @@ export default function AutonomyPage() {
       </div>
 
       {isLoading ? (
-        <div className="glass-panel p-8 text-center text-sm text-muted-foreground">
-          {t('common.loading')}
-        </div>
+        <SkeletonList rows={3} label={t('common.loading')} />
       ) : loadError ? (
         <div className="glass-panel space-y-3 p-8 text-center">
           <AlertTriangle className="mx-auto h-8 w-8 text-red-400" />

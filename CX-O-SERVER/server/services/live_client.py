@@ -15,7 +15,7 @@ from typing import Optional, TYPE_CHECKING
 from server.core.utils import run_io
 from server.services.marker_adapter import MarkerAdapter
 from server.services.context_manager import get_context_manager
-from server.services.firewall import get_firewall_service
+from server.services.firewall import FilterResult, get_firewall_service
 from server.services.frontend_marker import get_frontend_marker
 from server.services.live_feedback import LiveFeedbackTracker, get_live_feedback_tracker
 from server.services.vad_processor import ensure_stream_processor_configured
@@ -77,6 +77,250 @@ _feedback_tasks: set = set()
 # --------------------------------------------------------------------------- #
 _interrupt_sem: Optional[asyncio.Semaphore] = None
 _interrupt_sem_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+# --------------------------------------------------------------------------- #
+# Task 3: 弹幕模型审核（firewall_v3）后台任务并发信号量
+# 同构 _get_interrupt_sem 护栏：按事件循环缓存、超限非阻塞丢弃、防任务无限堆积。
+# --------------------------------------------------------------------------- #
+_moderation_sem: Optional[asyncio.Semaphore] = None
+_moderation_sem_loop: Optional[asyncio.AbstractEventLoop] = None
+
+# 恶意弹幕拉黑默认时长（秒）；v3 配置缺席时兜底（与 suspect.escalate_block_sec 默认一致）
+_DEFAULT_MODERATION_BLOCK_SEC = 1800
+
+# 模型审核后台任务强引用集（防 GC 提前回收）
+_moderation_tasks: set = set()
+
+# --------------------------------------------------------------------------- #
+# firewall_stats 帧广播节流（模块级时间戳，≥1.0s 才下发一次）
+# 高频弹幕/处置下逐条广播统计会刷屏，故对齐「增量刷新」语义做节流；
+# 失败由 `_safe_channel_send` 兜底，不影响主流程。
+# --------------------------------------------------------------------------- #
+_STATS_BROADCAST_MIN_INTERVAL = 1.0
+_last_stats_broadcast: float = float("-inf")
+
+
+def _reset_stats_broadcast_throttle() -> None:
+    """重置 `firewall_stats` 广播节流时间戳（测试用；下次调用立即下发）。"""
+    global _last_stats_broadcast
+    _last_stats_broadcast = float("-inf")
+
+
+# 独立模型通道预热任务强引用集（防 GC 提前回收）
+_warmup_tasks: set = set()
+
+
+def _get_moderation_sem() -> asyncio.Semaphore:
+    """获取模块级弹幕模型审核并发信号量（大小取 executor.danmaku_concurrency，缺省 4）。"""
+    global _moderation_sem, _moderation_sem_loop
+    loop = asyncio.get_running_loop()
+    if _moderation_sem is None or _moderation_sem_loop is not loop:
+        from server.config import get_config
+
+        try:
+            size = int(get_config().executor.danmaku_concurrency)
+        except Exception:  # 配置不可读时兜底，不得阻断弹幕热路径
+            size = 4
+        _moderation_sem = asyncio.Semaphore(max(1, size))
+        _moderation_sem_loop = loop
+    return _moderation_sem
+
+
+# --------------------------------------------------------------------------- #
+# Task 3: 审核流水线幂等接线（落库钩子 / 可疑升级回调 / 运行期配置）
+# --------------------------------------------------------------------------- #
+# 内容防火墙可热应用的规则键（与 FirewallService.set_config 认识的键一一对应）；
+# live.firewall 里的 llm/blocking/decision/rules 等非内容防火墙语义键忽略。
+_FIREWALL_RULE_KEYS = (
+    "enabled",
+    "max_messages_per_second",
+    "max_messages_per_minute",
+    "duplicate_threshold",
+    "duplicate_window_seconds",
+    "min_message_length",
+    "max_message_length",
+    "blocked_patterns",
+    "blocked_users",
+    "rate_limit_enabled",
+    "duplicate_filter_enabled",
+    "length_filter_enabled",
+    "user_filter_enabled",
+    "pattern_filter_enabled",
+)
+
+# 幂等标记：装配只执行一次（进程内首个 live 连接建立时触发）
+_WIRED = False
+
+
+def _persist_disposition(entry: dict) -> bool:
+    """处置留痕落库实现：写入 MemoryManager 的 rejected_content 表。
+
+    延迟导入 `server.dependencies.get_memory_manager`（全局 ServiceState），
+    避免 firewall ↔ memory 的循环依赖；服务未就绪或写入失败时抛异常，
+    由 `FirewallService.record_disposition` 捕获并累加 `stats["persist_skipped"]`
+    （不静默谎报成功）。
+    """
+    from server.dependencies import get_memory_manager
+
+    manager = get_memory_manager()
+    decision = {
+        "location": "rejected",
+        "reason": entry.get("reason") or "firewall_drop",
+        "quality_score": 0.0,
+        "decision_point": "D6_REJECT",
+        "session_id": entry.get("msg_id") or "",
+        "rubric_snapshot": {"retention_days": 30},
+    }
+    return bool(manager.write_with_decision(entry.get("content", ""), decision, metadata=dict(entry)))
+
+
+def _escalate_block(user_id: str, block_sec: int, reason: str) -> bool:
+    """可疑升级回调（firewall_v3.suspect 达阈值时调用）：拉黑 + 处置留痕。
+
+    C3c 补齐：除 `add_block` 外必须写一条处置记录（`decision="block"` /
+    `action="block"` / `reason="suspect_escalation"` / `source="moderation"`），
+    否则 `/api/firewall/rejected` 中查不到升级痕迹（证据链断裂）。
+    `count_block` 保持默认 False——升级拉黑不是「本批次内容被拦截」，不并入
+    `blocked` 分桶，避免与模型层拦截重复记账。
+    """
+    firewall = get_firewall_service()
+    try:
+        firewall.add_block(
+            user_id, reason=reason, duration_sec=block_sec
+        )
+        logger.warning(
+            "可疑弹幕累计升级拉黑: user=%s 时长=%ss 原因=%s", user_id, block_sec, reason
+        )
+    except Exception as e:  # 拉黑失败不得影响审核主路径（firewall_v3 侧已兜底）
+        logger.warning(f"可疑升级拉黑失败 user={user_id}: {e}")
+        return False
+    try:
+        firewall.record_disposition(
+            FilterResult(
+                allowed=False,
+                reason="suspect_escalation",
+                filtered_content="",
+                original_content="",
+                risk=100,
+                decision="block",
+                action="block",
+            ),
+            source="moderation",
+            user_id=user_id,
+            username="",
+        )
+    except Exception as e:  # 留痕失败不得影响审核主路径
+        logger.warning(f"可疑升级处置留痕失败 user={user_id}: {e}")
+    return True
+
+
+def _content_gate_moderation(user_id: str, content: str):
+    """autonomy 闸门（ContentGate）的模型层复核钩子：复用同一审核服务。
+
+    D4 三入口口径对齐：`(user_id, content)` 直接交给
+    `firewall_v3.judge_many`，与 `/ws/live`、互动房间入口共用同一模型审核实现，
+    从而「规则未命中但模型判恶意」的内容在三入口得到一致判定。
+    返回协程由 ContentGate 调度；服务不可用时异常由调用方吞掉（只跳过不阻断）。
+    """
+    from server.services.firewall_v3 import get_firewall_v3_service
+
+    return get_firewall_v3_service().judge_many([(user_id or "", content or "")])
+
+
+def _wire_firewall_services() -> None:
+    """装配防火墙运行期依赖（幂等，`_WIRED` 防重复）。
+
+    1) `firewall.set_persist_hook`：处置留痕落到 rejected_content 表；
+    2) `firewall_v3.set_escalate_callback`：可疑风险分达阈值时拉黑 + 留痕；
+    3) `content_gate.set_default_moderation_hook`：autonomy 闸门复用同一模型审核；
+    4) `firewall_v3.apply_config` / `firewall.set_config`：把当前配置节应用到
+       运行实例（保持既有限值初始化不变，只补 `limits.firewall` 与运行时属性）。
+    任何一步失败仅日志，不得阻断 live 连接建立。
+    """
+    global _WIRED
+    if _WIRED:
+        return
+    _WIRED = True
+
+    from server.services import firewall as firewall_mod
+
+    try:
+        firewall_mod.set_persist_hook(_persist_disposition)
+    except Exception as e:  # 钩子注入失败只降级为内存留痕
+        logger.warning(f"防火墙落库钩子注入失败（降级为内存留痕）: {e}")
+
+    try:
+        from server.services.firewall_v3 import set_escalate_callback
+
+        set_escalate_callback(_escalate_block)
+    except Exception as e:
+        logger.warning(f"可疑升级回调注入失败: {e}")
+
+    try:
+        from server.autonomy.safety.gate import content_gate as content_gate_mod
+
+        content_gate_mod.set_default_moderation_hook(_content_gate_moderation)
+    except Exception as e:  # 闸门钩子注入失败时闸门仍以规则层工作（不放宽拒绝）
+        logger.warning(f"内容闸门模型复核钩子注入失败: {e}")
+
+    try:
+        from server.config import get_config
+
+        cfg = get_config()
+    except Exception as e:
+        logger.warning(f"防火墙运行期配置读取失败，沿用单例默认值: {e}")
+        return
+
+    try:
+        from server.services.firewall_v3 import get_firewall_v3_service
+
+        raw = getattr(cfg, "firewall_v3", None)
+        if raw is None:
+            raw = {}
+        elif hasattr(raw, "model_dump"):
+            raw = raw.model_dump()
+        get_firewall_v3_service().apply_config(raw)
+    except Exception as e:
+        logger.warning(f"firewall_v3 运行期配置应用失败，沿用内置默认值: {e}")
+
+    # 独立模型通道尽力预热：httpx 首次构造在本机约 8.5s（同步开销），
+    # 不预热则首条弹幕的模型复核必然超时降级。预热异步进行且失败静默。
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:  # 无运行事件循环（同步调用/测试）：跳过预热
+        loop = None
+    if loop is not None:
+        try:
+            from server.services.firewall_v3 import get_firewall_v3_service as _get_v3
+
+            warmup_task = loop.create_task(_get_v3().warmup())
+            _warmup_tasks.add(warmup_task)
+            warmup_task.add_done_callback(_warmup_tasks.discard)
+        except Exception as e:
+            logger.debug(f"独立模型通道预热未启动（忽略）: {e}")
+
+    try:
+        rules: dict = {}
+        limits = getattr(getattr(cfg, "limits", None), "firewall", None)
+        for key in _FIREWALL_RULE_KEYS:
+            value = getattr(limits, key, None)
+            if value is not None:
+                rules[key] = value
+        runtime_rules = getattr(cfg, "firewall", None)
+        if isinstance(runtime_rules, dict):
+            for key in _FIREWALL_RULE_KEYS:
+                if key in runtime_rules:
+                    rules[key] = runtime_rules[key]
+            ignored = [k for k in runtime_rules if k not in _FIREWALL_RULE_KEYS]
+            if ignored:
+                logger.debug(
+                    "live.firewall 含非内容防火墙语义键，已忽略: %s", ignored
+                )
+        if rules:
+            get_firewall_service().set_config(rules)
+    except Exception as e:
+        logger.warning(f"防火墙运行期规则应用失败，沿用已初始化阈值: {e}")
 
 
 def _get_interrupt_sem() -> asyncio.Semaphore:
@@ -150,6 +394,11 @@ class LiveClientHandler:
         # R9-05: 在途播报任务引用（供测试/观测；fire-and-forget 主引用在
         # 模块级 _announce_tasks 强引用集）
         self._announce_task: Optional["asyncio.Task"] = None
+        # Task 3: 首个连接建立时幂等装配审核流水线（落库钩子/升级回调/运行期配置）
+        try:
+            _wire_firewall_services()
+        except Exception as e:  # 装配失败不得阻断连接建立
+            logger.warning(f"审核流水线装配失败（降级为内存审核）: {e}")
 
     async def handle_message(self, websocket, message: dict, client_id: str):
         msg_type = message.get("type")
@@ -342,6 +591,10 @@ class LiveClientHandler:
             "data": {"status": "ok", "session_id": self._session_id}
         })
 
+        # 首帧统计快照：连接建立即下发一次 firewall_stats（节流放行），
+        # 供前端角标 / G3 增量刷新拿到基线。
+        await self._maybe_broadcast_stats()
+
     async def _handle_danmaku(self, websocket, message: dict):
         # E1 修复：data:null / user 非字典时安全降级为空值，防 AttributeError
         # 断连 /ws/live（此前 data 为 None 时 data.get 直接崩溃）。
@@ -357,10 +610,16 @@ class LiveClientHandler:
         user_id = user.get("uid", "")
         username = user.get("username", "")
 
-        filter_result = self.firewall.filter_message(content, user_id, username)
+        filter_result = self.firewall.filter_message(content, user_id, username, source="live")
         if not filter_result.allowed:
             logger.debug("Danmaku filtered: %s", filter_result.reason)
+            # 规则拒即实际拦截：把最新统计（blocked / 分桶）增量推给前端（节流）
+            await self._maybe_broadcast_stats()
             return
+        # Task 3 帧契约：服务端生成稳定 msg_id（供 danmaku_removed 撤回引用）
+        # 与风险分（规则层 risk，模型复核后另有判定），随 danmaku 帧下发。
+        msg_id = uuid.uuid4().hex[:16]
+        risk = int(getattr(filter_result, "risk", 0) or 0)
         # T12 接入点：放行弹幕作为观测事件入库（只记事件，不注入表达；失败静默）
         self._record_live_affect("live_danmaku", content)
         # 弹幕反馈：过滤放行后喂给隐式反馈追踪器（fire-and-forget，不阻断主路径）
@@ -373,15 +632,226 @@ class LiveClientHandler:
             await run_io(self.context_manager.add_danmaku_message, self._session_id, data)
 
         marker_data = self.marker_adapter.process_danmaku(data)
+        marker_data["msg_id"] = msg_id
+        marker_data["risk"] = risk
         frontend_data = self.frontend_marker.format_for_frontend(marker_data)
 
         # 弹幕回显改为全房间广播：观众消息投递到 live 频道，所有订阅者（观众）彼此可见弹幕
+        # B3：先广播再送审——收帧热路径不等待模型返回（低延迟优先）
         await self.manager.broadcast_to_channel(
             "live", {"type": "danmaku", "data": frontend_data}
         )
 
+        # Task 3：模型复核后台任务（信号量限流，超限丢弃；异常吞掉不影响连接）
+        self._dispatch_moderation(msg_id, content, user_id, username, risk)
+
         # 弹幕转发互动房间：装配了互动协调器且房间开启观众席时，弹幕进入回应引擎
         await self._forward_danmaku_to_meeting(content, user_id, username)
+
+    def _dispatch_moderation(
+        self, msg_id: str, content: str, user_id: str, username: str, risk: int
+    ) -> None:
+        """调度弹幕模型复核后台任务（fire-and-forget，含强引用跟踪）。
+
+        直播弹幕已广播后才复核：复核不通过 → 撤回 + 反击 + 拉黑；因此不阻塞收帧。
+        任务引用登记模块级强引用集（仿 _feedback_tasks），防 GC 提前回收。
+        """
+        task = asyncio.create_task(
+            self._deferred_moderation(msg_id, content, user_id, username, risk)
+        )
+        _moderation_tasks.add(task)
+        task.add_done_callback(_moderation_tasks.discard)
+
+    def _note_moderation_drop(self, reason: str) -> None:
+        """上报一次审核侧丢弃（firewall_v3 不可用/无该入口时静默跳过）。"""
+        try:
+            from server.services.firewall_v3 import get_firewall_v3_service
+
+            get_firewall_v3_service().note_drop(reason)
+        except Exception as e:  # 计数失败不得影响收帧主路径
+            logger.debug("审核丢弃计数跳过: %s", e)
+
+    async def _deferred_moderation(
+        self, msg_id: str, content: str, user_id: str, username: str, risk: int
+    ) -> None:
+        """弹幕模型复核主体（蜜獾处置落地）。
+
+        判定 `malicious` 或金丝雀判定注入 → 拉黑 + 撤回（`danmaku_removed`）+
+        反击（`danmaku_bite`）+ 处置留痕；`suspect` → 记风险分（达阈值由
+        escalate 回调拉黑）；`allow` → 仅计数；`unknown`（当前不可判定）→
+        不撤回已广播内容，但留痕 + 告警 + 计风险分（不静默放行）。
+        整个复核异常吞掉并留痕，不影响连接与收帧主循环。
+        """
+        sem = _get_moderation_sem()
+        if sem.locked():  # 超限丢弃，防任务无限堆积
+            logger.debug("弹幕审核并发已满，丢弃本次模型复核 msg_id=%s", msg_id)
+            # B5：丢弃必须落账（统一走 firewall_v3 的 _count_drop 分桶）
+            self._note_moderation_drop("semaphore")
+            return
+        await sem.acquire()
+        try:
+            from server.services.firewall_v3 import get_firewall_v3_service
+
+            v3 = get_firewall_v3_service()
+            decisions = await v3.judge_many([(user_id, content)])
+            decision = decisions[0] if decisions else None
+            if decision is None:
+                return
+            if decision.reason == "llm_timeout":
+                # 模型复核超时降级：计入 firewall 统计（此前 note_llm_timeout 无调用方）
+                try:
+                    self.firewall.note_llm_timeout()
+                except Exception as e:
+                    logger.warning(f"弹幕审核超时计数失败 msg_id={msg_id}: {e}")
+            if decision.injected:
+                # 模型 / 金丝雀层判注入：计入 injection_detected，并由本路径统一留痕
+                # 与 blocked 分桶记账（_handle_malicious 不再重复留痕）
+                try:
+                    self.firewall.record_injection(
+                        decision.reason,
+                        source="live",
+                        user_id=user_id,
+                        username=username,
+                        msg_id=msg_id,
+                        content=content,
+                        risk=int(getattr(decision, "score", 0) or 0),
+                    )
+                except Exception as e:
+                    logger.warning(f"注入检出计数失败 msg_id={msg_id}: {e}")
+            if decision.level == "malicious" or decision.injected:
+                await self._handle_malicious(
+                    msg_id, content, user_id, username, decision, v3,
+                    record_evidence=not decision.injected,
+                )
+                # 处置（malicious / withdraw）后把最新统计增量推给前端（节流）
+                await self._maybe_broadcast_stats()
+            elif decision.level == "suspect":
+                v3.record_suspect(user_id, decision.score)
+            elif decision.level == "allow":
+                logger.debug("弹幕模型复核放行 msg_id=%s", msg_id)
+            else:
+                # 当前不可判定：已广播的内容不撤回（避免误伤），但必须留痕 + 告警 + 计风险
+                logger.warning(
+                    "弹幕审核当前不可判定 msg_id=%s user=%s reason=%s",
+                    msg_id, user_id, decision.reason,
+                )
+                self.firewall.record_suspect(
+                    content,
+                    source="live",
+                    user_id=user_id,
+                    username=username,
+                    msg_id=msg_id,
+                    risk=10,
+                    reason=decision.reason or "inconclusive",
+                )
+                v3.record_suspect(user_id, 10)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(f"弹幕模型复核失败（不影响直播主流程）msg_id={msg_id}: {e}")
+        finally:
+            sem.release()
+
+    async def _handle_malicious(
+        self, msg_id: str, content: str, user_id: str, username: str, decision, v3,
+        record_evidence: bool = True,
+    ) -> None:
+        """蜜獾处置：拉黑 → 撤回 → 反击 → 取证留痕（单步失败不影响其余步骤）。
+
+        `record_evidence=False` 表示留痕与 `blocked` 分桶已由注入路径
+        （`FirewallService.record_injection`）统一记账，此处跳过第 4 步避免重复。
+        """
+        reason = decision.reason or "malicious"
+        # 1) 拉黑（时长取 v3 suspect.escalate_block_sec，缺省 1800s）
+        block_sec = _DEFAULT_MODERATION_BLOCK_SEC
+        try:
+            configured = v3.get_config().get("suspect", {}).get("escalate_block_sec")
+            if isinstance(configured, int) and not isinstance(configured, bool):
+                block_sec = configured
+        except Exception:  # 配置读取失败沿用默认时长
+            pass
+        try:
+            self.firewall.add_block(user_id, reason=reason, duration_sec=block_sec)
+        except Exception as e:
+            logger.warning(f"恶意弹幕拉黑失败 user={user_id}: {e}")
+        # 2) 撤回已下发的弹幕（前端按 msg_id 定位移除）
+        await self._broadcast_removed(msg_id, reason)
+        # 3) 反击：bite.enabled 且文案非空才广播（空/异常时 v3 已给静态兜底）
+        try:
+            bite_text = await v3.compose_bite(username, content)
+        except Exception as e:
+            logger.warning(f"蜜獾反击文案生成失败 msg_id={msg_id}: {e}")
+            bite_text = ""
+        if bite_text:
+            await self._broadcast_bite(bite_text, username)
+        # 4) 取证留痕（firewall 内部再落库/内存环形）
+        if not record_evidence:
+            return
+        try:
+            self.firewall.record_disposition(
+                FilterResult(
+                    allowed=True,
+                    reason=reason,
+                    filtered_content=content,
+                    original_content=content,
+                    risk=int(getattr(decision, "score", 0) or 0),
+                    decision="block",
+                    action="withdraw",
+                    msg_id=msg_id,
+                ),
+                source="live",
+                user_id=user_id,
+                username=username,
+                msg_id=msg_id,
+                # 模型层实际拦截：blocked / blocked_by_reason / blocked_by_source 各 +1
+                count_block=True,
+            )
+        except Exception as e:
+            logger.warning(f"恶意弹幕处置留痕失败 msg_id={msg_id}: {e}")
+
+    async def _broadcast_removed(self, msg_id: str, reason: str) -> bool:
+        """广播弹幕撤回帧（`danmaku_removed`，前端按 msg_id 定位移除）。"""
+        return await self._safe_channel_send({
+            "type": "danmaku_removed",
+            "data": {"msg_id": msg_id, "reason": reason},
+        })
+
+    async def _broadcast_bite(self, text: str, target_user: str) -> bool:
+        """广播蜜獾反击帧（`danmaku_bite`，ts 为毫秒时间戳）。"""
+        return await self._safe_channel_send({
+            "type": "danmaku_bite",
+            "data": {
+                "text": text,
+                "target_user": target_user,
+                "ts": int(time.time() * 1000),
+            },
+        })
+
+    async def _broadcast_firewall_stats(self, stats: dict) -> bool:
+        """广播防火墙统计帧（`firewall_stats`，供管理面/角标增量刷新）。"""
+        return await self._safe_channel_send({
+            "type": "firewall_stats",
+            "data": {"stats": stats},
+        })
+
+    async def _maybe_broadcast_stats(self) -> bool:
+        """按 ≥1.0s 节流广播防火墙统计帧（首帧快照 / 规则拒 / 模型处置后触发）。
+
+        节流时间戳为模块级（跨连接共享），1 秒内的多次触发只下发首帧；
+        统计读取与广播的异常均吞掉（`_safe_channel_send` 已兜底），
+        不得影响弹幕收帧与处置主流程。
+        """
+        global _last_stats_broadcast
+        now = time.monotonic()
+        if now - _last_stats_broadcast < _STATS_BROADCAST_MIN_INTERVAL:
+            return False
+        _last_stats_broadcast = now
+        try:
+            stats = self.firewall.get_stats()
+        except Exception as e:
+            logger.warning(f"防火墙统计读取失败: {e}")
+            return False
+        return await self._broadcast_firewall_stats(stats)
 
     async def _forward_danmaku_to_meeting(self, content: str, user_id: str, username: str) -> None:
         """把弹幕投递给互动协调器（process_audience_message）。

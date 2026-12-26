@@ -4,8 +4,9 @@
  * 行为口径对齐 CX-O-Frontend useLiveWebSocket：
  * - 连接打开后发送 init（session_id）
  * - 指数退避自动重连（1s 起、×2、30s 封顶、±30% 抖动，8 次后停止并暴露断开态）
- * - 消息路由：danmaku / stream / response / gift / enter / vad_status /
- *   asr_result / tts_sync / tts_tick / tts_end / interrupt / external_event
+ * - 消息路由：danmaku / danmaku_removed / danmaku_bite / stream / response / gift /
+ *   enter / firewall_stats / vad_status / asr_result / tts_sync / tts_tick / tts_end /
+ *   interrupt / external_event
  * - sendAudio 二进制上行（ArrayBuffer）
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -14,10 +15,86 @@ import { getWsBaseUrl, withWsAuth } from '../api/base';
 import { useWSTransport } from './ws/transport';
 
 export interface LiveDanmakuData {
+  /** 旧字段 id；保持既有消费者（如弹幕语音队列）的类型不变，缺失时由 toDanmakuItem 本地兜底 */
   id: string;
+  /** 服务端稳定消息 id：撤回（danmaku_removed）以它为引用键，前端优先使用 */
+  msg_id?: string;
   content: string;
   username?: string;
   color?: string;
+  /** 服务端风险分 0-100（可选） */
+  risk?: number;
+}
+
+/** danmaku_removed 帧：撤回某条已下发弹幕（按 msg_id 定位） */
+export interface LiveDanmakuRemovedData {
+  msg_id: string;
+  reason?: string;
+}
+
+/** danmaku_bite 帧：蜜獾反击文案（角色口吻回怼，target_user 为被反击的用户） */
+export interface LiveDanmakuBiteData {
+  text: string;
+  target_user?: string;
+  ts?: number;
+}
+
+/** gift 帧：礼物（字段可能缺失，消费方必须容错） */
+export interface LiveGiftData {
+  user?: { username?: string };
+  gift_name?: string;
+  num?: number;
+  [key: string]: unknown;
+}
+
+/** enter 帧：观众进入直播间 */
+export interface LiveEnterData {
+  user?: { username?: string };
+  [key: string]: unknown;
+}
+
+/**
+ * 审核降级标志的两种下发形态：布尔（`true`）或计数（`> 0` 即降级）。
+ * 后端 `firewall_stats` 帧给 `stats.llm_degraded`，`/api/firewall/stats` 另给顶层 `degraded`，
+ * 两处均按同一口径解析。
+ */
+type FirewallDegradedFlag = boolean | number | undefined;
+
+/** firewall_stats 帧：审核统计（角标与降级态数据源） */
+export interface LiveFirewallStatsData {
+  stats?: {
+    blocked?: number;
+    /** LLM 审核降级标志（字段名兼容 llm_degraded / degraded 两种下发） */
+    llm_degraded?: FirewallDegradedFlag;
+    degraded?: FirewallDegradedFlag;
+    [key: string]: unknown;
+  };
+  /** 降级标志的顶层口径（与 stats 内同名键等价） */
+  llm_degraded?: FirewallDegradedFlag;
+  degraded?: FirewallDegradedFlag;
+  [key: string]: unknown;
+}
+
+function isDegradedValue(value: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0;
+  return false;
+}
+
+/**
+ * 审核降级判定：`llm_degraded` / `degraded` 任一为真即降级。
+ *
+ * 同时识别 `stats.*` 与帧顶层两种位置（后端两种口径），并接受布尔与计数两种形态。
+ */
+export function isFirewallDegraded(data: LiveFirewallStatsData | null | undefined): boolean {
+  if (!data) return false;
+  const stats = data.stats ?? {};
+  return (
+    isDegradedValue(stats.llm_degraded) ||
+    isDegradedValue(stats.degraded) ||
+    isDegradedValue(data.llm_degraded) ||
+    isDegradedValue(data.degraded)
+  );
 }
 
 export interface TTSSyncData {
@@ -76,9 +153,15 @@ export interface StreamContentMeta {
 export interface UseLiveWebSocketOptions {
   sessionId?: string;
   onDanmaku?: (data: LiveDanmakuData) => void;
+  /** 服务端撤回某条弹幕（msg_id 未知时由消费方安全忽略） */
+  onDanmakuRemoved?: (data: LiveDanmakuRemovedData) => void;
+  /** 蜜獾反击文案 */
+  onBite?: (data: LiveDanmakuBiteData) => void;
   onStreamContent?: (content: string, meta?: StreamContentMeta) => void;
-  onGift?: (data: Record<string, unknown>) => void;
-  onEnter?: (data: Record<string, unknown>) => void;
+  onGift?: (data: LiveGiftData) => void;
+  onEnter?: (data: LiveEnterData) => void;
+  /** 审核统计（拦截计数角标 / 降级态） */
+  onFirewallStats?: (data: LiveFirewallStatsData) => void;
   onVadStatus?: (data: {
     status: string;
     speech_duration_ms: number;
@@ -110,9 +193,12 @@ export function useLiveWebSocket(options: UseLiveWebSocketOptions = {}): UseLive
   const {
     sessionId,
     onDanmaku,
+    onDanmakuRemoved,
+    onBite,
     onStreamContent,
     onGift,
     onEnter,
+    onFirewallStats,
     onVadStatus,
     onASRResult,
     onTTSSync,
@@ -129,9 +215,12 @@ export function useLiveWebSocket(options: UseLiveWebSocketOptions = {}): UseLive
 
   const sessionIdRef = useRef(sessionId);
   const onDanmakuRef = useRef(onDanmaku);
+  const onDanmakuRemovedRef = useRef(onDanmakuRemoved);
+  const onBiteRef = useRef(onBite);
   const onStreamContentRef = useRef(onStreamContent);
   const onGiftRef = useRef(onGift);
   const onEnterRef = useRef(onEnter);
+  const onFirewallStatsRef = useRef(onFirewallStats);
   const onVadStatusRef = useRef(onVadStatus);
   const onASRResultRef = useRef(onASRResult);
   const onTTSSyncRef = useRef(onTTSSync);
@@ -148,9 +237,12 @@ export function useLiveWebSocket(options: UseLiveWebSocketOptions = {}): UseLive
     // 旧实现本 effect 每次渲染先把 sessionIdRef 同步为新值，导致守卫 effect
     // 的比较恒为 false 成死分支，sessionId 变更永远不触发重连。
     onDanmakuRef.current = onDanmaku;
+    onDanmakuRemovedRef.current = onDanmakuRemoved;
+    onBiteRef.current = onBite;
     onStreamContentRef.current = onStreamContent;
     onGiftRef.current = onGift;
     onEnterRef.current = onEnter;
+    onFirewallStatsRef.current = onFirewallStats;
     onVadStatusRef.current = onVadStatus;
     onASRResultRef.current = onASRResult;
     onTTSSyncRef.current = onTTSSync;
@@ -178,6 +270,52 @@ export function useLiveWebSocket(options: UseLiveWebSocketOptions = {}): UseLive
             onDanmakuRef.current(data.data as unknown as LiveDanmakuData);
           }
           break;
+        case 'danmaku_removed': {
+          // 撤回：msg_id 缺失视为非法帧直接忽略（消费方无需再判空）
+          const payload = data.data as { msg_id?: unknown; reason?: unknown } | undefined;
+          const msgId = typeof payload?.msg_id === 'string' ? payload.msg_id : '';
+          if (msgId && onDanmakuRemovedRef.current) {
+            onDanmakuRemovedRef.current({
+              msg_id: msgId,
+              reason: typeof payload?.reason === 'string' ? payload.reason : undefined,
+            });
+          }
+          break;
+        }
+        case 'danmaku_bite': {
+          // 蜜獾反击：text 为必填语义，空文案不回调（后端有静态兜底，前端不渲染空气泡）
+          const payload = data.data as
+            | { text?: unknown; target_user?: unknown; ts?: unknown }
+            | undefined;
+          const text = typeof payload?.text === 'string' ? payload.text : '';
+          if (text && onBiteRef.current) {
+            onBiteRef.current({
+              text,
+              target_user:
+                typeof payload?.target_user === 'string' ? payload.target_user : undefined,
+              ts: typeof payload?.ts === 'number' ? payload.ts : undefined,
+            });
+          }
+          break;
+        }
+        case 'firewall_stats': {
+          const raw = (data.data ?? {}) as unknown as LiveFirewallStatsData;
+          // 降级口径归一：无论后端下发 stats.llm_degraded 还是顶层 degraded，
+          // 都在此统一折算为顶层布尔 degraded，消费方（弹幕页 / 防火墙页）只读一个字段。
+          const payload: LiveFirewallStatsData = {
+            ...raw,
+            degraded: isFirewallDegraded(raw),
+          };
+          if (onFirewallStatsRef.current) {
+            onFirewallStatsRef.current(payload);
+          }
+          // 同时以 window CustomEvent 广播：管理页（FirewallPage）不持有 /ws/live 连接，
+          // 以此解耦订阅增量刷新统计（detail 为 `{stats:{...}}`，订阅方兼容裸统计对象）。
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('firewall_stats', { detail: payload }));
+          }
+          break;
+        }
         case 'stream':
           // stream 为增量分片（后端 live_client 逐块推 delta），调用方需自行累加
           if (data.data?.content && onStreamContentRef.current) {
@@ -192,12 +330,12 @@ export function useLiveWebSocket(options: UseLiveWebSocketOptions = {}): UseLive
           break;
         case 'gift':
           if (data.data && onGiftRef.current) {
-            onGiftRef.current(data.data as unknown as Record<string, unknown>);
+            onGiftRef.current(data.data as unknown as LiveGiftData);
           }
           break;
         case 'enter':
           if (onEnterRef.current) {
-            onEnterRef.current((data.data || {}) as unknown as Record<string, unknown>);
+            onEnterRef.current((data.data || {}) as unknown as LiveEnterData);
           }
           break;
         case 'vad_status':

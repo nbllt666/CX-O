@@ -159,7 +159,7 @@ function PerfBar(props: { label: string; value: number | null; tone: string }) {
       <span className="w-8 shrink-0 text-muted-foreground">{props.label}</span>
       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[rgba(255,255,255,0.08)]">
         <div
-          className={cn('h-full rounded-full transition-all duration-fast', props.tone)}
+          className={cn('h-full rounded-full transition-[width] duration-fast', props.tone)}
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -376,7 +376,7 @@ export default function DashboardPage() {
                 <Link
                   key={action.to}
                   to={action.to}
-                  className="group flex items-center gap-3 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] px-3 py-2.5 text-sm transition-all duration-fast hover:bg-[rgba(255,255,255,0.08)]"
+                  className="group flex items-center gap-3 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] px-3 py-2.5 text-sm transition-colors duration-fast hover:bg-[rgba(255,255,255,0.08)]"
                 >
                   <Icon className="h-4 w-4 text-primary" />
                   <span>{t(action.labelKey)}</span>

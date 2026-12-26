@@ -26,7 +26,7 @@ const variantStyles: Record<NonNullable<ButtonProps['variant']>, string> = {
     'bg-[rgba(255,255,255,0.06)] text-[var(--text-primary)] border border-[var(--glass-border)] hover:bg-[rgba(255,255,255,0.1)]',
   ghost:
     'text-[var(--text-secondary)] hover:bg-[rgba(255,255,255,0.08)] hover:text-[var(--text-primary)]',
-  danger: 'bg-red-500/85 text-white hover:opacity-90',
+  danger: 'bg-[var(--color-error)] text-white hover:opacity-90',
 };
 
 const sizeStyles: Record<NonNullable<ButtonProps['size']>, string> = {
@@ -46,7 +46,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       className={cn(
         'relative inline-flex items-center justify-center gap-2 font-medium overflow-hidden',
         'focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:ring-offset-1',
-        'disabled:opacity-50 disabled:cursor-not-allowed transition-all',
+        'disabled:opacity-50 disabled:cursor-not-allowed transition duration-fast',
         variantStyles[variant],
         sizeStyles[size],
         className,

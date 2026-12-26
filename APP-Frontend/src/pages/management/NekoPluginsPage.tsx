@@ -249,7 +249,7 @@ function PluginUiModal({ title, url, onClose }: { title: string; url: string; on
   const { t } = useTranslation();
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm">
-      <div className="flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[var(--glass-border)] bg-[#12121a]">
+      <div className="flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[var(--glass-border)] bg-[var(--gray-900)]">
         <div className="flex items-center justify-between border-b border-[var(--glass-border)] px-4 py-2.5">
           <p className="text-sm font-semibold">{title}</p>
           <div className="flex items-center gap-2">
@@ -341,7 +341,7 @@ function PluginDetailDrawer({ plugin, onClose }: { plugin: NekoPluginItem; onClo
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="h-full w-full max-w-lg space-y-4 overflow-y-auto bg-[#15151d] p-6 shadow-2xl"
+        className="h-full w-full max-w-lg space-y-4 overflow-y-auto bg-[var(--night-800)] p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">

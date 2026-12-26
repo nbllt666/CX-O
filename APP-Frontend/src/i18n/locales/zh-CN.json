@@ -7,7 +7,43 @@
     "confirm": "确认",
     "cancel": "取消",
     "save": "保存",
-    "retry": "重试"
+    "retry": "重试",
+    "empty": {
+      "noData": "暂无数据",
+      "noDanmaku": "暂无弹幕",
+      "noDanmakuHint": "连接直播后，最近弹幕会在这里实时出现",
+      "noReply": "暂无回复",
+      "noReplyHint": "收到 AI 回复后，这里会以打字机字幕逐字呈现",
+      "notConnected": "未连接"
+    }
+  },
+  "firewall": {
+    "decision": {
+      "allow": "放行",
+      "suspect": "可疑",
+      "block": "拦截"
+    },
+    "action": {
+      "pass": "放行",
+      "drop": "丢弃",
+      "withdraw": "撤回"
+    },
+    "source": {
+      "live": "直播弹幕",
+      "platform": "平台弹幕",
+      "autonomy": "自主发布"
+    },
+    "reason": {
+      "rate_limit": "频率超限",
+      "duplicate": "重复内容",
+      "length": "长度异常",
+      "pattern": "命中正则",
+      "user": "用户已封禁",
+      "suspect": "可疑分级",
+      "prompt_injection": "提示词注入",
+      "llm_timeout": "模型超时",
+      "unknown": "其他"
+    }
   },
   "errorBoundary": {
     "title": "页面出现异常",
@@ -48,7 +84,107 @@
       "tuner": "微调",
       "cluster": "哨兵集群",
       "cxfc": "CXFC 管理台",
-      "knowledge": "知识库"
+      "knowledge": "知识库",
+      "firewall": "防火墙"
+    },
+    "firewall": {
+      "title": "防火墙",
+      "subtitle": "弹幕审核策略、黑名单与处置留痕",
+      "refresh": "刷新",
+      "refreshing": "刷新中…",
+      "stats": {
+        "title": "命中统计",
+        "desc": "每 30 秒自动刷新；收到 firewall_stats 事件时即时更新",
+        "loading": "统计加载中…",
+        "loadFailed": "统计加载失败",
+        "allowed": "放行",
+        "blocked": "拦截",
+        "suspect": "可疑",
+        "llmTimeout": "模型超时降级",
+        "injection": "注入事件",
+        "blocklist": "黑名单",
+        "degraded": "审核降级",
+        "degradedYes": "是",
+        "degradedNo": "否"
+      },
+      "policy": {
+        "title": "审核策略",
+        "desc": "保存后即时生效（热更新），无需重启",
+        "loading": "策略加载中…",
+        "loadFailed": "策略加载失败，当前显示内置默认值",
+        "rulesTitle": "规则防火墙",
+        "rulesDesc": "频率、重复、长度与正则快筛",
+        "enabled": "启用规则防火墙",
+        "maxPerSecond": "每秒上限",
+        "maxPerMinute": "每分钟上限",
+        "duplicateThreshold": "重复阈值",
+        "blockedPatterns": "拦截正则（每行一条）",
+        "blockedPatternsHint": "超长或嵌套量词的危险正则会被后端拒绝并计数",
+        "llmTitle": "模型审核",
+        "llmDesc": "复用主模型或调用独立模型复核弹幕",
+        "llmEnabled": "启用模型审核",
+        "llmMode": "审核模式",
+        "llmModeMain": "主模型",
+        "llmModeIndependent": "独立模型",
+        "llmModel": "独立模型名",
+        "llmEndpoint": "独立模型地址",
+        "llmTimeout": "审核超时（毫秒）",
+        "badgerTitle": "蜜獾",
+        "badgerDesc": "反击、金丝雀与可疑分级",
+        "biteEnabled": "启用反击（回怼 + 撤回 + 拉黑）",
+        "canaryEnabled": "启用金丝雀哨兵",
+        "suspectThreshold": "可疑升级阈值",
+        "save": "保存策略",
+        "saving": "保存中…",
+        "saved": "策略已保存",
+        "saveFailed": "策略保存失败"
+      },
+      "blocklist": {
+        "title": "黑名单",
+        "desc": "命中即拦截；留空时长表示永久封禁",
+        "loading": "黑名单加载中…",
+        "loadFailed": "黑名单加载失败",
+        "userId": "用户标识",
+        "userIdPlaceholder": "必填，如 bilibili:1234",
+        "reason": "原因",
+        "reasonPlaceholder": "选填，记录拉黑原因",
+        "duration": "时长（秒）",
+        "durationPlaceholder": "选填，留空为永久",
+        "add": "添加",
+        "adding": "添加中…",
+        "added": "已加入黑名单",
+        "addFailed": "添加失败",
+        "removed": "已解除封禁",
+        "removeFailed": "解除失败",
+        "empty": "黑名单为空",
+        "emptyHint": "尚无被封禁用户；命中恶意弹幕后会自动出现",
+        "colUser": "用户",
+        "colReason": "原因",
+        "colExpires": "到期时间",
+        "colActions": "操作",
+        "permanent": "永久",
+        "remove": "解除",
+        "removeConfirm": "确认解除",
+        "removeConfirmTitle": "解除封禁？",
+        "removeConfirmDesc": "解除后该用户的新弹幕将恢复审核放行。"
+      },
+      "rejected": {
+        "title": "拒绝内容",
+        "desc": "按时间倒序展示处置留痕",
+        "loading": "记录加载中…",
+        "loadFailed": "记录加载失败",
+        "empty": "暂无处置记录",
+        "emptyHint": "被拦截或判定可疑的内容会出现在这里",
+        "colTime": "时间",
+        "colSource": "来源",
+        "colUser": "用户",
+        "colContent": "原文",
+        "colReason": "原因",
+        "colAction": "动作",
+        "range": "{{from}}-{{to}} / 共 {{total}} 条",
+        "prev": "上一页",
+        "next": "下一页"
+      }
     },
     "neko": {
       "subtitle": "对接 neko 插件运行时与插件商店",
@@ -1204,7 +1340,12 @@
       "disconnect": "断开",
       "danmakuOn": "弹幕开",
       "danmakuOff": "弹幕关",
-      "clear": "清屏"
+      "clear": "清屏",
+      "statsEmpty": "暂无弹幕数据",
+      "statsEmptyHint": "当前未收到任何弹幕；连接直播并开播后自动统计",
+      "wsDisconnectConfirmTitle": "断开 Live WS 连接？",
+      "wsDisconnectConfirmDesc": "操作对象：本页的 Live WS 连接。后果：弹幕与字幕立即停止接收，累计时长与速率显示为未连接，可随时重新连接。",
+      "wsDisconnectConfirm": "确认断开 Live WS"
     },
     "liveOverlay": {
       "title": "直播分屏",
@@ -1213,7 +1354,9 @@
       "avatarZone": "头像区",
       "danmakuZone": "弹幕区",
       "audioZone": "音频状态",
-      "obsHint": "OBS 浏览器源 · 透明背景"
+      "obsHint": "OBS 浏览器源 · 透明背景",
+      "waitingFirstFrame": "正在等待首帧…",
+      "firstFrameHint": "首帧到达后，弹幕与字幕在此实时渲染"
     },
     "avatarSource": {
       "obsHint": "头像源 · OBS 浏览器源"
@@ -1543,19 +1686,29 @@
     "status": {
       "connected": "已连接",
       "connecting": "未连接",
-      "reconnecting": "重连中"
+      "reconnecting": "重连中",
+      "degraded": "审核降级中"
     },
     "pause": "暂停滚动",
     "resume": "恢复滚动",
     "clear": "清屏",
     "alwaysOnTop": "窗口置顶",
     "clickThrough": "鼠标穿透",
-    "clickThroughHint": "开启后窗口不可交互，可经托盘菜单恢复（主进程入口待补）",
+    "clickThroughHint": "开启后窗口不可交互；恢复入口：托盘菜单「关闭弹幕窗鼠标穿透」或全局快捷键 Ctrl/Cmd+Shift+D",
+    "clickThroughRecover": "鼠标穿透已开启 · 恢复交互：托盘菜单「关闭弹幕窗鼠标穿透」或 Ctrl/Cmd+Shift+D",
     "opacity": "背景不透明度",
     "hideWindow": "隐藏弹幕窗",
     "empty": "暂无弹幕，等待直播消息…",
     "pausedBuffer": "已暂停 · 缓存 {{count}} 条",
-    "anonymous": "匿名"
+    "anonymous": "匿名",
+    "bite": {
+      "title": "蜜獾反击",
+      "target": "对 {{user}}"
+    },
+    "gift": "{{user}} 送出 {{gift}} ×{{num}}",
+    "giftUnknown": "礼物",
+    "enter": "{{user}} 进入直播间",
+    "blockedBadge": "已拦截 {{count}}"
   },
   "connection": {
     "checking": "正在检查后端连接...",

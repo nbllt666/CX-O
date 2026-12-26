@@ -33,6 +33,7 @@ import { audioApi } from '@/api/clients/audio';
 import type { RefAudioAsset } from '@/api/clients/audio';
 import type { Agent } from '@/api/types';
 import { cn } from '@/lib/utils';
+import { SkeletonList } from '@/components/ui-v2';
 import { isElectron } from '@/lib/isElectron';
 import { pickModelFile } from '@/lib/vrmModelSource';
 import {
@@ -752,9 +753,7 @@ export default function AgentsPage() {
 
       {/* 列表 */}
       {isLoading ? (
-        <div className="glass-panel p-8 text-center text-sm text-muted-foreground">
-          {t('common.loading')}
-        </div>
+        <SkeletonList rows={3} label={t('common.loading')} />
       ) : loadError ? (
         <div className="glass-panel space-y-3 p-8 text-center">
           <p className="text-sm text-red-400">{t('management.common.loadFailed')}</p>

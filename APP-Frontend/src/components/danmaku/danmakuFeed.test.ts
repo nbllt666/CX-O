@@ -86,6 +86,42 @@ describe('danmakuFeedReducer', () => {
   });
 });
 
+describe('danmakuFeedReducer remove（撤回）', () => {
+  it('remove 移除渲染队列中的指定条目，其余条目顺序不变', () => {
+    const s0 = makeState(3, 0);
+    const s1 = danmakuFeedReducer(s0, { type: 'remove', id: 'id-1' });
+    expect(s1.items.map((i) => i.id)).toEqual(['id-0', 'id-2']);
+    expect(s1.pending).toEqual([]);
+  });
+
+  it('remove 目标不存在时返回同一 state 引用（未知 id 撤回幂等）', () => {
+    const s0 = makeState(3, 0);
+    expect(danmakuFeedReducer(s0, { type: 'remove', id: 'not-exist' })).toBe(s0);
+  });
+
+  it('remove 一并清理暂停缓存中的同 id 条目', () => {
+    const s0: DanmakuFeedState = {
+      items: [makeItem(0), makeItem(1)],
+      pending: [makeItem(2), makeItem(3)],
+    };
+    const s1 = danmakuFeedReducer(s0, { type: 'remove', id: 'id-3' });
+    expect(s1.items.map((i) => i.id)).toEqual(['id-0', 'id-1']);
+    expect(s1.pending.map((i) => i.id)).toEqual(['id-2']);
+    // 命中缓存时渲染队列引用不变（只重建被改动的一侧）
+    expect(s1.items).toBe(s0.items);
+  });
+
+  it('remove 同时命中两个队列时两侧都清理', () => {
+    const s0: DanmakuFeedState = {
+      items: [makeItem(0)],
+      pending: [makeItem(0), makeItem(1)],
+    };
+    const s1 = danmakuFeedReducer(s0, { type: 'remove', id: 'id-0' });
+    expect(s1.items).toEqual([]);
+    expect(s1.pending.map((i) => i.id)).toEqual(['id-1']);
+  });
+});
+
 describe('toDanmakuItem', () => {
   it('规整正常弹幕', () => {
     const item = toDanmakuItem(
@@ -117,5 +153,29 @@ describe('toDanmakuItem', () => {
 
   it('color 空串归一为 undefined', () => {
     expect(toDanmakuItem({ content: 'x', color: '' }, 1000, 0)?.color).toBeUndefined();
+  });
+
+  it('id 优先采用服务端 msg_id，其次旧字段 id', () => {
+    expect(toDanmakuItem({ content: 'x', msg_id: 'm-1', id: 'legacy-1' }, 1000, 0)?.id).toBe('m-1');
+    expect(toDanmakuItem({ content: 'x', id: 'legacy-1' }, 1000, 0)?.id).toBe('legacy-1');
+  });
+
+  it('旧帧无 msg_id 时仍可规整（本地兜底 id），不丢内容', () => {
+    const item = toDanmakuItem({ content: '旧格式弹幕', username: '老王' }, 2000, 7);
+    expect(item).toEqual({
+      id: 'dm-2000-7',
+      username: '老王',
+      content: '旧格式弹幕',
+      color: undefined,
+      risk: undefined,
+      ts: 2000,
+    });
+  });
+
+  it('risk 透传数值，缺省/非法值归一为 undefined', () => {
+    expect(toDanmakuItem({ content: 'x', risk: 72 }, 1000, 0)?.risk).toBe(72);
+    expect(toDanmakuItem({ content: 'x', risk: 0 }, 1000, 1)?.risk).toBe(0);
+    expect(toDanmakuItem({ content: 'x' }, 1000, 2)?.risk).toBeUndefined();
+    expect(toDanmakuItem({ content: 'x', risk: Number.NaN }, 1000, 3)?.risk).toBeUndefined();
   });
 });

@@ -76,10 +76,13 @@ describe('ConfirmDialog', () => {
     expect(screen.getByRole('button', { name: '取消' })).toBeDisabled();
   });
 
-  it('tone=danger 时确认按钮使用危险色', () => {
+  it('tone=danger 时确认按钮使用危险色 token', () => {
     render(
       <ConfirmDialog {...baseProps} open tone="danger" onConfirm={vi.fn()} onCancel={vi.fn()} />,
     );
-    expect(screen.getByRole('button', { name: '确认重启' })).toHaveClass('bg-red-500/85');
+    // 危险色收敛到主题 token（--color-error），不再硬编码 Tailwind 调色板色
+    expect(screen.getByRole('button', { name: '确认重启' })).toHaveClass(
+      'bg-[var(--color-error)]',
+    );
   });
 });

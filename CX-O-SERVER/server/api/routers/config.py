@@ -429,6 +429,8 @@ async def update_unified_config(request: Request, _: bool = Depends(verify_admin
                 ('danmaku', 'firewall', 'firewall_v3', 'vad'),
             )
             logger.info("Live 配置已更新")
+            # `services.vad.parallel` 写回运行期模型（失败不阻断保存）
+            await run_io(_sync_vad_parallel_runtime, section_data)
             result = await _apply_and_broadcast(request, section, section_data)
             return {"status": "success", "message": "Live config saved", **result}
 
@@ -695,39 +697,199 @@ def _get_default_vad_config() -> Dict[str, Any]:
     }
 
 
+def _build_danmaku_effective() -> Dict[str, Any]:
+    """弹幕源运行期真值（取自 `UnifiedConfig.meeting.danmaku_source`）。
+
+    该节是弹幕采集的唯一真实来源（装配点 `server/main.py`）。配置节缺失或读取失败
+    时回退 `DanmakuSourceConfig` 的字段默认值，并在 `source` 中如实标注，绝不抛
+    异常拖垮只读端点。
+    """
+    defaults = {
+        "type": "none",
+        "host": "",
+        "port": 0,
+        "room_id": "",
+        "websocket_url": "",
+    }
+    try:
+        section = getattr(get_settings().config, "meeting", None)
+        source = getattr(section, "danmaku_source", None)
+        if source is None:
+            return {**defaults, "source": "default（meeting.danmaku_source 缺失）"}
+        return {
+            "type": getattr(source, "type", defaults["type"]),
+            "host": getattr(source, "host", defaults["host"]),
+            "port": getattr(source, "port", defaults["port"]),
+            "room_id": getattr(source, "room_id", defaults["room_id"]),
+            "websocket_url": getattr(source, "websocket_url", defaults["websocket_url"]),
+            "source": "meeting.danmaku_source",
+        }
+    except Exception as e:  # 配置不可读不得让只读端点 500
+        logger.warning(f"读取 meeting.danmaku_source 失败，弹幕 effective 回退默认值: {e}")
+        return {**defaults, "source": "unavailable"}
+
+
+def _build_firewall_effective() -> Dict[str, Any]:
+    """防火墙运行期真值（取自 firewall 单例的开关与计数）。
+
+    真源为 `server/services/firewall.py::FirewallService`（初始化时从 `limits.firewall`
+    读取阈值），其中 enabled / 各阈值 / 计数是本端点回显的 `llm` / `blocking` /
+    `decision` / `rules` 无法反映的真实生效值。
+    """
+    try:
+        from server.services.firewall import get_firewall_service
+
+        service = get_firewall_service()
+        cfg = service.config
+        stats = service.get_stats()
+        return {
+            "enabled": bool(cfg.enabled),
+            "max_messages_per_second": cfg.max_messages_per_second,
+            "max_messages_per_minute": cfg.max_messages_per_minute,
+            "duplicate_threshold": cfg.duplicate_threshold,
+            "duplicate_window_seconds": cfg.duplicate_window_seconds,
+            "max_message_length": cfg.max_message_length,
+            "patterns_count": stats.get("patterns_count", 0),
+            "blocked_users_count": stats.get("blocked_users_count", 0),
+            "blocklist_size": stats.get("blocklist_size", 0),
+            "source": "services.firewall.get_firewall_service",
+        }
+    except Exception as e:  # 单例不可构造时降级为 None + 显式标记，不 500
+        logger.warning(f"防火墙服务不可用，effective 回退未知: {e}")
+        return {
+            "enabled": None,
+            "max_messages_per_second": None,
+            "max_messages_per_minute": None,
+            "duplicate_threshold": None,
+            "duplicate_window_seconds": None,
+            "max_message_length": None,
+            "patterns_count": None,
+            "blocked_users_count": None,
+            "blocklist_size": None,
+            "source": "unavailable",
+        }
+
+
+def _build_firewall_v3_effective() -> Dict[str, Any]:
+    """v3 防火墙运行期真值（取自 `FirewallV3Service.get_config()`）。
+
+    回显段是 `config/settings.json#services.firewall_v3` 深合并内置默认的结果，
+    未经 `normalize_v3_config` 钳制；运行期生效值以本段为准。服务不可构造时
+    降级为 `{"source": "unavailable", "error": ...}`，不让只读端点 500。
+    """
+    try:
+        from server.services.firewall_v3 import get_firewall_v3_service
+
+        effective = get_firewall_v3_service().get_config()
+        effective["source"] = "services.firewall_v3.get_firewall_v3_service"
+        return effective
+    except Exception as e:  # 服务不可用不得让只读端点失败
+        logger.warning(f"firewall_v3 服务不可用，effective 回退未知: {e}")
+        return {"source": "unavailable", "error": str(e)}
+
+
+def _sync_vad_parallel_runtime(section_data: Dict[str, Any]) -> bool:
+    """把 `live` 节里的 `services.vad.parallel` 写回 UnifiedConfig 运行期模型。
+
+    写入 `config/settings.json` 只落文件；网关启动时才读取该子节，若不写回
+    `UnifiedConfig.services.vad.parallel`，`GET /api/vad/config` 的
+    `effective.parallel` 与运行期真值会长期不一致（假开关）。任何失败只记
+    warning 并返回 False，不阻断配置保存。
+    """
+    vad = section_data.get("vad") if isinstance(section_data, dict) else None
+    parallel = vad.get("parallel") if isinstance(vad, dict) else None
+    if not isinstance(parallel, dict) or not parallel:
+        return False
+    try:
+        from server.config import VadConfig, VadParallelConfig
+
+        merged = deep_merge(_get_default_vad_config()["vad"]["parallel"], parallel)
+        services = get_settings().config.services
+        services.vad = VadConfig(parallel=VadParallelConfig.model_validate(merged))
+        return True
+    except Exception as e:  # 写回失败仅告警（配置已落盘，重启后生效）
+        logger.warning(f"services.vad.parallel 运行期写回失败（不阻断保存）: {e}")
+        return False
+
+
+def _build_vad_effective(saved: Dict[str, Any]) -> Dict[str, Any]:
+    """并行 VAD 运行期真值（取自 `services.vad.parallel`）。
+
+    网关启动时仅把 `services.vad.parallel` 子节写入 VAD 模块缓存
+    （`server/handlers/audio.py`；其余 `services.vad` 键不在此处传入），故这里是 VAD
+    段唯一被消费的配置。缺该子节时运行期走内置默认并告警，此处如实标注
+    `parallel_source`。
+    """
+    defaults = _get_default_vad_config()["vad"]["parallel"]
+    parallel_saved = saved.get("parallel") if isinstance(saved, dict) else None
+    if isinstance(parallel_saved, dict):
+        return {
+            "parallel": deep_merge(defaults, parallel_saved),
+            "parallel_source": "config/settings.json#services.vad.parallel",
+        }
+    return {
+        "parallel": dict(defaults),
+        "parallel_source": "builtin_default（settings.json 缺 services.vad.parallel）",
+    }
+
+
 @router.get("/danmaku/config")
 async def get_danmaku_config():
-    """获取弹幕配置（已保存值叠加默认值）"""
+    """获取弹幕配置（已保存值叠加默认值 + `effective` 运行期真值）。
+
+    `websocket` / `sources` / `processing` 为 legacy 回显（前端/外部可能仍读，保留
+    不改）；弹幕源真实来源是 `UnifiedConfig.meeting.danmaku_source`（装配点
+    `server/main.py`），真值以 `config.effective` 为准。
+    """
     config = deep_merge(
         _get_default_danmaku_config(), _load_yaml_config("danmaku.yaml")
     )
+    config["effective"] = _build_danmaku_effective()
     return {"status": "success", "config": config}
 
 
 @router.get("/firewall/config")
 async def get_firewall_config():
-    """获取防火墙配置（已保存值叠加默认值）"""
+    """获取防火墙配置（已保存值叠加默认值 + `effective` 运行期真值）。
+
+    `llm` / `blocking` / `decision`（以及 saved 回显的 `enabled` / `rules`）为 legacy
+    回显，运行期无消费者；限频/去重/长度的唯一真源是 `limits.firewall`
+    （`server/services/firewall.py` 初始化时读取），真值以 `config.effective` 为准。
+    """
     config = deep_merge(
         _get_default_firewall_config(), _load_yaml_config("firewall.yaml")
     )
+    config["effective"] = _build_firewall_effective()
     return {"status": "success", "config": config}
 
 
 @router.get("/firewall/v3/config")
 async def get_firewall_v3_config():
-    """获取 v3 防火墙配置（已保存值叠加默认值）"""
+    """获取 v3 防火墙配置（已保存值叠加默认值 + `effective` 运行期真值）。
+
+    `interrupt` / `bite` / `canary` / `suspect` 为已保存值叠加内置默认的回显，
+    运行期真实生效值以 `config.effective` 为准（取自 `FirewallV3Service.get_config()`，
+    已经 `normalize_v3_config` 钳制）。
+    """
     config = deep_merge(
         _get_default_firewall_v3_config(), _load_yaml_config("firewall_v3.yaml")
     )
+    config["effective"] = _build_firewall_v3_effective()
     return {"status": "success", "config": config}
 
 
 @router.get("/vad/config")
 async def get_vad_config():
-    """获取 VAD 配置（已保存值叠加默认值）"""
-    config = deep_merge(
-        _get_default_vad_config(), _load_yaml_config("vad.yaml")
-    )
+    """获取 VAD 配置（已保存值叠加默认值 + `effective` 运行期真值）。
+
+    回显的 `vad.mode` / `sample_rate` / `frame_duration_ms` / `energy_threshold` /
+    `silence_threshold_ms` / `audio_stream.*` / `agent_interrupt.*` 中，运行期仅
+    `services.vad.parallel` 被消费（`server/handlers/audio.py` 网关启动时读取），
+    真值以 `config.effective.parallel` 为准。
+    """
+    saved = _load_yaml_config("vad.yaml")
+    config = deep_merge(_get_default_vad_config(), saved)
+    config["effective"] = _build_vad_effective(saved)
     return {"status": "success", "config": config}
 
 
@@ -801,9 +963,28 @@ async def update_audio_config(request: Request, _: bool = Depends(verify_admin_a
 
 @router.get("/config/services")
 async def get_services_config():
-    """获取服务配置 - 对应 Gateway 的 GET /api/config/services"""
+    """获取服务配置 - 对应 Gateway 的 GET /api/config/services
+
+    响应体额外携带 `_legacy` 提示字段（不改 `config` 内容形状）：`config.services.firewall`
+    的 `rules` 为网络 ACL 语义、运行期无消费者（对账表 D-2 语义错放），内容防火墙真值
+    见 `limits.firewall` 与 `GET /api/firewall/config` 的 `effective`。运行时文件本轮
+    不改（迁移到 `network_acl` 属运行时资产变更，风险高于提示字段）。
+    """
     services = await run_io(_get_services_config)
-    return {"status": "success", "config": services.get("services", {})}
+    return {
+        "status": "success",
+        "config": services.get("services", {}),
+        "_legacy": {
+            "services.firewall.rules": (
+                "网络 ACL 语义，运行时无任何消费者；内容防火墙真值见 limits.firewall "
+                "与 /api/firewall/config 的 effective 段"
+            ),
+            "services.danmaku": (
+                "运行时无任何消费者；弹幕源真值见 meeting.danmaku_source "
+                "与 /api/danmaku/config 的 effective 段"
+            ),
+        },
+    }
 
 
 @router.post("/config/services")

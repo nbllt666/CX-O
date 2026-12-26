@@ -38,6 +38,9 @@ _EFFECT_MAP: dict[str, dict[str, Any]] = {
 }
 _CUSTOM_EFFECT: dict[str, Any] = {"type": "custom", "volume": 0.5}
 
+# 弹幕帧契约扩展字段（Task 3）：服务端稳定消息 id 与风险分，原样透传不改名不改值
+_PASSTHROUGH_KEYS = ("msg_id", "risk")
+
 
 class FrontendMarker:
     """前端标记适配器——将内部情感/音效标记转换为前端可识别的展示格式。"""
@@ -50,8 +53,15 @@ class FrontendMarker:
         2. 顶层 emotion/effect 键（历史形态，兼容保留）
 
         对每个 emotion/effect 标记追加 frontend_emotion / frontend_effect 展示数据。
+        弹幕广播帧契约字段 `msg_id`（撤回引用键）与 `risk`（0-100 风险分）原样透传
+        （Task 3）：只有当输入里带了这两键才写入，缺失时不凭空补字段，保持旧帧兼容。
         """
         result = data.copy()
+
+        # 弹幕帧契约扩展字段透传（msg_id / risk），其余字段一律保持不变
+        for key in _PASSTHROUGH_KEYS:
+            if key in data:
+                result[key] = data[key]
 
         # markers 列表：逐条为 emotion/effect 标记附加前端展示字段
         markers = result.get("markers")

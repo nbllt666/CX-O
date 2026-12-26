@@ -43,7 +43,7 @@ import type {
   PhysioStatus,
 } from '@/api/types';
 import type { BadgeVariant } from '@/components/ui-v2';
-import { Badge, Button, Card, CardBody, Input } from '@/components/ui-v2';
+import { Badge, Button, Card, CardBody, Input, SkeletonList } from '@/components/ui-v2';
 import { cn } from '@/lib/utils';
 
 /** 忙碌动作标记：用于禁用对应按钮，避免重复提交 */
@@ -405,9 +405,7 @@ export default function DreamPage() {
           <Card>
             <CardBody className="space-y-4">
               {initialLoading ? (
-                <p className="py-6 text-center text-sm text-muted-foreground">
-                  {t('common.loading')}
-                </p>
+                <SkeletonList rows={3} label={t('common.loading')} className="border-0 bg-transparent p-0" />
               ) : !view ? (
                 /* ── 入睡面板 ── */
                 <div className="space-y-4">

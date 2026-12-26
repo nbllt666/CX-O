@@ -390,11 +390,42 @@ class SenseVoiceStreamingConfig(BaseModel):
     look_back: int = 8000
 
 
+class VadParallelConfig(BaseModel):
+    """并行 VAD 参数（`services.vad.parallel`）。
+
+    默认值与 `server/api/routers/config.py::_get_default_vad_config()` 的
+    `vad.parallel` 子节、`VADProcessor._PARALLEL_DEFAULTS` 逐键一致（防三套默认值
+    漂移）；运行期唯一消费点是 `server/handlers/audio.py` 的网关启动读取。
+    """
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    enabled: bool = True
+    mode: str = "hybrid"
+    silence_threshold_ms: int = 500
+    energy_threshold: float = 500
+    subframe_ms: int = 30
+    webrtc_vote_ratio: float = 0.5
+    consistency_window_ms: int = 500
+    max_utterance_ms: int = 30000
+
+
+class VadConfig(BaseModel):
+    """VAD 配置节（`services.vad`）：当前仅 `parallel` 子节被运行期消费。"""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    parallel: VadParallelConfig = Field(default_factory=VadParallelConfig)
+
+
 class ServicesConfig(BaseModel):
     asr: ServiceConfig = Field(default_factory=ServiceConfig)
     tts: TTSServiceConfig = Field(default_factory=TTSServiceConfig)
     control_service_url: Optional[str] = None
     sensevoice_streaming: Optional[SenseVoiceStreamingConfig] = None
+    # 并行 VAD 运行期写回位（`PUT /api/config` live 节含 vad.parallel 时落此处）；
+    # 缺省 None 表示未写回，读取方按内置默认处理。
+    vad: Optional[VadConfig] = None
 
 
 class LoggingConfig(BaseModel):
@@ -953,6 +984,120 @@ class LimitsConfig(BaseModel):
     context: ContextLimitsConfig = Field(default_factory=ContextLimitsConfig)
     firewall: FirewallLimitsConfig = Field(default_factory=FirewallLimitsConfig)
     frontend: FrontendLimitsConfig = Field(default_factory=FrontendLimitsConfig)
+
+
+# ============================================================================
+# 弹幕防火墙 v3 配置节（LLM 审核 + 蜜獾反击 / 金丝雀 + 可疑分级）
+# 结构与 server/services/firewall_v3.py::normalize_v3_config 的默认值同构；
+# 本层只保证类型，数值区间由 normalize_v3_config 钳制（保持唯一钳制真源）。
+# ============================================================================
+
+
+class FirewallV3MainLLMConfig(BaseModel):
+    """主模型审核子节：复用项目统一 LLM 客户端（`main_llm.model` 为空表示沿用 Agent 配置）。"""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    enabled: bool = True
+    model: str = ""
+    prompt: str = ""
+
+
+class FirewallV3IndependentLLMConfig(BaseModel):
+    """独立审核模型子节：OpenAI 兼容 / Ollama 形态 endpoint。"""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    enabled: bool = False
+    model: str = "qwen2.5:1.5b"
+    endpoint: str = "http://127.0.0.1:11434"
+    polling_interval_ms: int = 1000
+    timeout_ms: int = 5000
+
+
+class FirewallV3InterruptRulesConfig(BaseModel):
+    """审核规则子节：打断自动回复与优先用户。"""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    auto_reply_on_interrupt: bool = True
+    priority_users: List[str] = Field(default_factory=list)
+
+
+class FirewallV3InterruptConfig(BaseModel):
+    """模型审核主配置节：开关、通道模式与双通道参数。"""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    enabled: bool = True
+    mode: str = "main_llm"
+    main_llm: FirewallV3MainLLMConfig = Field(default_factory=FirewallV3MainLLMConfig)
+    independent_llm: FirewallV3IndependentLLMConfig = Field(
+        default_factory=FirewallV3IndependentLLMConfig
+    )
+    rules: FirewallV3InterruptRulesConfig = Field(
+        default_factory=FirewallV3InterruptRulesConfig
+    )
+
+
+class BiteConfig(BaseModel):
+    """蜜獾反击（Bite）：开关、生成提示词、静态兜底文案与静音开关。"""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    enabled: bool = True
+    prompt: str = ""
+    fallback_texts: List[str] = Field(
+        default_factory=lambda: [
+            "再这样就请你出去了。",
+            "这条我记住了。",
+            "在我这儿刷这个不好使。",
+        ]
+    )
+    mute: bool = True
+
+
+class CanaryConfig(BaseModel):
+    """蜜獾金丝雀（Canary）：哨兵前缀与注入类原因白名单。"""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    enabled: bool = True
+    token_prefix: str = "CANARY"
+    reasons: List[str] = Field(
+        default_factory=lambda: [
+            "prompt_injection",
+            "instruction_override",
+            "system_prompt_leak",
+            "jailbreak",
+        ]
+    )
+    warn_on_inconclusive: bool = True
+
+
+class SuspectConfig(BaseModel):
+    """可疑分级：用户维度风险分滑窗、阈值与升级封禁时长。"""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    enabled: bool = True
+    score_per_hit: int = 25
+    threshold: int = 75
+    window_sec: int = 300
+    escalate_block_sec: int = 1800
+
+
+class FirewallV3Config(BaseModel):
+    """弹幕防火墙 v3 配置节（对应 `GET /api/firewall/v3/config` 的权威落点）。"""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    interrupt: FirewallV3InterruptConfig = Field(
+        default_factory=FirewallV3InterruptConfig
+    )
+    bite: BiteConfig = Field(default_factory=BiteConfig)
+    canary: CanaryConfig = Field(default_factory=CanaryConfig)
+    suspect: SuspectConfig = Field(default_factory=SuspectConfig)
 
 
 # ============================================================================
@@ -1684,6 +1829,8 @@ class UnifiedConfig(BaseModel):
     dreamtalk: DreamTalkSection = Field(default_factory=DreamTalkSection)
     # 全双工语音助手增强（对话 CoT / 异步工具 / 主动视觉，全部默认关闭）
     voice_assistant: VoiceAssistantSection = Field(default_factory=VoiceAssistantSection)
+    # 弹幕防火墙 v3（LLM 审核 + 蜜獾反击 / 金丝雀 + 可疑分级，默认启用规则降级放行）
+    firewall_v3: FirewallV3Config = Field(default_factory=FirewallV3Config)
 
 
 def atomic_write_json(path: str, data: Dict[str, Any]) -> None:

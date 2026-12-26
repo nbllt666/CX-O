@@ -137,12 +137,83 @@ async def apply_section(
                         f"live.{key} 无 UnifiedConfig 专有字段，仅挂运行时属性"
                     )
             logger.info(f"live 配置已同步到运行时: {list(new_values.keys())}")
-            return {"applied": True, "requires_restart": False}
         except Exception as e:
             logger.error(f"live 配置写运行时失败: {e}")
             return {"applied": False, "requires_restart": True, "error": str(e)}
 
+        # Task 3（B1/D5）：把 firewall / firewall_v3 节即时作用到运行实例，
+        # 不再只挂运行时属性。只做增量应用、不重建单例，已累计统计与黑名单保留；
+        # 副作用失败不得谎报成功 → 返回 applied=False + requires_restart + error。
+        side_errors = _apply_live_firewall_side_effects(new_values)
+        if side_errors:
+            logger.error(f"live 配置防火墙副作用应用失败: {side_errors}")
+            return {
+                "applied": False,
+                "requires_restart": True,
+                "error": "; ".join(side_errors),
+            }
+        return {"applied": True, "requires_restart": False}
+
     return {"applied": not requires_restart, "requires_restart": requires_restart}
+
+
+# live.firewall 中可作用到内容防火墙的规则键（其余键如 llm/blocking/decision/rules
+# 不属内容防火墙语义，忽略并留 debug 日志）
+_FIREWALL_RULE_KEYS = (
+    "enabled",
+    "max_messages_per_second",
+    "max_messages_per_minute",
+    "duplicate_threshold",
+    "duplicate_window_seconds",
+    "min_message_length",
+    "max_message_length",
+    "blocked_patterns",
+    "blocked_users",
+    "rate_limit_enabled",
+    "duplicate_filter_enabled",
+    "length_filter_enabled",
+    "user_filter_enabled",
+    "pattern_filter_enabled",
+)
+
+
+def _apply_live_firewall_side_effects(new_values: Dict[str, Any]) -> list[str]:
+    """把 live.firewall / live.firewall_v3 增量应用到运行中的防火墙服务。
+
+    参数：
+        new_values: 已校验并写入运行时的 live 子节（`firewall` / `firewall_v3` 可选）。
+
+    返回：错误描述列表（空列表表示全部成功）。失败不抛异常，由调用方转成
+    `applied=False` 结果，避免谎报成功。
+    """
+    errors: list[str] = []
+
+    firewall_cfg = new_values.get("firewall")
+    if isinstance(firewall_cfg, dict):
+        try:
+            from server.services.firewall import get_firewall_service
+
+            rules = {k: v for k, v in firewall_cfg.items() if k in _FIREWALL_RULE_KEYS}
+            ignored = [k for k in firewall_cfg if k not in _FIREWALL_RULE_KEYS]
+            if ignored:
+                logger.debug(f"live.firewall 含非内容防火墙语义键，已忽略: {ignored}")
+            if rules:
+                get_firewall_service().set_config(rules)
+                logger.info(f"firewall 运行期已应用规则键: {sorted(rules)}")
+        except Exception as e:
+            errors.append(f"firewall: {e}")
+
+    v3_cfg = new_values.get("firewall_v3")
+    if isinstance(v3_cfg, dict):
+        try:
+            from server.services.firewall_v3 import get_firewall_v3_service
+
+            get_firewall_v3_service().apply_config(v3_cfg)
+            logger.info(f"firewall_v3 运行期已应用配置节: {sorted(v3_cfg)}")
+        except Exception as e:
+            errors.append(f"firewall_v3: {e}")
+
+    return errors
 
 
 async def broadcast_config_changed(

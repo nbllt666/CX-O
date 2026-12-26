@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye, Layers, MonitorPlay } from 'lucide-react';
+import { Eye, Layers, MonitorPlay, Radio } from 'lucide-react';
 import { PetAvatar, type PetAvatarHandle } from '@/components/pet/PetAvatar';
 import DanmakuList from '@/components/danmaku/DanmakuList';
 import {
@@ -24,11 +24,15 @@ import SubtitleDisplay from '@/components/live/SubtitleDisplay';
 import { useLiveWebSocket } from '@/hooks/useLiveWebSocket';
 import { useLiveLipSync } from '@/hooks/useLiveLipSync';
 import { useAudioStore } from '@/store/audioStore';
+import { EmptyState, SkeletonList } from '@/components/ui-v2';
 import { cn } from '@/lib/utils';
 
 const CANVAS_W = 1920;
 const CANVAS_H = 1080;
-const DARK_PREVIEW_BG = '#14142b';
+/** 预览画布置底：固定深色舞台底，走 tokens.css 的 --night-900（不随主题翻转） */
+const DARK_PREVIEW_BG = 'var(--night-900)';
+/** 首帧骨架最长等待时间；超时降级为常规空态，避免骨架常驻 */
+const FIRST_FRAME_WAIT_MS = 3000;
 
 export default function LiveOverlayPage() {
   const { t } = useTranslation();
@@ -48,6 +52,35 @@ export default function LiveOverlayPage() {
 
   const ttsVolume = useAudioStore((s) => s.ttsVolume);
   const micEnabled = useAudioStore((s) => s.micEnabled);
+
+  // 首帧骨架：尚未收到任何 WS 帧时占位；超时或收到首帧后交回常规空态/列表
+  const [awaitingFirstFrame, setAwaitingFirstFrame] = useState(true);
+  useEffect(() => {
+    if (!awaitingFirstFrame) return;
+    const id = window.setTimeout(() => setAwaitingFirstFrame(false), FIRST_FRAME_WAIT_MS);
+    return () => window.clearTimeout(id);
+  }, [awaitingFirstFrame]);
+
+  // 管理窗预览的等比缩放：1920×1080 画布固定尺寸，预览区收窄时按容器缩放，
+  // 避免 1366 / 1024 / 768 视口出现横向溢出（OBS 独立加载保持原始像素不变）
+  const previewWrapRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
+  useEffect(() => {
+    if (standalone) return;
+    const el = previewWrapRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const fit = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      // 未完成布局（0）时保持 1，避免 scale(0) 让整块内容不可见
+      if (w <= 0 || h <= 0) return;
+      setPreviewScale(Math.min(w / CANVAS_W, h / CANVAS_H, 1));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [standalone]);
 
   // OBS 独立加载：根与 body 透明
   useEffect(() => {
@@ -75,8 +108,9 @@ export default function LiveOverlayPage() {
     applyText('');
   }, [applyText]);
 
-  useLiveWebSocket({
+  const { isConnected } = useLiveWebSocket({
     onDanmaku: (data) => {
+      setAwaitingFirstFrame(false);
       const item = toDanmakuItem(data, Date.now(), seqRef.current++);
       if (item) dispatch({ type: 'append', item });
       // 触发头像"读弹幕"视线（2s 后由 VRMViewer 自动复位）
@@ -87,6 +121,7 @@ export default function LiveOverlayPage() {
     // 现按「分片累加 → 终稿校准 → 轮次结束重置」处理（与 SubtitleSourcePage 同口径）：
     // 协议中没有显式的「轮次开始」事件，故用「上一轮已结束 ⇒ 本分片视为新一轮首片，先重置再累加」替代。
     onStreamContent: (content, meta) => {
+      setAwaitingFirstFrame(false);
       if (meta?.final) {
         // 终稿：以全文为准（累计结果可能因分片丢失/重连而不准），并标记本轮结束
         roundEndedRef.current = true;
@@ -108,7 +143,8 @@ export default function LiveOverlayPage() {
     },
   });
 
-  return (
+  // 画布本体：OBS 独立加载与管理窗预览共用同一 1920×1080 布局
+  const canvas = (
     <div
       className="relative overflow-hidden"
       style={{
@@ -152,18 +188,31 @@ export default function LiveOverlayPage() {
           </span>
         </div>
 
-        {/* 弹幕区（右 45%） */}
+        {/* 弹幕区（右 45%）：未连接 → 空态；首帧未到 → 骨架；其余交回 DanmakuList */}
         <div className="relative flex flex-col p-4" style={{ width: '45%', height: '100%' }}>
           <span className="pointer-events-none absolute right-3 top-2 rounded-md bg-black/25 px-2 py-0.5 text-[10px] text-white/60">
             {t('management.liveOverlay.danmakuZone')}
           </span>
           <div className="mt-4 min-h-0 flex-1">
-            <DanmakuList
-              items={feed.items}
-              pendingCount={feed.pending.length}
-              paused={false}
-              backgroundOpacity={1}
-            />
+            {!standalone && !isConnected ? (
+              <EmptyState
+                icon={<Radio className="h-6 w-6" />}
+                title={t('common.empty.noDanmaku')}
+                description={t('common.empty.notConnected')}
+              />
+            ) : !standalone && awaitingFirstFrame ? (
+              <SkeletonList
+                rows={4}
+                label={t('management.liveOverlay.waitingFirstFrame')}
+              />
+            ) : (
+              <DanmakuList
+                items={feed.items}
+                pendingCount={feed.pending.length}
+                paused={false}
+                backgroundOpacity={1}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -174,7 +223,10 @@ export default function LiveOverlayPage() {
         <div className="flex items-center gap-3 text-xs text-white/85">
           <span className="flex items-center gap-1.5">
             <span
-              className={cn('h-2 w-2 rounded-full', micEnabled ? 'bg-emerald-400' : 'bg-white/25')}
+              className={cn(
+                'h-2 w-2 rounded-full',
+                micEnabled ? 'bg-[var(--color-success)]' : 'bg-white/25',
+              )}
             />
             {micEnabled ? t('management.audioSource.micOn') : t('management.audioSource.micOff')}
           </span>
@@ -192,12 +244,36 @@ export default function LiveOverlayPage() {
         typingSpeed={40}
       />
 
+      {/* 字幕空态（仅管理窗预览）：无回复时给出可见提示，不出现空白窗 */}
+      {!standalone && !subtitleText && (
+        <div className="pointer-events-none absolute bottom-6 left-0 right-0 z-20 flex justify-center">
+          <span className="rounded-lg bg-black/35 px-3 py-1.5 text-xs text-white/60">
+            {t('common.empty.noReply')} · {t('management.liveOverlay.firstFrameHint')}
+          </span>
+        </div>
+      )}
+
       {/* OBS 独立加载：底部来源提示 */}
       {standalone && (
         <div className="pointer-events-none absolute bottom-3 right-4 z-20 rounded-md bg-black/30 px-2 py-0.5 text-[10px] text-white/50">
           {t('management.liveOverlay.obsHint')} · 1920×1080
         </div>
       )}
+    </div>
+  );
+
+  // OBS 独立加载：保持 1920×1080 原始像素，不做缩放
+  if (standalone) return canvas;
+
+  // 管理窗预览：容器内等比缩放，杜绝 1366 / 1024 / 768 视口的横向溢出
+  return (
+    <div ref={previewWrapRef} className="h-full w-full overflow-hidden">
+      <div
+        className="origin-top-left"
+        style={{ transform: `scale(${previewScale})`, width: CANVAS_W, height: CANVAS_H }}
+      >
+        {canvas}
+      </div>
     </div>
   );
 }

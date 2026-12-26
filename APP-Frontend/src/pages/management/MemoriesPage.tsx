@@ -787,7 +787,7 @@ export default function MemoriesPage() {
                       type="button"
                       onClick={() => handleItemClick(m)}
                       className={cn(
-                        'relative rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] p-3 text-left transition-all duration-fast hover:bg-[rgba(255,255,255,0.08)]',
+                        'relative rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] p-3 text-left transition-colors duration-fast hover:bg-[rgba(255,255,255,0.08)]',
                         isBatchMode && isSelected && 'border-[rgba(255,183,225,0.6)] bg-[rgba(255,183,225,0.08)]',
                       )}
                     >
@@ -835,7 +835,7 @@ export default function MemoriesPage() {
                       type="button"
                       onClick={() => handleItemClick(m)}
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] p-3 text-left transition-all duration-fast hover:bg-[rgba(255,255,255,0.08)]',
+                        'flex w-full items-center gap-3 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] p-3 text-left transition-colors duration-fast hover:bg-[rgba(255,255,255,0.08)]',
                         isBatchMode && isSelected && 'border-[rgba(255,183,225,0.6)] bg-[rgba(255,183,225,0.08)]',
                       )}
                     >

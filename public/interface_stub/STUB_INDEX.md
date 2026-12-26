@@ -16,7 +16,7 @@
 | `agents.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/agents.py` | P0 | 🟡 种子已建 |
 | `memory.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/memory.py` | P0 | 🟡 种子已建 |
 | `websocket.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/websocket.py` + `server/protocol/` | P0 | ✅ s0601 补全 |
-| `graph.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/graph.py` | P1 | ⬜ 待 s0201 |
+| `graph.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/graph.py` | P1 | ✅ 验证修复批次补全（29 端点 + 15 DTO，CHANGELOG 1.22.0 / public/CHANGELOG 0.4.0） |
 | `acp.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/acp.py` | P1 | ⬜ 待 s0201 |
 | `cxfc.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/cxfc.py` | P1 | ⬜ 待 s0201 |
 | `audio.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/audio.py` | P1 | ⬜ 待 s0201 |
@@ -24,6 +24,7 @@
 | `tools.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/tools.py` | P1 | ⬜ 待 s0201 |
 | `vector.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/vector.py` | P1 | ⬜ 待 s0201 |
 | `config.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/config.py` | P2 | ⬜ 待 s0201 |
+| `firewall.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/config.py`（配置回显 2 条）+ `c:/CX-O/CX-O-SERVER/server/api/routers/firewall.py`（运营 5 条）；数据契约见 `schema/firewall_decision.schema.json` / `schema/firewall_limits.schema.json` / `config_template/firewall_v3.schema.json` | P0 | ✅ Task 7A 补全（CHANGELOG 1.21.0） |
 | `context.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/context.py` | P2 | ⬜ 待 s0201 |
 | `service.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/service.py` | P2 | ⬜ 待 s0201 |
 | `admin.pyi` | `c:/CX-O/CX-O-SERVER/server/api/routers/admin.py` | P2 | ⬜ 待 s0201 |

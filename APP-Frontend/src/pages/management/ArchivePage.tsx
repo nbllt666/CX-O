@@ -228,7 +228,7 @@ export default function ArchivePage() {
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-[rgba(255,255,255,0.08)]">
                         <div
-                          className="h-full rounded-full bg-primary/70 transition-all duration-slow"
+                          className="h-full rounded-full bg-primary/70 transition-[width] duration-slow"
                           style={{
                             width: `${levelTotal > 0 ? Math.round((count / levelTotal) * 100) : 0}%`,
                           }}
@@ -250,7 +250,7 @@ export default function ArchivePage() {
                   type="button"
                   onClick={() => void handleAutoArchive()}
                   disabled={isProcessing}
-                  className="flex w-full items-center gap-3 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] px-4 py-3 text-sm transition-all duration-fast hover:bg-[rgba(255,255,255,0.08)] disabled:opacity-50"
+                  className="flex w-full items-center gap-3 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] px-4 py-3 text-sm transition-colors duration-fast hover:bg-[rgba(255,255,255,0.08)] disabled:opacity-50"
                 >
                   {isProcessing ? (
                     <Loader2 className="h-4 w-4 animate-spin text-primary" />
@@ -264,7 +264,7 @@ export default function ArchivePage() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('duplicates')}
-                  className="flex w-full items-center gap-3 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] px-4 py-3 text-sm transition-all duration-fast hover:bg-[rgba(255,255,255,0.08)]"
+                  className="flex w-full items-center gap-3 rounded-lg border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] px-4 py-3 text-sm transition-colors duration-fast hover:bg-[rgba(255,255,255,0.08)]"
                 >
                   <ScanSearch className="h-4 w-4 text-secondary" />
                   {t('management.archive.detectDuplicates')}

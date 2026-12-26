@@ -40,6 +40,7 @@ import {
   Puzzle,
   Server,
   Settings,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   User,
@@ -256,6 +257,13 @@ export const MANAGEMENT_ROUTES: readonly ManagementRouteEntry[] = [
     titleKey: 'management.nav.knowledge',
     icon: BookOpen,
     Component: lazy(() => import('./KnowledgePage')),
+  },
+  // ── 弹幕防火墙管理页（harden-danmaku-firewall-honeybadger Task 6，仅追加，不改既有条目） ──
+  {
+    path: 'firewall',
+    titleKey: 'management.nav.firewall',
+    icon: ShieldAlert,
+    Component: lazy(() => import('./FirewallPage')),
   },
 ];
 

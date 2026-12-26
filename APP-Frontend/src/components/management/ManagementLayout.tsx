@@ -241,7 +241,7 @@ export default function ManagementLayout() {
         end={entry.path === ''}
         title={collapsed ? t(entry.titleKey) : undefined}
         className={cn(
-          'flex items-center gap-3 rounded-lg py-2.5 text-sm transition-all duration-fast',
+          'flex items-center gap-3 rounded-lg py-2.5 text-sm transition-colors duration-fast',
           collapsed ? 'justify-center px-0' : 'px-3',
           isActive
             ? 'bg-primary/15 font-medium text-primary shadow-[inset_0_1px_0_var(--glass-border)]'
@@ -273,7 +273,7 @@ export default function ManagementLayout() {
         onClick={() => openSourceInBrowser(entry.path)}
         title={collapsed ? `${t(entry.titleKey)} · ${t('management.sidebar.openInBrowser')}` : undefined}
         className={cn(
-          'flex w-full items-center gap-3 rounded-lg py-2.5 text-sm transition-all duration-fast',
+          'flex w-full items-center gap-3 rounded-lg py-2.5 text-sm transition-colors duration-fast',
           collapsed ? 'justify-center px-0' : 'px-3',
           'text-muted-foreground hover:bg-[rgba(255,255,255,0.06)] hover:text-primary',
         )}
@@ -295,7 +295,7 @@ export default function ManagementLayout() {
           to="/chat"
           title={t('management.nav.chat')}
           className={cn(
-            'flex items-center justify-center rounded-lg py-2.5 text-sm transition-all duration-fast',
+            'flex items-center justify-center rounded-lg py-2.5 text-sm transition-colors duration-fast',
             isActive
               ? 'bg-primary/15 font-medium text-primary shadow-[inset_0_1px_0_var(--glass-border)]'
               : 'text-muted-foreground hover:bg-[rgba(255,255,255,0.06)] hover:text-foreground',
@@ -312,7 +312,7 @@ export default function ManagementLayout() {
           type="button"
           onClick={() => setIsChatExpanded(!isChatExpanded)}
           className={cn(
-            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-all duration-fast',
+            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors duration-fast',
             isActive
               ? 'bg-primary/15 font-medium text-primary shadow-[inset_0_1px_0_var(--glass-border)]'
               : 'text-muted-foreground hover:bg-[rgba(255,255,255,0.06)] hover:text-foreground',
@@ -376,7 +376,7 @@ export default function ManagementLayout() {
           type="button"
           onClick={() => setIsWidgetsExpanded(!isWidgetsExpanded)}
           className={cn(
-            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-all duration-fast',
+            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors duration-fast',
             isWidgetChildActive
               ? 'bg-primary/15 font-medium text-primary shadow-[inset_0_1px_0_var(--glass-border)]'
               : 'text-muted-foreground hover:bg-[rgba(255,255,255,0.06)] hover:text-foreground',
@@ -430,7 +430,7 @@ export default function ManagementLayout() {
           type="button"
           onClick={() => setIsLiveSourcesExpanded(!isLiveSourcesExpanded)}
           className={cn(
-            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-all duration-fast',
+            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors duration-fast',
             isSourceActive
               ? 'bg-primary/15 font-medium text-primary shadow-[inset_0_1px_0_var(--glass-border)]'
               : 'text-muted-foreground hover:bg-[rgba(255,255,255,0.06)] hover:text-foreground',
@@ -486,7 +486,7 @@ export default function ManagementLayout() {
           type="button"
           onClick={() => setIsExperimentsExpanded(!isExperimentsExpanded)}
           className={cn(
-            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-all duration-fast',
+            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors duration-fast',
             isExperimentChildActive
               ? 'bg-primary/15 font-medium text-primary shadow-[inset_0_1px_0_var(--glass-border)]'
               : 'text-muted-foreground hover:bg-[rgba(255,255,255,0.06)] hover:text-foreground',
@@ -542,7 +542,7 @@ export default function ManagementLayout() {
           type="button"
           onClick={() => setIsIntegrationExpanded(!isIntegrationExpanded)}
           className={cn(
-            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-all duration-fast',
+            'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors duration-fast',
             isIntegrationChildActive
               ? 'bg-primary/15 font-medium text-primary shadow-[inset_0_1px_0_var(--glass-border)]'
               : 'text-muted-foreground hover:bg-[rgba(255,255,255,0.06)] hover:text-foreground',
@@ -633,7 +633,7 @@ export default function ManagementLayout() {
             title={collapsed ? t('management.sidebar.expand') : t('management.sidebar.collapse')}
             aria-label={collapsed ? t('management.sidebar.expand') : t('management.sidebar.collapse')}
             className={cn(
-              'flex w-full items-center gap-3 rounded-lg py-2.5 text-sm text-muted-foreground transition-all duration-fast hover:bg-[rgba(255,255,255,0.06)] hover:text-foreground',
+              'flex w-full items-center gap-3 rounded-lg py-2.5 text-sm text-muted-foreground transition-colors duration-fast hover:bg-[rgba(255,255,255,0.06)] hover:text-foreground',
               collapsed ? 'justify-center px-0' : 'px-3',
             )}
           >

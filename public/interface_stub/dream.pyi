@@ -7,6 +7,12 @@
     - 数据契约: public/schema/dream_config.schema.json / dream_status.schema.json
 完成 Skill: s0201
 当前状态: 契约冻结——仅声明签名，无实现逻辑。
+@version 1.0.1  # PATCH：候选生成端点（trigger/list/confirm/reject/purge）逐条标记
+    @deprecated——自 v1.0.1 起由 dreamtalk 承接（见 STUB_INDEX.md「DreamTalk 存根清单」）；
+    契约本身未删除任何声明，类/方法签名零变化。
+@changelog v1.0.1（PATCH，spec harden-danmaku-firewall-honeybadger 契约遗留收尾）：
+    对账表 A-8 / I-16 的「下线端点未标注」收敛——新增「已下线端点」段落并逐条 @deprecated，
+    注明承接方；1.0.0 契约冻结
 
 异常契约（rules-3 §二，调用方必须处理）:
     - DreamIntegrityError: 梦境记忆完整性断言失败（红线 R1/R3 违反），不写入任何记录
@@ -28,6 +34,25 @@ __all__ = [
     "DreamPurgeJob",
     "_DreamMixin",
 ]
+
+# ---------------------------------------------------------------------------
+# 已下线端点（@deprecated —— 仅契约留档，禁止据此新增实现）
+#   候选生成链路随 spec `sync-cxd-dreamtalk` 下线：新的梦境交互全部通过
+#   `public/interface_stub/dreamtalk_service.pyi`（双 LLM 梦境门面）承载。
+#   运行时仍按旧契约工作的只有 `GET /api/dream/status` 与 `GET|PUT /api/dream/config`
+#   （status 恒 disabled，见 server/api/routers/dream.py），它们不在下列清单内。
+# ---------------------------------------------------------------------------
+#
+# @deprecated 自 v1.0.1 起由 dreamtalk 承接，见 STUB_INDEX.md「DreamTalk 存根清单」
+#   POST /api/dream/trigger    触发一轮梦境候选生成（已被 DreamTalk 会话取代）
+# @deprecated 自 v1.0.1 起由 dreamtalk 承接，见 STUB_INDEX.md「DreamTalk 存根清单」
+#   GET  /api/dream/list       列出梦境候选（已被 DreamTalk 会话/回忆取代）
+# @deprecated 自 v1.0.1 起由 dreamtalk 承接，见 STUB_INDEX.md「DreamTalk 存根清单」
+#   POST /api/dream/confirm    确认候选并固化（已被 DreamTalk 会话确认取代）
+# @deprecated 自 v1.0.1 起由 dreamtalk 承接，见 STUB_INDEX.md「DreamTalk 存根清单」
+#   POST /api/dream/reject     否定候选（已被 DreamTalk 会话拒绝取代）
+# @deprecated 自 v1.0.1 起由 dreamtalk 承接，见 STUB_INDEX.md「DreamTalk 存根清单」
+#   POST /api/dream/purge      清除过期候选（已被 DreamTalk 生命周期取代）
 
 
 class DreamIntegrityError(ValueError):

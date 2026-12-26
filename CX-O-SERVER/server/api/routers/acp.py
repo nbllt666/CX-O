@@ -467,6 +467,9 @@ async def get_acp_stats():
         stats = await acp_mgr.get_statistics()
 
         return {"status": "success", "statistics": stats}
+    except HTTPException:
+        # 依赖未装配（get_acp_manager 抛 503）必须原样透传，不得吞成 500
+        raise
     except Exception as e:
         logger.error(f"获取ACP统计失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="内部服务器错误")

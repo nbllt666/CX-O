@@ -92,6 +92,9 @@ async def get_system_stats():
         memory_mgr = get_memory_manager()
         data = await run_io(_collect_system_stats, memory_mgr)
         return {"status": "success", "data": data}
+    except HTTPException:
+        # 依赖未装配（get_memory_manager 抛 503）必须原样透传，不得吞成 500
+        raise
     except Exception as e:
         logger.error(f"获取系统统计数据失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))

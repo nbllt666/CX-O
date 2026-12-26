@@ -6,7 +6,14 @@
   - c:/CX-O/CX-O-SERVER/server/protocol/actions.py（18 个 Action 类，共 ~60 个 action 常量）
 
 完成 Skill: s0601（A6+A7+A8）
-版本: 1.0.0
+版本: 1.1.0
+
+@changelog v1.1.0（MINOR，Task 7A 以代码为真修订）：悬空类 `ExternalEventsActions`
+    （全仓 0 命中，对账表 A-6）改为镜像实现真实类 `EventsActions`
+    （server/protocol/actions.py:135，`events.subscribe` / `events.unsubscribe`）；
+    删除实现中不存在的 `EXTERNAL_EVENT` 常量，改注 `external_event` 帧的真实发出方
+    （`core/websocket/manager.py::broadcast_external_event`，帧形 `{event, data}`）。
+    `ExternalEventsActions` 保留为 deprecated 别名。
 """
 
 from typing import Any, Optional
@@ -211,11 +218,20 @@ class EventsActions:
     UNSUBSCRIBE: str = "events.unsubscribe"
 
 
-class ExternalEventsActions:
-    """ExternalEvents 相关 actions。"""
-    EXTERNAL_EVENT: str = "external_event"
+class EventsActions:
+    """Events 相关 actions（实现真实宿主: server/protocol/actions.py:135 `EventsActions`）。
+
+    注（Task 7A，以代码为真）：历史存根中的 `ExternalEventsActions` 类在全仓 0 命中
+    （对账表 A-6）；`external_event` 不是 action 常量，而是
+    `server/core/websocket/manager.py::broadcast_external_event` 直接下发的广播帧
+    `{"event": "external_event", "data": {source, type, title, body}}`（无 `action` 字段）。
+    """
     SUBSCRIBE: str = "events.subscribe"
     UNSUBSCRIBE: str = "events.unsubscribe"
+
+
+# deprecated 别名（对账表 A-6）：全仓无 `ExternalEventsActions` 类，保留引用兼容。
+ExternalEventsActions = EventsActions
 
 
 # ---------------------------------------------------------------------------

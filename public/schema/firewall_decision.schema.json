@@ -1,0 +1,234 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cxo.local/schema/firewall_decision.schema.json",
+  "title": "DanmakuFirewallContract",
+  "description": "弹幕防火墙判定与广播帧数据契约（@version 1.1.0）。源真理：server/services/firewall_v3.py::ModerationDecision（level/reason/score/injected/source）与 server/services/live_client.py::_handle_danmaku/_broadcast_removed/_broadcast_bite/_broadcast_firewall_stats 的四类 /ws/live 广播帧。所有帧均为 {type, data} 双键信封，data 由本文件 definitions 约束。",
+  "version": "1.1.0",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/definitions/danmakuFrame" },
+    { "$ref": "#/definitions/danmakuRemovedFrame" },
+    { "$ref": "#/definitions/danmakuBiteFrame" },
+    { "$ref": "#/definitions/firewallStatsFrame" }
+  ],
+  "definitions": {
+    "moderationDecision": {
+      "title": "ModerationDecision",
+      "description": "单条弹幕的审核判定（不含模型原文，满足审核调用隔离要求）。源真理 server/services/firewall_v3.py::ModerationDecision。",
+      "type": "object",
+      "required": ["level", "reason", "score", "injected", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["allow", "suspect", "malicious", "unknown"],
+          "description": "判定层级。allow=放行 / suspect=可疑 / malicious=恶意 / unknown=当前不可判定（结构非法或字段矛盾，不得静默当作 allow）。"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "判定原因。枚举示例：clean / toxic / prompt_injection / instruction_override / system_prompt_leak / jailbreak / canary_leak / llm_timeout / llm_error / queue_full / inconclusive / rule_disabled。非闭集，允许实现追加新原因串。"
+        },
+        "score": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "风险分 0-100（0=无风险，100=直接拦截）。模型给出越界值时由 _clamp_score 钳制到区间内。"
+        },
+        "injected": {
+          "type": "boolean",
+          "description": "是否判定为提示词注入（金丝雀哨兵泄露 / 模型自述被注入 / 结构化恶意且原因命中注入白名单）。true 与 level=malicious 等效触发撤回+反击+拉黑。"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["rule", "llm", "canary", "degraded"],
+          "description": "判定来源。rule=审核关闭时的规则放行 / llm=模型结构化判定 / canary=金丝雀判据命中（含 fail-closed） / degraded=超时或异常降级。"
+        }
+      }
+    },
+    "danmakuUser": {
+      "title": "DanmakuUser",
+      "description": "弹幕发送者信息。字段来自平台原始帧的 user 对象，实现原样透传（不裁剪），故除 uid/username 外允许平台附加键。",
+      "type": "object",
+      "required": ["uid", "username"],
+      "additionalProperties": true,
+      "properties": {
+        "uid": { "type": "string", "description": "发送者唯一标识（平台侧 ID）。" },
+        "username": { "type": "string", "description": "发送者昵称。" }
+      }
+    },
+    "danmakuMarker": {
+      "title": "DanmakuMarker",
+      "description": "弹幕内容解析出的标记（情感/动作/特效）。源真理 server/services/marker_adapter.py::_extract_markers + server/services/frontend_marker.py::_decorate_marker。",
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "type": "string", "description": "标记类型：emotion / effect / action 等。" },
+        "name": { "type": "string", "description": "标记名（情感名或特效名）。" },
+        "position": { "type": "integer", "minimum": 0, "description": "动作标记在原文中的字符偏移（仅 action 标记携带）。" },
+        "frontend_emotion": { "type": "object", "additionalProperties": true, "description": "前端展示用情感数据（仅 emotion 标记，由 format_for_frontend 追加）。" },
+        "frontend_effect": { "type": "object", "additionalProperties": true, "description": "前端展示用特效数据（仅 effect 标记，由 format_for_frontend 追加）。" }
+      }
+    },
+    "danmakuPayload": {
+      "title": "DanmakuPayload",
+      "description": "danmaku 帧的 data 段。规则快筛放行后立即广播（收帧热路径不等待模型），msg_id 供后续 danmaku_removed 撤回引用，risk 为规则层风险分（模型复核结果另行下发）。",
+      "type": "object",
+      "required": ["type", "user", "content", "timestamp", "markers", "msg_id", "risk"],
+      "additionalProperties": true,
+      "properties": {
+        "type": { "type": "string", "const": "danmaku", "description": "固定常量 danmaku（来自 marker_adapter.process_danmaku 的 type 字段）。" },
+        "user": { "$ref": "#/definitions/danmakuUser" },
+        "content": { "type": "string", "description": "弹幕原文（不做归一化改写，供展示与入库）。" },
+        "timestamp": { "type": "integer", "minimum": 0, "description": "平台帧时间戳（毫秒或秒，随平台原始值透传；缺省为 0）。" },
+        "markers": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/danmakuMarker" },
+          "description": "内容标记列表（无标记时为空数组）。"
+        },
+        "msg_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "服务端生成的消息标识（uuid4 十六进制前 16 位），同一消息的撤回帧必须引用同一值。"
+        },
+        "risk": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "规则层风险分 0-100（FilterResult.risk；规则直接拦截为 100，放行为 0）。"
+        }
+      }
+    },
+    "danmakuFrame": {
+      "title": "DanmakuFrame",
+      "description": "/ws/live 频道广播帧：{type:\"danmaku\", data:<danmakuPayload>}。",
+      "type": "object",
+      "required": ["type", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "const": "danmaku" },
+        "data": { "$ref": "#/definitions/danmakuPayload" }
+      }
+    },
+    "danmakuRemovedPayload": {
+      "title": "DanmakuRemovedPayload",
+      "description": "danmaku_removed 帧的 data 段：按 msg_id 撤回已广播弹幕（模型复核判定恶意或注入时下发）。",
+      "type": "object",
+      "required": ["msg_id", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "msg_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "被撤回弹幕的 msg_id（与 danmaku 帧同值）。前端按此键移除条目，未知 msg_id 必须安全忽略。"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "撤回原因（审核判定 reason，如 prompt_injection / toxic / canary_leak）。"
+        }
+      }
+    },
+    "danmakuRemovedFrame": {
+      "title": "DanmakuRemovedFrame",
+      "description": "/ws/live 频道广播帧：{type:\"danmaku_removed\", data:<danmakuRemovedPayload>}。",
+      "type": "object",
+      "required": ["type", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "const": "danmaku_removed" },
+        "data": { "$ref": "#/definitions/danmakuRemovedPayload" }
+      }
+    },
+    "danmakuBitePayload": {
+      "title": "DanmakuBitePayload",
+      "description": "danmaku_bite 帧的 data 段：蜜獾反击气泡文案（≤30 字，模型生成失败时用静态兜底文案轮询）。",
+      "type": "object",
+      "required": ["text", "target_user", "ts"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 30, "description": "回怼文案（单行，≤30 字，已由 _sanitize_bite 清洗）。" },
+        "target_user": { "type": "string", "description": "被回怼的用户昵称（取自弹幕 user.username）。" },
+        "ts": { "type": "integer", "minimum": 0, "description": "服务端毫秒时间戳（int(time.time()*1000)）。" }
+      }
+    },
+    "danmakuBiteFrame": {
+      "title": "DanmakuBiteFrame",
+      "description": "/ws/live 频道广播帧：{type:\"danmaku_bite\", data:<danmakuBitePayload>}。",
+      "type": "object",
+      "required": ["type", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "const": "danmaku_bite" },
+        "data": { "$ref": "#/definitions/danmakuBitePayload" }
+      }
+    },
+    "firewallStatsPayload": {
+      "title": "FirewallStatsPayload",
+      "description": "firewall_stats 帧的 data 段：防火墙统计快照（供管理面与前端角标增量刷新），字段与 FirewallService.get_stats() 逐键一致。",
+      "type": "object",
+      "required": ["stats"],
+      "additionalProperties": false,
+      "properties": {
+        "stats": {
+          "type": "object",
+          "required": [
+            "enabled",
+            "patterns_count",
+            "blocked_users_count",
+            "recent_messages_tracked",
+            "allowed",
+            "blocked",
+            "blocked_by_reason",
+            "blocked_by_source",
+            "suspect",
+            "llm_timeout",
+            "injection_detected",
+            "patterns_rejected",
+            "persist_skipped",
+            "blocklist_size"
+          ],
+          "additionalProperties": false,
+          "description": "统计快照（源真理 server/services/firewall.py::get_stats）。",
+          "properties": {
+            "enabled": { "type": "boolean", "description": "防火墙总开关。" },
+            "patterns_count": { "type": "integer", "minimum": 0, "description": "已成功编译的关键词规则数。" },
+            "blocked_users_count": { "type": "integer", "minimum": 0, "description": "配置内静态黑名单用户数。" },
+            "recent_messages_tracked": { "type": "integer", "minimum": 0, "description": "去重窗口内被跟踪的最近消息数。" },
+            "allowed": { "type": "integer", "minimum": 0, "description": "累计放行条数。" },
+            "blocked": { "type": "integer", "minimum": 0, "description": "累计拦截条数。" },
+            "blocked_by_reason": {
+              "type": "object",
+              "additionalProperties": { "type": "integer", "minimum": 0 },
+              "description": "按原因分桶的拦截计数（键集合如 length/user/rate_limit/duplicate/pattern，随命中动态生成）。"
+            },
+            "blocked_by_source": {
+              "type": "object",
+              "additionalProperties": { "type": "integer", "minimum": 0 },
+              "description": "按来源分桶的拦截计数（键集合如 live/meeting/gate）。"
+            },
+            "suspect": { "type": "integer", "minimum": 0, "description": "可疑但放行的累计条数。" },
+            "llm_timeout": { "type": "integer", "minimum": 0, "description": "模型复核超时/异常降级累计次数。" },
+            "llm_degraded": { "type": "boolean", "description": "当前是否处于「审核降级」态：近 60s 内发生过模型复核超时即为 true（无记录为 false）。前端「审核降级」状态的唯一后端数据源；GET /api/firewall/stats 顶层另有同值 degraded 键。" },
+            "injection_detected": { "type": "integer", "minimum": 0, "description": "注入标记命中累计次数（仅统计，不改变拦截判定）。" },
+            "patterns_rejected": { "type": "integer", "minimum": 0, "description": "因超长/嵌套量词/语法非法被拒绝的规则数。" },
+            "persist_skipped": { "type": "integer", "minimum": 0, "description": "落库钩子缺失或失败导致的仅内存留痕次数。" },
+            "blocklist_size": { "type": "integer", "minimum": 0, "description": "当前有效运营封禁条目数（已过期项不计入）。" }
+          }
+        }
+      }
+    },
+    "firewallStatsFrame": {
+      "title": "FirewallStatsFrame",
+      "description": "/ws/live 频道广播帧：{type:\"firewall_stats\", data:<firewallStatsPayload>}。",
+      "type": "object",
+      "required": ["type", "data"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "const": "firewall_stats" },
+        "data": { "$ref": "#/definitions/firewallStatsPayload" }
+      }
+    }
+  }
+}

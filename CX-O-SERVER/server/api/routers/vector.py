@@ -89,6 +89,9 @@ async def get_vector_status():
                 stats["error"] = str(e)
 
         return {"status": "success", "vector_status": stats}
+    except HTTPException:
+        # 依赖未装配（get_memory_manager 抛 503）必须原样透传，不得吞成 500
+        raise
     except Exception as e:
         logger.error(f"获取向量数据库状态失败: {e}")
         raise HTTPException(status_code=500, detail=f"获取向量数据库状态失败: {str(e)}")
@@ -381,6 +384,9 @@ async def get_vector_stats():
         )
 
         return {"status": "success", "stats": stats}
+    except HTTPException:
+        # 依赖未装配（get_memory_manager 抛 503）必须原样透传，不得吞成 500
+        raise
     except Exception as e:
         logger.error(f"获取向量统计失败: {e}")
         raise HTTPException(status_code=500, detail=f"获取向量统计失败: {str(e)}")

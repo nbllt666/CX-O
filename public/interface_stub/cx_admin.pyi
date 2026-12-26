@@ -2,6 +2,10 @@
 
 契约版本: 1.1.0（MINOR，enhance-admin-telemetry：登记 GET /admin/telemetry 遥测聚合、GET /admin/config-whitelist 白名单边界回显、PUT /admin/logging/level 日志热调三端点；config.update 白名单扩展 limits.context.*/limits.memory.*/logging.level/system.debug/executor 3 字段/autonomy·dream 标量节；AdminAuth 安全计数器；见 spec.md）
 
+@version 1.2.0（MINOR，Task 7A 以代码为真修订：`AdminToken` → `AdminTokenConfig`
+    对齐 server/config.py:848 真实类名与字段集（token / level="readonly"），删除实现中
+    不存在的 `name` 字段；`AdminToken` 保留为 deprecated 别名。对账表 A-7 / C-7）
+
 所有异常契约：调用方必须处理约定的异常。
 错误码枚举（统一字符串）：ADMIN_DISABLED / ADMIN_AUTH_FAILED / ADMIN_FORBIDDEN /
 ADMIN_REPLAYED / ADMIN_RATE_LIMITED / ADMIN_UNKNOWN_ACTION / ADMIN_SERVICE_ERROR。
@@ -35,10 +39,17 @@ class AdminUnknownActionError(AdminError):
     """未知 action/target。error_code = ADMIN_UNKNOWN_ACTION"""
 
 # ---- AdminAuth ----
-class AdminToken:
+class AdminTokenConfig:
+    """管理面令牌配置（实现真实宿主: server/config.py:848 `AdminTokenConfig`）。
+
+    注（Task 7A，以代码为真）：字段只有 `token` 与 `level`；历史存根多出的 `name`
+    在实现中不存在，已删除（对账表 A-7 / C-7）。
+    """
     token: str
-    level: str  # readonly / operator / superadmin
-    name: str
+    level: str = "readonly"  # readonly / operator / superadmin
+
+# deprecated 别名（对账表 C-7）：实现侧类名为 AdminTokenConfig，保留旧名引用兼容。
+AdminToken = AdminTokenConfig
 
 class AdminAuth:
     """多级 token 认证 + request_id 防重放（TTL 缓存）+ 限流。"""

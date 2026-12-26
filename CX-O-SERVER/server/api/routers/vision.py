@@ -42,7 +42,7 @@ import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 import time as _time
 from collections import deque
@@ -221,7 +221,74 @@ def _map_clip_exception(exc: Exception) -> None:
     raise HTTPException(status_code=500, detail=f"内部错误: {exc or exc.__class__.__name__}")
 
 
-@router.post("/vision/clip", response_model=APIResponse)
+# --------------------------------------------------------------------------- #
+# 响应/事件模型（契约宿主：public/interface_stub/vision.pyi）
+# --------------------------------------------------------------------------- #
+class VisionEventMeta(BaseModel):
+    """视觉事件元信息（对齐 vision.pyi::VisionEventMeta）。
+
+    契约宿主：当前路由以 multipart Form 接收 `event_type`/`ts`/`source`，事件类型
+    是自由字符串（前端 VisionEventDetector 可扩展），故不以本模型做入参校验；
+    该模型供异步 consumer（``vision_clip_queue``）消费队列条目时对齐口径。
+    """
+
+    event_type: str = Field(description="触发事件类型（前端事件探测器产出）")
+    ts: Union[int, float] = Field(description="事件时间戳")
+    source: Literal["camera", "screen"] = Field(description="事件来源")
+
+
+class VideoClip(BaseModel):
+    """视频片段元信息（对齐 vision.pyi::VideoClip）。"""
+
+    source: Literal["camera", "screen"] = Field(description="片段来源")
+    start_ts: float = Field(description="片段起始时间戳")
+    end_ts: float = Field(description="片段结束时间戳")
+    pre_roll_sec: float = Field(description="事件前预滚动缓冲秒数")
+    post_roll_sec: float = Field(description="事件后滚动缓冲秒数")
+    keyframe_paths: Optional[List[str]] = Field(
+        default=None, description="关键帧/OCR 提取的帧文件路径列表"
+    )
+
+
+class VisionClipResponse(BaseModel):
+    """POST /vision/clip 响应 data 段（经 APIResponse 信封包裹）。
+
+    字段取自真实返回（``upload_vision_clip``）：
+    - ``vision_enhanced.enabled=false`` 只返回 ``accepted=False``；
+    - 已入队返回 ``accepted/clip_id/pending/dropped``。
+
+    ``narrative`` / ``ok`` 为 vision.pyi 中的异步消费口径字段，基座端点在
+    ``response_model`` 中不声明（不产出、不伪造）。
+    """
+
+    accepted: bool = Field(description="是否接受该片段（enabled=false 时为 False）")
+    clip_id: Optional[str] = Field(default=None, description="生成的片段 ID")
+    pending: Optional[int] = Field(default=None, description="队列中待处理条目数")
+    dropped: Optional[int] = Field(default=None, description="队列累计丢弃条目数")
+
+
+class FilterFrameResponse(BaseModel):
+    """POST /vision/frame 响应体（对齐 vision.pyi::FilterFrameResponse）。
+
+    ``frame_filter_enabled=false`` 时仅返回 ``action="forward"`` +
+    ``filter_active=false`` + ``degraded=false``（路由按 ``exclude_unset`` 序列化，
+    其余字段不出现）。
+    """
+
+    action: Literal["forward", "summarize", "discard"] = Field(description="三态判定")
+    summary: Optional[str] = Field(default=None, description="帧内容摘要")
+    reason: Optional[str] = Field(default=None, description="判定理由")
+    importance: Optional[Literal["low", "medium", "high"]] = Field(
+        default=None, description="帧重要程度"
+    )
+    degraded: Optional[bool] = Field(default=None, description="是否降级产出")
+    face_labels: Optional[List[str]] = Field(
+        default=None, description="camera 源命中的人脸档案名列表"
+    )
+    filter_active: bool = Field(description="帧过滤器是否实际生效")
+
+
+@router.post("/vision/clip", response_model=APIResponse[VisionClipResponse])
 async def upload_vision_clip(
     clip: UploadFile = File(...),
     event_type: str = Form(...),
@@ -423,7 +490,11 @@ async def _match_face_labels(image_b64: str) -> list:
     return labels
 
 
-@router.post("/vision/frame")
+@router.post(
+    "/vision/frame",
+    response_model=FilterFrameResponse,
+    response_model_exclude_unset=True,
+)
 async def filter_vision_frame(payload: FilterFrameRequest):
     """接收单帧画面并返回三态筛选判定（forward/summarize/discard）。
 

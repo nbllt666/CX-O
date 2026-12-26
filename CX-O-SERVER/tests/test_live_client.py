@@ -46,7 +46,7 @@ class FakeFirewall:
         self.reason = "" if allowed else "filtered"
         self.configs = []
 
-    def filter_message(self, content, user_id, username):
+    def filter_message(self, content, user_id, username, **kwargs):
         return self
 
     def set_config(self, cfg):

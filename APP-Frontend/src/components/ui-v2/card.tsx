@@ -26,7 +26,7 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(function Card(
         'glass-panel overflow-hidden',
         'text-[var(--text-primary)]',
         selected && 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]',
-        hoverable && 'transition-all hover:-translate-y-0.5 hover:shadow-lg',
+        hoverable && 'transition duration-normal hover:-translate-y-0.5 hover:shadow-lg',
         className,
       )}
       {...props}

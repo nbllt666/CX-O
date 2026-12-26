@@ -1,22 +1,3635 @@
 {
-  "@version": "1.0.1 (2026-08-30 _sourceOfTruth 指针改指实现 server/config.py UnifiedConfig 并加注源并入说明，第十五轮 G4 PATCH；1.0.0 种子)",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://cx-o/public/config_template/default_yaml.schema.json",
+  "@version": "2.0.0",
   "title": "DefaultYamlConfig",
-  "description": "默认 YAML 配置契约（种子阶段，待 s0201 补全）",
+  "description": "默认 YAML 配置契约（顶层节视图；源已并入 UnifiedConfig，逐节字段取自 model_json_schema）",
   "_sourceOfTruth": {
     "primary": "c:/CX-O/CX-O-SERVER/server/config.py",
     "secondary": [],
     "note": "源已并入 CX-O-SERVER/server/config.py UnifiedConfig（约 :1053），本契约待 s0201 重建。原 c:/CX-O/config/default.yaml 与 c:/CX-O/config/validation.py 均已不存在"
   },
-  "_seedStage": true,
-  "_completionSkill": "s0201",
+  "_seedStage": false,
+  "_generatedFrom": "server/config.py::UnifiedConfig",
+  "_generatedAt": "2026-12-26",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "system": {
+      "$ref": "#/$defs/SystemConfig"
+    },
+    "gateway": {
+      "$ref": "#/$defs/GatewayConfig"
+    },
+    "executor": {
+      "$ref": "#/$defs/ExecutorConfig"
+    },
+    "services": {
+      "$ref": "#/$defs/ServicesConfig"
+    },
+    "logging": {
+      "$ref": "#/$defs/LoggingConfig"
+    },
+    "llm": {
+      "$ref": "#/$defs/LLMConfig"
+    },
+    "models": {
+      "$ref": "#/$defs/ModelsConfig"
+    },
+    "memory": {
+      "$ref": "#/$defs/MemoryConfig"
+    },
+    "database": {
+      "$ref": "#/$defs/DatabaseConfig"
+    },
+    "acp": {
+      "$ref": "#/$defs/ACPConfig"
+    },
+    "cors": {
+      "$ref": "#/$defs/CORSConfig"
+    },
+    "vector": {
+      "$ref": "#/$defs/VectorConfig"
+    },
+    "asr": {
+      "$ref": "#/$defs/ASRConfig"
+    },
+    "tts": {
+      "$ref": "#/$defs/TTSConfig"
+    },
+    "graph": {
+      "$ref": "#/$defs/GraphConfigSection"
+    },
+    "cxfc": {
+      "$ref": "#/$defs/CXFCConfig"
+    },
+    "mcp_servers": {
+      "items": {
+        "$ref": "#/$defs/MCPServerConfig"
+      },
+      "title": "Mcp Servers",
+      "type": "array"
+    },
+    "qwen3_tts": {
+      "$ref": "#/$defs/Qwen3TTSConfig"
+    },
+    "limits": {
+      "$ref": "#/$defs/LimitsConfig"
+    },
+    "distillation": {
+      "$ref": "#/$defs/DistillationConfig"
+    },
+    "multimodal_pipeline": {
+      "$ref": "#/$defs/MultimodalPipelineConfig"
+    },
+    "radix": {
+      "$ref": "#/$defs/RadixConfig"
+    },
+    "decision_core": {
+      "$ref": "#/$defs/DecisionCoreConfig"
+    },
+    "evolution": {
+      "$ref": "#/$defs/CXOTunerConfig"
+    },
+    "vision_enhanced": {
+      "$ref": "#/$defs/VisionEnhancedConfig"
+    },
+    "face_match": {
+      "$ref": "#/$defs/FaceMatchConfig"
+    },
+    "admin": {
+      "$ref": "#/$defs/AdminConfig"
+    },
+    "cluster": {
+      "$ref": "#/$defs/ClusterConfig"
+    },
+    "meeting": {
+      "$ref": "#/$defs/MeetingConfig"
+    },
+    "autonomy": {
+      "$ref": "#/$defs/AutonomySection"
+    },
+    "dream": {
+      "$ref": "#/$defs/DreamSection"
+    },
+    "knowledge": {
+      "$ref": "#/$defs/KnowledgeConfig"
+    },
+    "dreamtalk": {
+      "$ref": "#/$defs/DreamTalkSection"
+    },
+    "voice_assistant": {
+      "$ref": "#/$defs/VoiceAssistantSection"
+    },
+    "firewall_v3": {
+      "$ref": "#/$defs/FirewallV3Config"
+    }
+  },
   "required": [],
-  "_todo": [
-    "s0201: 从 config/default.yaml 提取 21 顶层键完整 Schema",
-    "s0201: 从 config/validation.py 提取 REQUIRED_FIELDS + VALID_VALUES 转 Schema enum",
-    "s0201: 补全字段类型、取值范围、必填性、默认值"
-  ]
+  "$defs": {
+    "ACPConfig": {
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "agent_id": {
+          "default": "cxo-agent-001",
+          "title": "Agent Id",
+          "type": "string"
+        },
+        "agent_name": {
+          "default": "CX-O Agent",
+          "title": "Agent Name",
+          "type": "string"
+        },
+        "auth_token": {
+          "default": "",
+          "title": "Auth Token",
+          "type": "string"
+        },
+        "discovery": {
+          "$ref": "#/$defs/ACPDiscoveryConfig"
+        },
+        "connection": {
+          "$ref": "#/$defs/ACPConnectionConfig"
+        },
+        "group": {
+          "$ref": "#/$defs/ACPGroupConfig"
+        }
+      },
+      "title": "ACPConfig",
+      "type": "object"
+    },
+    "ACPConnectionConfig": {
+      "properties": {
+        "port": {
+          "default": 10000,
+          "title": "Port",
+          "type": "integer"
+        },
+        "heartbeat_interval": {
+          "default": 10,
+          "title": "Heartbeat Interval",
+          "type": "integer"
+        },
+        "timeout": {
+          "default": 30,
+          "title": "Timeout",
+          "type": "integer"
+        }
+      },
+      "title": "ACPConnectionConfig",
+      "type": "object"
+    },
+    "ACPDiscoveryConfig": {
+      "description": "ACP 发现配置节：LAN 发现开关、发现/广播端口与广播间隔。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "discovery_port": {
+          "default": 9999,
+          "title": "Discovery Port",
+          "type": "integer"
+        },
+        "broadcast_port": {
+          "default": 9998,
+          "title": "Broadcast Port",
+          "type": "integer"
+        },
+        "broadcast_address": {
+          "default": "255.255.255.255",
+          "title": "Broadcast Address",
+          "type": "string"
+        },
+        "interval": {
+          "default": 30,
+          "title": "Interval",
+          "type": "integer"
+        }
+      },
+      "title": "ACPDiscoveryConfig",
+      "type": "object"
+    },
+    "ACPGroupConfig": {
+      "description": "ACP 群组配置节：群组端口、最大成员数与每 agent 群组上限。",
+      "properties": {
+        "port": {
+          "default": 10001,
+          "title": "Port",
+          "type": "integer"
+        },
+        "max_members": {
+          "default": 50,
+          "title": "Max Members",
+          "type": "integer"
+        },
+        "max_groups": {
+          "default": 10,
+          "title": "Max Groups",
+          "type": "integer"
+        }
+      },
+      "title": "ACPGroupConfig",
+      "type": "object"
+    },
+    "ASRConfig": {
+      "properties": {
+        "mode": {
+          "default": "remote",
+          "title": "Mode",
+          "type": "string"
+        },
+        "model_dir": {
+          "default": "SenseVoiceSmall",
+          "title": "Model Dir",
+          "type": "string"
+        },
+        "device": {
+          "default": "cuda",
+          "title": "Device",
+          "type": "string"
+        },
+        "remote_url": {
+          "default": "http://127.0.0.1:8005",
+          "title": "Remote Url",
+          "type": "string"
+        },
+        "ws_url": {
+          "default": "ws://127.0.0.1:8005/ws/asr/stream",
+          "title": "Ws Url",
+          "type": "string"
+        },
+        "language": {
+          "default": "auto",
+          "title": "Language",
+          "type": "string"
+        },
+        "voiceprint_enabled": {
+          "default": true,
+          "title": "Voiceprint Enabled",
+          "type": "boolean"
+        },
+        "spk_sim_threshold": {
+          "default": 0.65,
+          "title": "Spk Sim Threshold",
+          "type": "number"
+        },
+        "spk_model": {
+          "default": "iic/speech_campplus_sv_zh-cn_16k-common",
+          "title": "Spk Model",
+          "type": "string"
+        }
+      },
+      "title": "ASRConfig",
+      "type": "object"
+    },
+    "AdminConfig": {
+      "description": "管理面（CX-A）配置节：总开关与监听地址、TLS、分级 token、防重放与限流、主动注册。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "bind": {
+          "default": "127.0.0.1",
+          "title": "Bind",
+          "type": "string"
+        },
+        "tls_enabled": {
+          "default": false,
+          "title": "Tls Enabled",
+          "type": "boolean"
+        },
+        "tokens": {
+          "items": {
+            "$ref": "#/$defs/AdminTokenConfig"
+          },
+          "title": "Tokens",
+          "type": "array"
+        },
+        "request_id_ttl_sec": {
+          "default": 300,
+          "title": "Request Id Ttl Sec",
+          "type": "integer"
+        },
+        "rate_limit_per_sec": {
+          "default": 20,
+          "title": "Rate Limit Per Sec",
+          "type": "number"
+        },
+        "cx_a_endpoint": {
+          "default": "",
+          "title": "Cx A Endpoint",
+          "type": "string"
+        },
+        "register_heartbeat_sec": {
+          "default": 15,
+          "title": "Register Heartbeat Sec",
+          "type": "integer"
+        }
+      },
+      "title": "AdminConfig",
+      "type": "object"
+    },
+    "AdminTokenConfig": {
+      "description": "管理面令牌配置：token 与权限分级（readonly / operator / superadmin）。",
+      "properties": {
+        "token": {
+          "title": "Token",
+          "type": "string"
+        },
+        "level": {
+          "default": "readonly",
+          "title": "Level",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "title": "AdminTokenConfig",
+      "type": "object"
+    },
+    "AutonomyMotivationV2AffectSection": {
+      "additionalProperties": false,
+      "description": "自主系统动机 v2 affect 开关（对齐 autonomy_config.json motivation_v2.affect）。",
+      "properties": {
+        "event_emit_enabled": {
+          "default": false,
+          "title": "Event Emit Enabled",
+          "type": "boolean"
+        },
+        "appraisal_enabled": {
+          "default": false,
+          "title": "Appraisal Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "AutonomyMotivationV2AffectSection",
+      "type": "object"
+    },
+    "AutonomyMotivationV2Section": {
+      "additionalProperties": false,
+      "description": "自主系统动机 v2 子节（对齐 autonomy_config.json motivation_v2）。\n\n默认值与 server/autonomy/config.py AutonomyMotivationV2Config 逐字段一致\n（镜像测试 test_sections_mirror_engine_config_fields 守护）。",
+      "properties": {
+        "mode": {
+          "default": "shadow",
+          "enum": [
+            "off",
+            "observe",
+            "shadow",
+            "enabled"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "prompt_context_enabled": {
+          "default": false,
+          "title": "Prompt Context Enabled",
+          "type": "boolean"
+        },
+        "tts_enabled": {
+          "default": false,
+          "title": "Tts Enabled",
+          "type": "boolean"
+        },
+        "steer_enabled": {
+          "default": false,
+          "title": "Steer Enabled",
+          "type": "boolean"
+        },
+        "visual_influence_enabled": {
+          "default": false,
+          "title": "Visual Influence Enabled",
+          "type": "boolean"
+        },
+        "cx_agent_mapping": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Cx Agent Mapping",
+          "type": "object"
+        },
+        "cx_s_base_url": {
+          "default": "http://127.0.0.1:8082",
+          "title": "Cx S Base Url",
+          "type": "string"
+        },
+        "event_retention_days": {
+          "default": 30,
+          "maximum": 3650,
+          "minimum": 1,
+          "title": "Event Retention Days",
+          "type": "integer"
+        },
+        "deletion_slo_target_s": {
+          "default": 60,
+          "maximum": 60,
+          "minimum": 60,
+          "title": "Deletion Slo Target S",
+          "type": "integer"
+        },
+        "needs_overrides": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Needs Overrides",
+          "type": "object"
+        },
+        "affect": {
+          "$ref": "#/$defs/AutonomyMotivationV2AffectSection"
+        }
+      },
+      "title": "AutonomyMotivationV2Section",
+      "type": "object"
+    },
+    "AutonomyPermissionsSection": {
+      "additionalProperties": false,
+      "description": "自主系统权限子节（对齐 autonomy_config.json permissions）。",
+      "properties": {
+        "allowed_actions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Actions",
+          "type": "array"
+        },
+        "blocked_actions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Blocked Actions",
+          "type": "array"
+        }
+      },
+      "title": "AutonomyPermissionsSection",
+      "type": "object"
+    },
+    "AutonomySafetySection": {
+      "additionalProperties": false,
+      "description": "自主系统安全子节（对齐 autonomy_config.json safety）。",
+      "properties": {
+        "content_gate_enabled": {
+          "default": true,
+          "title": "Content Gate Enabled",
+          "type": "boolean"
+        },
+        "persona_check_enabled": {
+          "default": true,
+          "title": "Persona Check Enabled",
+          "type": "boolean"
+        },
+        "post_rate_per_hour": {
+          "default": 5,
+          "title": "Post Rate Per Hour",
+          "type": "integer"
+        },
+        "user_online_sleep": {
+          "default": true,
+          "title": "User Online Sleep",
+          "type": "boolean"
+        },
+        "leave_mode_authorize": {
+          "default": true,
+          "title": "Leave Mode Authorize",
+          "type": "boolean"
+        }
+      },
+      "title": "AutonomySafetySection",
+      "type": "object"
+    },
+    "AutonomyScheduleSection": {
+      "additionalProperties": false,
+      "description": "自主系统日程子节（对齐 autonomy_config.json schedule，HH:MM 校验）。",
+      "properties": {
+        "wake_time": {
+          "default": "08:00",
+          "title": "Wake Time",
+          "type": "string"
+        },
+        "sleep_time": {
+          "default": "02:00",
+          "title": "Sleep Time",
+          "type": "string"
+        },
+        "golden_start": {
+          "default": "19:00",
+          "title": "Golden Start",
+          "type": "string"
+        },
+        "golden_end": {
+          "default": "23:00",
+          "title": "Golden End",
+          "type": "string"
+        },
+        "diary_time": {
+          "default": "02:00",
+          "title": "Diary Time",
+          "type": "string"
+        },
+        "quiet_windows": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Quiet Windows",
+          "type": "array"
+        }
+      },
+      "title": "AutonomyScheduleSection",
+      "type": "object"
+    },
+    "AutonomySearchSection": {
+      "additionalProperties": false,
+      "description": "自主系统搜索子节（对齐 autonomy_config.json search）。",
+      "properties": {
+        "mcp_server_name": {
+          "default": "free-search-mcp",
+          "title": "Mcp Server Name",
+          "type": "string"
+        },
+        "fallback_rss": {
+          "default": true,
+          "title": "Fallback Rss",
+          "type": "boolean"
+        }
+      },
+      "title": "AutonomySearchSection",
+      "type": "object"
+    },
+    "AutonomySection": {
+      "additionalProperties": false,
+      "description": "CX-O-Autonomy 自主系统配置节（autonomy，迁移自 autonomy_config.json）。\n\n默认值与 server/autonomy/config.py AutonomyConfig 完全一致（enabled=False\n零侵入）；迁移时旧档缺失字段由 Pydantic 默认补齐。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "auto_start": {
+          "default": false,
+          "title": "Auto Start",
+          "type": "boolean"
+        },
+        "agent_id": {
+          "default": "default",
+          "title": "Agent Id",
+          "type": "string"
+        },
+        "loop_interval_minutes": {
+          "default": 15,
+          "title": "Loop Interval Minutes",
+          "type": "integer"
+        },
+        "rss_sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Rss Sources",
+          "type": "array"
+        },
+        "search": {
+          "$ref": "#/$defs/AutonomySearchSection"
+        },
+        "schedule": {
+          "$ref": "#/$defs/AutonomyScheduleSection"
+        },
+        "platforms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Platforms",
+          "type": "array"
+        },
+        "permissions": {
+          "$ref": "#/$defs/AutonomyPermissionsSection"
+        },
+        "safety": {
+          "$ref": "#/$defs/AutonomySafetySection"
+        },
+        "motivation_v2": {
+          "$ref": "#/$defs/AutonomyMotivationV2Section"
+        },
+        "store_path": {
+          "default": "",
+          "title": "Store Path",
+          "type": "string"
+        }
+      },
+      "title": "AutonomySection",
+      "type": "object"
+    },
+    "BiteConfig": {
+      "description": "蜜獾反击（Bite）：开关、生成提示词、静态兜底文案与静音开关。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "prompt": {
+          "default": "",
+          "title": "Prompt",
+          "type": "string"
+        },
+        "fallback_texts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Fallback Texts",
+          "type": "array"
+        },
+        "mute": {
+          "default": true,
+          "title": "Mute",
+          "type": "boolean"
+        }
+      },
+      "title": "BiteConfig",
+      "type": "object"
+    },
+    "CORSConfig": {
+      "description": "顶层 CORS 配置节（settings.cors，main.py 中间件消费）。\n\n安全默认值：本机来源白名单（3100=Vite dev、5173=Vite 默认、\n\"null\"=Electron file:// 渲染进程的 Origin 头），且默认关闭凭据。\n本应用无 Cookie 依赖（管理面走 x-api-key 头），credentials=False 无功能损失；\n局域网部署如需放行其它来源，请通过 config.json 的 cors.origins 显式配置。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "origins": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Origins",
+          "type": "array"
+        },
+        "allow_credentials": {
+          "default": false,
+          "title": "Allow Credentials",
+          "type": "boolean"
+        }
+      },
+      "title": "CORSConfig",
+      "type": "object"
+    },
+    "CXFCConfig": {
+      "description": "CXFC 插件配置节：心跳、发现端口、启动自动连接与插件存储路径。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "heartbeat_timeout": {
+          "default": 30,
+          "title": "Heartbeat Timeout",
+          "type": "integer"
+        },
+        "heartbeat_check_interval": {
+          "default": 10,
+          "title": "Heartbeat Check Interval",
+          "type": "integer"
+        },
+        "discovery_enabled": {
+          "default": true,
+          "title": "Discovery Enabled",
+          "type": "boolean"
+        },
+        "discovery_port": {
+          "default": 9996,
+          "title": "Discovery Port",
+          "type": "integer"
+        },
+        "broadcast_port": {
+          "default": 9997,
+          "title": "Broadcast Port",
+          "type": "integer"
+        },
+        "auto_connect_on_startup": {
+          "default": true,
+          "title": "Auto Connect On Startup",
+          "type": "boolean"
+        },
+        "storage_path": {
+          "default": "data/cxfc_plugins.db",
+          "title": "Storage Path",
+          "type": "string"
+        }
+      },
+      "title": "CXFCConfig",
+      "type": "object"
+    },
+    "CXOTunerConfig": {
+      "description": "CXO-Tuner evolution 配置节：CX-O 主后端到 CXO-Tuner 自适应微调服务的集成出口。\n\n对应 public/config_template/cxo_tuner_config.schema.json 中 CX-O 侧集成字段\n（host / timeout / quality_reject_threshold / auto_push / lora_enabled）。\n缺失字段由 Pydantic default 补齐；越界字段在 _auto_fill_radix_config 中\n回退默认值（timeout 1-300、quality_reject_threshold 0-1）。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "host": {
+          "default": "http://127.0.0.1:8310",
+          "title": "Host",
+          "type": "string"
+        },
+        "timeout": {
+          "default": 10,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "quality_reject_threshold": {
+          "default": 0.3,
+          "title": "Quality Reject Threshold",
+          "type": "number"
+        },
+        "auto_push": {
+          "default": false,
+          "title": "Auto Push",
+          "type": "boolean"
+        },
+        "lora_enabled": {
+          "default": false,
+          "title": "Lora Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "CXOTunerConfig",
+      "type": "object"
+    },
+    "CanaryConfig": {
+      "description": "蜜獾金丝雀（Canary）：哨兵前缀与注入类原因白名单。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "token_prefix": {
+          "default": "CANARY",
+          "title": "Token Prefix",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "warn_on_inconclusive": {
+          "default": true,
+          "title": "Warn On Inconclusive",
+          "type": "boolean"
+        }
+      },
+      "title": "CanaryConfig",
+      "type": "object"
+    },
+    "ClusterConfig": {
+      "description": "哨兵集群配置节：节点身份、共享密钥、种子对等、心跳/快照参数与传输。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "node_name": {
+          "default": "",
+          "title": "Node Name",
+          "type": "string"
+        },
+        "cluster_secret": {
+          "default": "",
+          "title": "Cluster Secret",
+          "type": "string"
+        },
+        "peers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Peers",
+          "type": "array"
+        },
+        "role": {
+          "default": "standby",
+          "title": "Role",
+          "type": "string"
+        },
+        "peer_heartbeat_interval_sec": {
+          "default": 5,
+          "title": "Peer Heartbeat Interval Sec",
+          "type": "integer"
+        },
+        "peer_timeout_sec": {
+          "default": 15,
+          "title": "Peer Timeout Sec",
+          "type": "number"
+        },
+        "miss_threshold": {
+          "default": 3,
+          "title": "Miss Threshold",
+          "type": "integer"
+        },
+        "snapshot_interval_sec": {
+          "default": 300,
+          "title": "Snapshot Interval Sec",
+          "type": "integer"
+        },
+        "sync_units": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sync Units",
+          "type": "array"
+        },
+        "transport": {
+          "default": "https",
+          "title": "Transport",
+          "type": "string"
+        },
+        "bind": {
+          "default": "0.0.0.0",
+          "title": "Bind",
+          "type": "string"
+        },
+        "witness": {
+          "$ref": "#/$defs/ClusterWitnessConfig"
+        }
+      },
+      "title": "ClusterConfig",
+      "type": "object"
+    },
+    "ClusterWitnessConfig": {
+      "description": "见证节点（tiebreaker）配置：2 节点集群无法形成多数派时仲裁，仅仲裁不承载灵魂。",
+      "properties": {
+        "endpoint": {
+          "default": "",
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "secret": {
+          "default": "",
+          "title": "Secret",
+          "type": "string"
+        }
+      },
+      "title": "ClusterWitnessConfig",
+      "type": "object"
+    },
+    "ContextLimitsConfig": {
+      "description": "对话上下文相关的消息数量与窗口限制配置节。",
+      "properties": {
+        "max_messages": {
+          "default": 500,
+          "title": "Max Messages",
+          "type": "integer"
+        },
+        "window_size": {
+          "default": 50,
+          "title": "Window Size",
+          "type": "integer"
+        },
+        "summary_threshold": {
+          "default": 100,
+          "title": "Summary Threshold",
+          "type": "integer"
+        },
+        "max_history": {
+          "default": 500,
+          "title": "Max History",
+          "type": "integer"
+        },
+        "conversation_max_messages": {
+          "default": 100,
+          "title": "Conversation Max Messages",
+          "type": "integer"
+        },
+        "conversation_recent_window": {
+          "default": 20,
+          "title": "Conversation Recent Window",
+          "type": "integer"
+        },
+        "chat_context_limit": {
+          "default": 10,
+          "title": "Chat Context Limit",
+          "type": "integer"
+        }
+      },
+      "title": "ContextLimitsConfig",
+      "type": "object"
+    },
+    "CorsConfig": {
+      "description": "CORS 跨域配置节（gateway.cors，当前无中间件消费点，保留作配置兼容）。\n\n默认值与顶层 CORSConfig 安全口径对齐（本机白名单 + 关闭凭据），\n防止未来接入消费点时复刻\"通配符 + 凭据反射\"的不安全默认。",
+      "properties": {
+        "allow_origins": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allow Origins",
+          "type": "array"
+        },
+        "allow_methods": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allow Methods",
+          "type": "array"
+        },
+        "allow_headers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allow Headers",
+          "type": "array"
+        },
+        "allow_credentials": {
+          "default": false,
+          "title": "Allow Credentials",
+          "type": "boolean"
+        }
+      },
+      "title": "CorsConfig",
+      "type": "object"
+    },
+    "DanmakuSourceConfig": {
+      "description": "互动空间观众弹幕源采集配置（type=none 时零侵入，不启动采集器）。\n\n对应《会议重定位为互动空间》spec 的观众弹幕通道。type 枚举 none|bilibili|rdf：\n- none：不启用弹幕源\n- bilibili：连接 bilibili 直播弹幕（host/port/room_id）\n- rdf：通用 WebSocket 文本行弹幕（websocket_url）\ntype 不在枚举时由 _auto_fill_meeting_config 回退 none。",
+      "properties": {
+        "type": {
+          "default": "none",
+          "title": "Type",
+          "type": "string"
+        },
+        "host": {
+          "default": "",
+          "title": "Host",
+          "type": "string"
+        },
+        "port": {
+          "default": 0,
+          "title": "Port",
+          "type": "integer"
+        },
+        "room_id": {
+          "default": "",
+          "title": "Room Id",
+          "type": "string"
+        },
+        "websocket_url": {
+          "default": "",
+          "title": "Websocket Url",
+          "type": "string"
+        }
+      },
+      "title": "DanmakuSourceConfig",
+      "type": "object"
+    },
+    "DatabaseConfig": {
+      "properties": {
+        "path": {
+          "default": "data/cxo.db",
+          "title": "Path",
+          "type": "string"
+        },
+        "memories_db": {
+          "default": "data/memories.db",
+          "title": "Memories Db",
+          "type": "string"
+        },
+        "sessions_db": {
+          "default": "data/sessions.db",
+          "title": "Sessions Db",
+          "type": "string"
+        },
+        "acp_db": {
+          "default": "data/acp",
+          "title": "Acp Db",
+          "type": "string"
+        },
+        "pool_size": {
+          "default": 10,
+          "title": "Pool Size",
+          "type": "integer"
+        },
+        "max_overflow": {
+          "default": 20,
+          "title": "Max Overflow",
+          "type": "integer"
+        }
+      },
+      "title": "DatabaseConfig",
+      "type": "object"
+    },
+    "DecisionCoreConfig": {
+      "description": "DecisionCore 决策核心配置（6 决策点 rubric 默认值）。\n\n对应 radix_config.json 的 decision_core 节。\nD1_LOCATION / D2_METADATA / D3_ASK_USER / D4_REDISTILL / D5_CROSS_VALIDATE / D6_REJECT",
+      "properties": {
+        "importance_threshold_permanent": {
+          "default": 0.7,
+          "title": "Importance Threshold Permanent",
+          "type": "number"
+        },
+        "quality_reject_threshold": {
+          "default": 0.3,
+          "title": "Quality Reject Threshold",
+          "type": "number"
+        },
+        "max_redistill_turns": {
+          "default": 2,
+          "title": "Max Redistill Turns",
+          "type": "integer"
+        },
+        "ask_user_confidence_threshold": {
+          "default": 0.4,
+          "title": "Ask User Confidence Threshold",
+          "type": "number"
+        },
+        "cross_validate_sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cross Validate Sources",
+          "type": "array"
+        },
+        "rejected_content_retention_days": {
+          "default": 30,
+          "title": "Rejected Content Retention Days",
+          "type": "integer"
+        },
+        "system_prompt_fallback_enabled": {
+          "default": true,
+          "title": "System Prompt Fallback Enabled",
+          "type": "boolean"
+        },
+        "rubric_path": {
+          "default": "data/agents.json",
+          "title": "Rubric Path",
+          "type": "string"
+        },
+        "audit_log_path": {
+          "default": "data/distillation_logs/",
+          "title": "Audit Log Path",
+          "type": "string"
+        }
+      },
+      "title": "DecisionCoreConfig",
+      "type": "object"
+    },
+    "DistillationConfig": {
+      "description": "RADIX-Lite 蒸馏服务配置（9 状态机参数）。\n\n对应 radix_config.json 的 distillation_service 节。\nCX-O-SERVER 主路由注册，端口 8000（不再独立 8011）。",
+      "properties": {
+        "host": {
+          "default": "127.0.0.1",
+          "title": "Host",
+          "type": "string"
+        },
+        "port": {
+          "default": 8000,
+          "title": "Port",
+          "type": "integer"
+        },
+        "max_turns": {
+          "default": 4,
+          "title": "Max Turns",
+          "type": "integer"
+        },
+        "session_timeout_seconds": {
+          "default": 1800,
+          "title": "Session Timeout Seconds",
+          "type": "integer"
+        },
+        "session_storage_dir": {
+          "default": "data/distillation_sessions",
+          "title": "Session Storage Dir",
+          "type": "string"
+        },
+        "log_storage_dir": {
+          "default": "data/distillation_logs",
+          "title": "Log Storage Dir",
+          "type": "string"
+        },
+        "main_backend_url": {
+          "default": "http://127.0.0.1:8000",
+          "title": "Main Backend Url",
+          "type": "string"
+        },
+        "quality_llm_enabled": {
+          "default": true,
+          "title": "Quality Llm Enabled",
+          "type": "boolean"
+        },
+        "quality_llm_model": {
+          "default": "",
+          "title": "Quality Llm Model",
+          "type": "string"
+        },
+        "quality_llm_timeout_seconds": {
+          "default": 30,
+          "title": "Quality Llm Timeout Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "DistillationConfig",
+      "type": "object"
+    },
+    "DreamChaptersSection": {
+      "additionalProperties": false,
+      "description": "DreamTalk 章节拐点配置节（dreamtalk.chapters，默认关闭，零侵入）。\n\n字段口径对齐 ``server.autonomy.core.affect.dream_chapters.ChapterRule``：\n``emotion_threshold`` 在装配时映射为 ``emotion_turn_threshold``（配置键取名更短）。\n``enabled=False``（默认）时整篇梦境只有一个章节、一个方向，装配点不注入任何\n章节判定/发布入口，行为与未接章节拐点时完全一致。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "turns_per_chapter": {
+          "default": 4,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Turns Per Chapter",
+          "type": "integer"
+        },
+        "plot_markers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Plot Markers",
+          "type": "array"
+        },
+        "emotion_threshold": {
+          "default": 0.45,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "title": "Emotion Threshold",
+          "type": "number"
+        }
+      },
+      "title": "DreamChaptersSection",
+      "type": "object"
+    },
+    "DreamPhysioSection": {
+      "additionalProperties": false,
+      "description": "梦境生理信号接入子节（对齐 dream_config.json physio）。\n\nstore_raw_hr 沿用隐私红线 R6：原始心率禁止落盘，写 True 抛 ValueError。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "backend": {
+          "default": "noble",
+          "title": "Backend",
+          "type": "string"
+        },
+        "device_name_hint": {
+          "default": "",
+          "title": "Device Name Hint",
+          "type": "string"
+        },
+        "device_fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Device Fingerprint"
+        },
+        "scan_timeout_sec": {
+          "default": 15,
+          "title": "Scan Timeout Sec",
+          "type": "integer"
+        },
+        "reconnect_interval_sec": {
+          "default": 30,
+          "title": "Reconnect Interval Sec",
+          "type": "integer"
+        },
+        "base_drop_ratio": {
+          "default": 0.88,
+          "title": "Base Drop Ratio",
+          "type": "number"
+        },
+        "base_drop_confirm_min": {
+          "default": 5,
+          "title": "Base Drop Confirm Min",
+          "type": "integer"
+        },
+        "hr_stability_threshold": {
+          "default": 6.0,
+          "title": "Hr Stability Threshold",
+          "type": "number"
+        },
+        "base_hr_learning": {
+          "default": true,
+          "title": "Base Hr Learning",
+          "type": "boolean"
+        },
+        "store_raw_hr": {
+          "default": false,
+          "title": "Store Raw Hr",
+          "type": "boolean"
+        }
+      },
+      "title": "DreamPhysioSection",
+      "type": "object"
+    },
+    "DreamSection": {
+      "additionalProperties": false,
+      "description": "CX-O-Dream 梦境引擎配置节（dream，迁移自 dream_config.json）。\n\n默认值与 server/autonomy/dream/config.py DreamConfig 完全一致\n（enabled=False 零侵入）；schedule 子节复用 AutonomyScheduleSection。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "model": {
+          "default": "summary",
+          "title": "Model",
+          "type": "string"
+        },
+        "dream_temperature": {
+          "default": 0.9,
+          "title": "Dream Temperature",
+          "type": "number"
+        },
+        "candidates_per_session": {
+          "default": 3,
+          "title": "Candidates Per Session",
+          "type": "integer"
+        },
+        "material_window_days": {
+          "default": 7,
+          "title": "Material Window Days",
+          "type": "integer"
+        },
+        "max_material_items": {
+          "default": 20,
+          "title": "Max Material Items",
+          "type": "integer"
+        },
+        "min_lucidity": {
+          "default": 0.3,
+          "title": "Min Lucidity",
+          "type": "number"
+        },
+        "dream_ttl_hours": {
+          "default": 72,
+          "title": "Dream Ttl Hours",
+          "type": "integer"
+        },
+        "purge_threshold": {
+          "default": 0.1,
+          "title": "Purge Threshold",
+          "type": "number"
+        },
+        "confirmed_importance": {
+          "default": 0.4,
+          "title": "Confirmed Importance",
+          "type": "number"
+        },
+        "surface_on_wake": {
+          "default": true,
+          "title": "Surface On Wake",
+          "type": "boolean"
+        },
+        "surface_probability": {
+          "default": 0.5,
+          "title": "Surface Probability",
+          "type": "number"
+        },
+        "max_surface_per_day": {
+          "default": 1,
+          "title": "Max Surface Per Day",
+          "type": "integer"
+        },
+        "schedule": {
+          "$ref": "#/$defs/AutonomyScheduleSection"
+        },
+        "physio": {
+          "$ref": "#/$defs/DreamPhysioSection"
+        },
+        "trigger": {
+          "$ref": "#/$defs/DreamTriggerSection"
+        },
+        "sleep_confirmation": {
+          "$ref": "#/$defs/DreamSleepConfirmationSection"
+        }
+      },
+      "title": "DreamSection",
+      "type": "object"
+    },
+    "DreamSleepConfirmationSection": {
+      "additionalProperties": false,
+      "description": "梦境休眠前 LLM 意图确认子节（对齐 dream_config.json sleep_confirmation）。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "model": {
+          "default": "summary",
+          "title": "Model",
+          "type": "string"
+        },
+        "timeout_sec": {
+          "default": 10.0,
+          "title": "Timeout Sec",
+          "type": "number"
+        },
+        "prompt_template": {
+          "default": "",
+          "title": "Prompt Template",
+          "type": "string"
+        },
+        "cooldown_seconds": {
+          "default": 1800,
+          "title": "Cooldown Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "DreamSleepConfirmationSection",
+      "type": "object"
+    },
+    "DreamTalkSection": {
+      "additionalProperties": false,
+      "description": "DreamTalk 双 LLM 梦境配置节（dreamtalk，17 键）。\n\n默认值必须与 public/config_template/dreamtalk_config.json 配置契约逐键一致。\n此处内联声明默认值，不在本模块顶层 import server.autonomy.dreamtalk.*\n（避免与业务包形成循环导入）。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "model": {
+          "default": "dream",
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "dreamer_model": {
+          "default": "",
+          "title": "Dreamer Model",
+          "type": "string"
+        },
+        "director_model": {
+          "default": "",
+          "title": "Director Model",
+          "type": "string"
+        },
+        "max_rounds": {
+          "default": 8,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Max Rounds",
+          "type": "integer"
+        },
+        "context_turns": {
+          "default": 16,
+          "maximum": 100,
+          "minimum": 2,
+          "title": "Context Turns",
+          "type": "integer"
+        },
+        "mode_weights": {
+          "default": "memory=0.5,wild=0.3,dreamless=0.2",
+          "title": "Mode Weights",
+          "type": "string"
+        },
+        "director_temperature": {
+          "default": 0.85,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "title": "Director Temperature",
+          "type": "number"
+        },
+        "dreamer_temperature": {
+          "default": 0.9,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "title": "Dreamer Temperature",
+          "type": "number"
+        },
+        "wild_director_temperature": {
+          "default": 1.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "title": "Wild Director Temperature",
+          "type": "number"
+        },
+        "wild_dreamer_temperature": {
+          "default": 1.1,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "title": "Wild Dreamer Temperature",
+          "type": "number"
+        },
+        "db_dir": {
+          "default": "data",
+          "minLength": 1,
+          "title": "Db Dir",
+          "type": "string"
+        },
+        "db_filename": {
+          "default": "dreamtalk.db",
+          "minLength": 1,
+          "title": "Db Filename",
+          "type": "string"
+        },
+        "recall_limit": {
+          "default": 20,
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Recall Limit",
+          "type": "integer"
+        },
+        "summary_title_max_chars": {
+          "default": 12,
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Summary Title Max Chars",
+          "type": "integer"
+        },
+        "summary_max_chars": {
+          "default": 120,
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Summary Max Chars",
+          "type": "integer"
+        },
+        "chapters": {
+          "$ref": "#/$defs/DreamChaptersSection"
+        }
+      },
+      "title": "DreamTalkSection",
+      "type": "object"
+    },
+    "DreamTriggerSection": {
+      "additionalProperties": false,
+      "description": "梦境触发闸门子节（对齐 dream_config.json trigger）。\n\n默认值零回归：emotion_enabled=False 不做情绪查询；probability=1.0 恒命中。",
+      "properties": {
+        "emotion_enabled": {
+          "default": false,
+          "title": "Emotion Enabled",
+          "type": "boolean"
+        },
+        "emotion_threshold": {
+          "default": 0.7,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Emotion Threshold",
+          "type": "number"
+        },
+        "emotion_window_hours": {
+          "default": 24,
+          "minimum": 1,
+          "title": "Emotion Window Hours",
+          "type": "integer"
+        },
+        "emotion_min_events": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Emotion Min Events",
+          "type": "integer"
+        },
+        "probability": {
+          "default": 1.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Probability",
+          "type": "number"
+        }
+      },
+      "title": "DreamTriggerSection",
+      "type": "object"
+    },
+    "ExecutorConfig": {
+      "description": "进程级有界 IO / 并发限流配置节（Module 0 消除事件循环阻断）。\n\n- ``io_pool_size``：async 热路径同步 sqlite/文件 IO/CPU 段的共享 IO 线程池大小。\n  ``<=0``（默认）表示自动取值 ``min(32, (os.cpu_count() or 4) + 4)``，\n  保持默认行为零侵入，不改变既有并发上限。\n- ``danmaku_concurrency``：直播弹幕 fire-and-forget 反馈任务的信号量上限，\n  超限丢弃，防止任务无限堆积。\n- ``interrupt_concurrency``：ASR Partial 打断判定后台任务的信号量上限，超限丢弃。\n\n语音链路多会话并发治理（默认与现状一致，零侵入，不破坏既有测试）：\n- ``asr_infer_workers``：ASR embedded 推理线程池大小（现状 ``max_workers=2``），\n  允许配置放大。\n- ``spk_engine_workers``：流式引擎共享线程池大小（ASR 推理 + 声纹共用，\n  现状 ``max_workers=4``），允许配置放大。\n- ``spk_inflight_max``：声纹 in-flight 后台任务上限（现状 ``SPK_INFLIGHT_MAX=2``）。\n- ``tts_concurrency``：TTS ``synthesize``/``synthesize_stream`` 统一 in-flight\n  信号量上限（默认取一个不破坏现状的较大数 8）。\n- ``tts_backpressure_mode``：``\"wait\"`` 超限排队等待 / ``\"drop\"`` 超限丢弃。\n- ``asr_recv_queue_maxsize``：ASR WS 接收队列有界上限；``0``（默认）表示无界，\n  与现状一致；``>0`` 时消费者慢于生产者由 ``put`` 自然背压，避免无界堆积。",
+      "properties": {
+        "io_pool_size": {
+          "default": 0,
+          "title": "Io Pool Size",
+          "type": "integer"
+        },
+        "danmaku_concurrency": {
+          "default": 8,
+          "title": "Danmaku Concurrency",
+          "type": "integer"
+        },
+        "interrupt_concurrency": {
+          "default": 8,
+          "title": "Interrupt Concurrency",
+          "type": "integer"
+        },
+        "asr_infer_workers": {
+          "default": 2,
+          "title": "Asr Infer Workers",
+          "type": "integer"
+        },
+        "spk_engine_workers": {
+          "default": 4,
+          "title": "Spk Engine Workers",
+          "type": "integer"
+        },
+        "spk_inflight_max": {
+          "default": 2,
+          "title": "Spk Inflight Max",
+          "type": "integer"
+        },
+        "tts_concurrency": {
+          "default": 8,
+          "title": "Tts Concurrency",
+          "type": "integer"
+        },
+        "tts_backpressure_mode": {
+          "default": "wait",
+          "title": "Tts Backpressure Mode",
+          "type": "string"
+        },
+        "asr_recv_queue_maxsize": {
+          "default": 0,
+          "title": "Asr Recv Queue Maxsize",
+          "type": "integer"
+        }
+      },
+      "title": "ExecutorConfig",
+      "type": "object"
+    },
+    "FaceMatchConfig": {
+      "description": "人脸档案匹配配置节（face_match，默认关闭，零侵入）。\n\n对应 public/config_template/radix_config.json 的 face_match 段与\npublic/interface_stub/face.pyi 接口契约（spec add-vlm-frame-filter-face-match）。\n仅 enabled=true 时启用人脸注册/匹配；provider=local 使用本地模型目录推理，\nexternal 调用外部 HTTP 端点。缺失字段由 Pydantic default 补齐；越界字段在\n_auto_fill_radix_config 中回退默认值（sim_threshold 0.2-0.8、\nmax_faces_per_frame 1-8、provider ∈ local|external）。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "provider": {
+          "default": "local",
+          "title": "Provider",
+          "type": "string"
+        },
+        "endpoint": {
+          "default": "",
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "sim_threshold": {
+          "default": 0.45,
+          "title": "Sim Threshold",
+          "type": "number"
+        },
+        "max_faces_per_frame": {
+          "default": 4,
+          "title": "Max Faces Per Frame",
+          "type": "integer"
+        },
+        "model_root": {
+          "default": "",
+          "title": "Model Root",
+          "type": "string"
+        },
+        "store_path": {
+          "default": "",
+          "title": "Store Path",
+          "type": "string"
+        }
+      },
+      "title": "FaceMatchConfig",
+      "type": "object"
+    },
+    "FirewallLimitsConfig": {
+      "properties": {
+        "max_message_length": {
+          "default": 10000,
+          "title": "Max Message Length",
+          "type": "integer"
+        },
+        "max_messages_per_second": {
+          "default": 5.0,
+          "title": "Max Messages Per Second",
+          "type": "number"
+        },
+        "max_messages_per_minute": {
+          "default": 100,
+          "title": "Max Messages Per Minute",
+          "type": "integer"
+        },
+        "duplicate_threshold": {
+          "default": 3,
+          "title": "Duplicate Threshold",
+          "type": "integer"
+        },
+        "duplicate_window_seconds": {
+          "default": 30,
+          "title": "Duplicate Window Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "FirewallLimitsConfig",
+      "type": "object"
+    },
+    "FirewallV3Config": {
+      "description": "弹幕防火墙 v3 配置节（对应 `GET /api/firewall/v3/config` 的权威落点）。",
+      "properties": {
+        "interrupt": {
+          "$ref": "#/$defs/FirewallV3InterruptConfig"
+        },
+        "bite": {
+          "$ref": "#/$defs/BiteConfig"
+        },
+        "canary": {
+          "$ref": "#/$defs/CanaryConfig"
+        },
+        "suspect": {
+          "$ref": "#/$defs/SuspectConfig"
+        }
+      },
+      "title": "FirewallV3Config",
+      "type": "object"
+    },
+    "FirewallV3IndependentLLMConfig": {
+      "description": "独立审核模型子节：OpenAI 兼容 / Ollama 形态 endpoint。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "model": {
+          "default": "qwen2.5:1.5b",
+          "title": "Model",
+          "type": "string"
+        },
+        "endpoint": {
+          "default": "http://127.0.0.1:11434",
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "polling_interval_ms": {
+          "default": 1000,
+          "title": "Polling Interval Ms",
+          "type": "integer"
+        },
+        "timeout_ms": {
+          "default": 5000,
+          "title": "Timeout Ms",
+          "type": "integer"
+        }
+      },
+      "title": "FirewallV3IndependentLLMConfig",
+      "type": "object"
+    },
+    "FirewallV3InterruptConfig": {
+      "description": "模型审核主配置节：开关、通道模式与双通道参数。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "mode": {
+          "default": "main_llm",
+          "title": "Mode",
+          "type": "string"
+        },
+        "main_llm": {
+          "$ref": "#/$defs/FirewallV3MainLLMConfig"
+        },
+        "independent_llm": {
+          "$ref": "#/$defs/FirewallV3IndependentLLMConfig"
+        },
+        "rules": {
+          "$ref": "#/$defs/FirewallV3InterruptRulesConfig"
+        }
+      },
+      "title": "FirewallV3InterruptConfig",
+      "type": "object"
+    },
+    "FirewallV3InterruptRulesConfig": {
+      "description": "审核规则子节：打断自动回复与优先用户。",
+      "properties": {
+        "auto_reply_on_interrupt": {
+          "default": true,
+          "title": "Auto Reply On Interrupt",
+          "type": "boolean"
+        },
+        "priority_users": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Priority Users",
+          "type": "array"
+        }
+      },
+      "title": "FirewallV3InterruptRulesConfig",
+      "type": "object"
+    },
+    "FirewallV3MainLLMConfig": {
+      "description": "主模型审核子节：复用项目统一 LLM 客户端（`main_llm.model` 为空表示沿用 Agent 配置）。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "model": {
+          "default": "",
+          "title": "Model",
+          "type": "string"
+        },
+        "prompt": {
+          "default": "",
+          "title": "Prompt",
+          "type": "string"
+        }
+      },
+      "title": "FirewallV3MainLLMConfig",
+      "type": "object"
+    },
+    "FrontendLimitsConfig": {
+      "properties": {
+        "max_upload_size_mb": {
+          "default": 500,
+          "title": "Max Upload Size Mb",
+          "type": "integer"
+        },
+        "max_chat_images": {
+          "default": 20,
+          "title": "Max Chat Images",
+          "type": "integer"
+        },
+        "avatar_min_width": {
+          "default": 100,
+          "title": "Avatar Min Width",
+          "type": "integer"
+        },
+        "avatar_max_width": {
+          "default": 1200,
+          "title": "Avatar Max Width",
+          "type": "integer"
+        },
+        "temperature_max": {
+          "default": 5,
+          "title": "Temperature Max",
+          "type": "integer"
+        },
+        "speed_max": {
+          "default": 3,
+          "title": "Speed Max",
+          "type": "integer"
+        }
+      },
+      "title": "FrontendLimitsConfig",
+      "type": "object"
+    },
+    "GatewayConfig": {
+      "properties": {
+        "host": {
+          "default": "0.0.0.0",
+          "title": "Host",
+          "type": "string"
+        },
+        "port": {
+          "default": 8000,
+          "title": "Port",
+          "type": "integer"
+        },
+        "cors": {
+          "$ref": "#/$defs/CorsConfig"
+        }
+      },
+      "title": "GatewayConfig",
+      "type": "object"
+    },
+    "GraphConfigSection": {
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "database_path": {
+          "default": "data/graph.db",
+          "title": "Database Path",
+          "type": "string"
+        },
+        "auto_create_schema": {
+          "default": true,
+          "title": "Auto Create Schema",
+          "type": "boolean"
+        },
+        "pool_size": {
+          "default": 10,
+          "title": "Pool Size",
+          "type": "integer"
+        },
+        "timeout": {
+          "default": 30,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "weaviate": {
+          "$ref": "#/$defs/GraphWeaviateConfig"
+        },
+        "embedding": {
+          "$ref": "#/$defs/GraphEmbeddingConfig"
+        }
+      },
+      "title": "GraphConfigSection",
+      "type": "object"
+    },
+    "GraphEmbeddingConfig": {
+      "description": "图嵌入配置节：嵌入模型、批大小、设备与缓存目录。",
+      "properties": {
+        "model": {
+          "default": "sentence-transformers/all-MiniLM-L6-v2",
+          "title": "Model",
+          "type": "string"
+        },
+        "batch_size": {
+          "default": 32,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "device": {
+          "default": "cpu",
+          "title": "Device",
+          "type": "string"
+        },
+        "cache_folder": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Folder"
+        }
+      },
+      "title": "GraphEmbeddingConfig",
+      "type": "object"
+    },
+    "GraphWeaviateConfig": {
+      "description": "图数据库 Weaviate 配置节：服务地址、向量维度与批量构建参数。",
+      "properties": {
+        "url": {
+          "default": "http://localhost:8080",
+          "title": "Url",
+          "type": "string"
+        },
+        "api_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        },
+        "vector_dim": {
+          "default": 384,
+          "title": "Vector Dim",
+          "type": "integer"
+        },
+        "batch_size": {
+          "default": 100,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "ef_construction": {
+          "default": 128,
+          "title": "Ef Construction",
+          "type": "integer"
+        },
+        "max_connections": {
+          "default": 16,
+          "title": "Max Connections",
+          "type": "integer"
+        }
+      },
+      "title": "GraphWeaviateConfig",
+      "type": "object"
+    },
+    "KnowledgeConfig": {
+      "description": "模块11 独立知识库配置节（39 键）。\n\n默认值必须与 public/config_template/knowledge_config.json 配置契约保持同步\n（与 server/core/knowledge/config.py::CODE_DEFAULTS 一致）。此处内联声明默认值，\n不在本模块顶层 import server.core.knowledge.*（会与 knowledge.vector_index 形成循环导入）。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "db_dir": {
+          "default": "data",
+          "title": "Db Dir",
+          "type": "string"
+        },
+        "db_filename_prefix": {
+          "default": "knowledge",
+          "title": "Db Filename Prefix",
+          "type": "string"
+        },
+        "files_dir": {
+          "default": "data/knowledge_files",
+          "title": "Files Dir",
+          "type": "string"
+        },
+        "collection_prefix": {
+          "default": "CXOKnowledge",
+          "title": "Collection Prefix",
+          "type": "string"
+        },
+        "max_document_size_mb": {
+          "default": 20,
+          "title": "Max Document Size Mb",
+          "type": "integer"
+        },
+        "max_media_size_mb": {
+          "default": 200,
+          "title": "Max Media Size Mb",
+          "type": "integer"
+        },
+        "allowed_document_mimes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Document Mimes",
+          "type": "array"
+        },
+        "allowed_image_mimes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Image Mimes",
+          "type": "array"
+        },
+        "allowed_audio_mimes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Audio Mimes",
+          "type": "array"
+        },
+        "allowed_video_mimes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Video Mimes",
+          "type": "array"
+        },
+        "chunk_size": {
+          "default": 800,
+          "title": "Chunk Size",
+          "type": "integer"
+        },
+        "chunk_overlap": {
+          "default": 120,
+          "title": "Chunk Overlap",
+          "type": "integer"
+        },
+        "max_chunks_per_document": {
+          "default": 2000,
+          "title": "Max Chunks Per Document",
+          "type": "integer"
+        },
+        "parse_max_workers": {
+          "default": 2,
+          "title": "Parse Max Workers",
+          "type": "integer"
+        },
+        "asr_provider": {
+          "default": "faster_whisper",
+          "title": "Asr Provider",
+          "type": "string"
+        },
+        "asr_model": {
+          "default": "small",
+          "title": "Asr Model",
+          "type": "string"
+        },
+        "asr_device": {
+          "default": "auto",
+          "title": "Asr Device",
+          "type": "string"
+        },
+        "asr_compute_type": {
+          "default": "int8",
+          "title": "Asr Compute Type",
+          "type": "string"
+        },
+        "asr_language": {
+          "default": "zh",
+          "title": "Asr Language",
+          "type": "string"
+        },
+        "asr_download_root": {
+          "default": "data/models/faster_whisper",
+          "title": "Asr Download Root",
+          "type": "string"
+        },
+        "asr_base_url": {
+          "default": "",
+          "title": "Asr Base Url",
+          "type": "string"
+        },
+        "asr_api_key": {
+          "default": "",
+          "title": "Asr Api Key",
+          "type": "string"
+        },
+        "asr_timeout_seconds": {
+          "default": 600,
+          "title": "Asr Timeout Seconds",
+          "type": "integer"
+        },
+        "ffmpeg_path": {
+          "default": "",
+          "title": "Ffmpeg Path",
+          "type": "string"
+        },
+        "ffmpeg_fallback_to_imageio": {
+          "default": true,
+          "title": "Ffmpeg Fallback To Imageio",
+          "type": "boolean"
+        },
+        "ffmpeg_audio_sample_rate": {
+          "default": 16000,
+          "title": "Ffmpeg Audio Sample Rate",
+          "type": "integer"
+        },
+        "video_frame_interval_seconds": {
+          "default": 10,
+          "title": "Video Frame Interval Seconds",
+          "type": "integer"
+        },
+        "video_max_frames": {
+          "default": 12,
+          "title": "Video Max Frames",
+          "type": "integer"
+        },
+        "max_media_duration_seconds": {
+          "default": 3600,
+          "title": "Max Media Duration Seconds",
+          "type": "integer"
+        },
+        "vector_enabled": {
+          "default": true,
+          "title": "Vector Enabled",
+          "type": "boolean"
+        },
+        "vector_top_k_default": {
+          "default": 8,
+          "title": "Vector Top K Default",
+          "type": "integer"
+        },
+        "vector_top_k_max": {
+          "default": 50,
+          "title": "Vector Top K Max",
+          "type": "integer"
+        },
+        "vector_rrf_k": {
+          "default": 60,
+          "title": "Vector Rrf K",
+          "type": "integer"
+        },
+        "fts_enabled": {
+          "default": true,
+          "title": "Fts Enabled",
+          "type": "boolean"
+        },
+        "fts_fallback_like": {
+          "default": true,
+          "title": "Fts Fallback Like",
+          "type": "boolean"
+        },
+        "search_top_k_default": {
+          "default": 8,
+          "title": "Search Top K Default",
+          "type": "integer"
+        },
+        "search_top_k_max": {
+          "default": 50,
+          "title": "Search Top K Max",
+          "type": "integer"
+        },
+        "preview_chars": {
+          "default": 500,
+          "title": "Preview Chars",
+          "type": "integer"
+        }
+      },
+      "title": "KnowledgeConfig",
+      "type": "object"
+    },
+    "LLMConfig": {
+      "description": "LLM 配置节：模型提供方、服务地址、模型名与采样参数。",
+      "properties": {
+        "provider": {
+          "default": "ollama",
+          "title": "Provider",
+          "type": "string"
+        },
+        "host": {
+          "default": "http://localhost:11434",
+          "title": "Host",
+          "type": "string"
+        },
+        "model": {
+          "default": "qwen3:latest",
+          "title": "Model",
+          "type": "string"
+        },
+        "temperature": {
+          "default": 0.7,
+          "title": "Temperature",
+          "type": "number"
+        },
+        "max_tokens": {
+          "default": 32768,
+          "title": "Max Tokens",
+          "type": "integer"
+        },
+        "context_window": {
+          "default": 32768,
+          "title": "Context Window",
+          "type": "integer"
+        },
+        "stream": {
+          "default": true,
+          "title": "Stream",
+          "type": "boolean"
+        },
+        "api_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        }
+      },
+      "title": "LLMConfig",
+      "type": "object"
+    },
+    "LimitsConfig": {
+      "description": "各类限制配置聚合节：记忆、上下文、防火墙与前端限制。",
+      "properties": {
+        "memory": {
+          "$ref": "#/$defs/MemoryLimitsConfig"
+        },
+        "context": {
+          "$ref": "#/$defs/ContextLimitsConfig"
+        },
+        "firewall": {
+          "$ref": "#/$defs/FirewallLimitsConfig"
+        },
+        "frontend": {
+          "$ref": "#/$defs/FrontendLimitsConfig"
+        }
+      },
+      "title": "LimitsConfig",
+      "type": "object"
+    },
+    "LoggingConfig": {
+      "properties": {
+        "level": {
+          "default": "INFO",
+          "title": "Level",
+          "type": "string"
+        },
+        "format": {
+          "default": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+          "title": "Format",
+          "type": "string"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File"
+        },
+        "max_bytes": {
+          "default": 10485760,
+          "title": "Max Bytes",
+          "type": "integer"
+        },
+        "backup_count": {
+          "default": 5,
+          "title": "Backup Count",
+          "type": "integer"
+        }
+      },
+      "title": "LoggingConfig",
+      "type": "object"
+    },
+    "MCPServerConfig": {
+      "description": "MCP 服务器配置节（P2-T1）：供配置驱动的 MCP 工具源自注册/自启。\n\n对应 config.json 的 ``mcp_servers`` 数组元素。字段与\n``server.core.tools.mcp.MCPManager.add_server`` 入参对齐：\nname 必填；command/args/env/endpoint_url 可选；enabled 控制启动装配时\n是否自动 add_server + start_server（false 则跳过，不注册不启动）。",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "command": {
+          "default": "",
+          "title": "Command",
+          "type": "string"
+        },
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Env",
+          "type": "object"
+        },
+        "endpoint_url": {
+          "default": "http://localhost:8600",
+          "title": "Endpoint Url",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "MCPServerConfig",
+      "type": "object"
+    },
+    "MeetingConfig": {
+      "description": "多 Agent 互动空间协调器配置节（meeting，默认 enabled=false，零侵入）。\n\n对应《CX-O 多 Agent 语音会议协调器》§12 配置系统扩展（并承接《会议重定位为\n互动空间》T4.1 字段扩展）。缺失字段由 Pydantic default 补齐；越界数值字段在\n_auto_fill_meeting_config 中回退默认值（max_agents 1-10、token_hold_timeout_sec\n1-600、relay_pause_sec 0-5、backchannel_volume 0-1、transcript_max_turns 1-200、\nspeech_rate 0-1）。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "max_agents": {
+          "default": 5,
+          "title": "Max Agents",
+          "type": "integer"
+        },
+        "arbiter_model": {
+          "default": "independent",
+          "title": "Arbiter Model",
+          "type": "string"
+        },
+        "default_mode": {
+          "default": "moderator",
+          "title": "Default Mode",
+          "type": "string"
+        },
+        "token_hold_timeout_sec": {
+          "default": 30.0,
+          "title": "Token Hold Timeout Sec",
+          "type": "number"
+        },
+        "relay_pause_sec": {
+          "default": 0.4,
+          "title": "Relay Pause Sec",
+          "type": "number"
+        },
+        "backchannel_enabled": {
+          "default": false,
+          "title": "Backchannel Enabled",
+          "type": "boolean"
+        },
+        "backchannel_volume": {
+          "default": 0.2,
+          "title": "Backchannel Volume",
+          "type": "number"
+        },
+        "transcript_max_turns": {
+          "default": 20,
+          "title": "Transcript Max Turns",
+          "type": "integer"
+        },
+        "transcript_summary": {
+          "default": true,
+          "title": "Transcript Summary",
+          "type": "boolean"
+        },
+        "agent_interrupt_enabled": {
+          "default": false,
+          "title": "Agent Interrupt Enabled",
+          "type": "boolean"
+        },
+        "audience_enabled": {
+          "default": false,
+          "title": "Audience Enabled",
+          "type": "boolean"
+        },
+        "danmaku_source": {
+          "$ref": "#/$defs/DanmakuSourceConfig"
+        },
+        "speech_rate": {
+          "default": 0.3,
+          "title": "Speech Rate",
+          "type": "number"
+        },
+        "agent_speech_prompt": {
+          "default": "",
+          "title": "Agent Speech Prompt",
+          "type": "string"
+        }
+      },
+      "title": "MeetingConfig",
+      "type": "object"
+    },
+    "MemoryConfig": {
+      "description": "记忆配置节：衰减策略、向量检索、嵌入模型与归档开关。",
+      "properties": {
+        "decay_enabled": {
+          "default": true,
+          "title": "Decay Enabled",
+          "type": "boolean"
+        },
+        "batch_interval": {
+          "default": 3600,
+          "title": "Batch Interval",
+          "type": "integer"
+        },
+        "permanent_threshold": {
+          "default": 0.95,
+          "title": "Permanent Threshold",
+          "type": "number"
+        },
+        "max_short_term_age_days": {
+          "default": 7,
+          "title": "Max Short Term Age Days",
+          "type": "integer"
+        },
+        "max_long_term_age_days": {
+          "default": 365,
+          "title": "Max Long Term Age Days",
+          "type": "integer"
+        },
+        "vector_enabled": {
+          "default": true,
+          "title": "Vector Enabled",
+          "type": "boolean"
+        },
+        "vector_backend": {
+          "default": "weaviate",
+          "title": "Vector Backend",
+          "type": "string"
+        },
+        "weaviate": {
+          "$ref": "#/$defs/WeaviateConfig"
+        },
+        "embedding_provider": {
+          "default": "ollama",
+          "title": "Embedding Provider",
+          "type": "string"
+        },
+        "embedding_model": {
+          "default": "nomic-embed-text",
+          "title": "Embedding Model",
+          "type": "string"
+        },
+        "embedding_api_base": {
+          "default": "",
+          "title": "Embedding Api Base",
+          "type": "string"
+        },
+        "embedding_api_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Embedding Api Key"
+        },
+        "archive_enabled": {
+          "default": true,
+          "title": "Archive Enabled",
+          "type": "boolean"
+        },
+        "dedup_threshold": {
+          "default": 0.85,
+          "title": "Dedup Threshold",
+          "type": "number"
+        },
+        "archive_compression_enabled": {
+          "default": true,
+          "title": "Archive Compression Enabled",
+          "type": "boolean"
+        },
+        "persona_guard_emotion_threshold": {
+          "default": 0.6,
+          "title": "Persona Guard Emotion Threshold",
+          "type": "number"
+        },
+        "persona_guard_reactivation_threshold": {
+          "default": 3,
+          "title": "Persona Guard Reactivation Threshold",
+          "type": "integer"
+        }
+      },
+      "title": "MemoryConfig",
+      "type": "object"
+    },
+    "MemoryLimitsConfig": {
+      "properties": {
+        "max_memories": {
+          "default": 30,
+          "title": "Max Memories",
+          "type": "integer"
+        },
+        "min_score_threshold": {
+          "default": 0.15,
+          "title": "Min Score Threshold",
+          "type": "number"
+        },
+        "hybrid_search_limit": {
+          "default": 30,
+          "title": "Hybrid Search Limit",
+          "type": "integer"
+        },
+        "hybrid_search_min_score": {
+          "default": 0.15,
+          "title": "Hybrid Search Min Score",
+          "type": "number"
+        },
+        "vector_min_score": {
+          "default": 0.3,
+          "title": "Vector Min Score",
+          "type": "number"
+        },
+        "inject_memories_count": {
+          "default": 5,
+          "title": "Inject Memories Count",
+          "type": "integer"
+        },
+        "rag_search_limit": {
+          "default": 20,
+          "title": "Rag Search Limit",
+          "type": "integer"
+        },
+        "entity_extract_max_content": {
+          "default": 8000,
+          "title": "Entity Extract Max Content",
+          "type": "integer"
+        },
+        "max_entities": {
+          "default": 50,
+          "title": "Max Entities",
+          "type": "integer"
+        },
+        "max_relationships": {
+          "default": 100,
+          "title": "Max Relationships",
+          "type": "integer"
+        },
+        "entity_candidates": {
+          "default": 50,
+          "title": "Entity Candidates",
+          "type": "integer"
+        },
+        "search_memories_limit": {
+          "default": 10,
+          "title": "Search Memories Limit",
+          "type": "integer"
+        },
+        "search_similar_threshold": {
+          "default": 0.5,
+          "title": "Search Similar Threshold",
+          "type": "number"
+        },
+        "search_similar_limit": {
+          "default": 10,
+          "title": "Search Similar Limit",
+          "type": "integer"
+        },
+        "chat_history_limit": {
+          "default": 50,
+          "title": "Chat History Limit",
+          "type": "integer"
+        },
+        "memory_logs_limit": {
+          "default": 100,
+          "title": "Memory Logs Limit",
+          "type": "integer"
+        },
+        "search_all_limit": {
+          "default": 10,
+          "title": "Search All Limit",
+          "type": "integer"
+        }
+      },
+      "title": "MemoryLimitsConfig",
+      "type": "object"
+    },
+    "ModelConfig": {
+      "properties": {
+        "provider": {
+          "default": "ollama",
+          "title": "Provider",
+          "type": "string"
+        },
+        "host": {
+          "default": "http://localhost:11434",
+          "title": "Host",
+          "type": "string"
+        },
+        "port": {
+          "default": 8000,
+          "title": "Port",
+          "type": "integer"
+        },
+        "model": {
+          "default": "qwen3:latest",
+          "title": "Model",
+          "type": "string"
+        },
+        "temperature": {
+          "default": 0.7,
+          "title": "Temperature",
+          "type": "number"
+        },
+        "max_tokens": {
+          "default": 0,
+          "title": "Max Tokens",
+          "type": "integer"
+        },
+        "context_window": {
+          "default": 32768,
+          "title": "Context Window",
+          "type": "integer"
+        },
+        "timeout": {
+          "default": 60,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "top_p": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Top P"
+        },
+        "api_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        }
+      },
+      "title": "ModelConfig",
+      "type": "object"
+    },
+    "ModelsConfig": {
+      "description": "多模型集合配置节：主/摘要/记忆模型及类型映射默认值。\n\n显式配置优先：当 ``models.<type>`` 节在配置文件中显式存在时直接使用该节；\n否则按 ``defaults`` 映射跟随（默认 summary/memory 跟随 main）。",
+      "properties": {
+        "main": {
+          "$ref": "#/$defs/ModelConfig"
+        },
+        "summary": {
+          "$ref": "#/$defs/ModelConfig"
+        },
+        "memory": {
+          "$ref": "#/$defs/ModelConfig"
+        },
+        "dream": {
+          "$ref": "#/$defs/ModelConfig"
+        },
+        "defaults": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Defaults",
+          "type": "object"
+        }
+      },
+      "title": "ModelsConfig",
+      "type": "object"
+    },
+    "MultimodalPipelineConfig": {
+      "description": "MultimodalPipeline 多模态管线配置。\n\n对应 radix_config.json 的 multimodal_pipeline 节。\nCX-O 扩展：video/audio 走 vLLM 原生解码（仅当 LLM provider=vllm 时启用）。",
+      "properties": {
+        "worker_pool_size": {
+          "default": 4,
+          "title": "Worker Pool Size",
+          "type": "integer"
+        },
+        "task_timeout_seconds": {
+          "default": 120,
+          "title": "Task Timeout Seconds",
+          "type": "integer"
+        },
+        "enabled_modalities": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Enabled Modalities",
+          "type": "array"
+        },
+        "ocr_engine": {
+          "default": "paddleocr",
+          "title": "Ocr Engine",
+          "type": "string"
+        },
+        "ocr_language": {
+          "default": "ch",
+          "title": "Ocr Language",
+          "type": "string"
+        },
+        "vision_degraded_fallback": {
+          "default": true,
+          "title": "Vision Degraded Fallback",
+          "type": "boolean"
+        },
+        "vision_base_url": {
+          "default": "http://127.0.0.1:8080",
+          "title": "Vision Base Url",
+          "type": "string"
+        },
+        "vision_model": {
+          "default": "",
+          "title": "Vision Model",
+          "type": "string"
+        },
+        "vision_timeout_seconds": {
+          "default": 300,
+          "title": "Vision Timeout Seconds",
+          "type": "integer"
+        },
+        "vllm_native_enabled": {
+          "default": true,
+          "title": "Vllm Native Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "MultimodalPipelineConfig",
+      "type": "object"
+    },
+    "Qwen3TTSBaseConfig": {
+      "description": "Qwen3-TTS Base 降级运行时配置节（qwen3_base 运行时，主运行时不可用时的全局兜底）。\n\n对应 qwen3_tts_config.schema.json 的 qwen3_base 段。CosyVoice/VoiceDesign\n不可用/超时/非法响应时 Provider 降级到本运行时（vLLM，OpenAI 兼容）。",
+      "properties": {
+        "base_url": {
+          "default": "http://127.0.0.1:8093",
+          "title": "Base Url",
+          "type": "string"
+        },
+        "model": {
+          "default": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+          "title": "Model",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 120,
+          "title": "Timeout Seconds",
+          "type": "number"
+        },
+        "sample_rate": {
+          "default": 24000,
+          "title": "Sample Rate",
+          "type": "integer"
+        }
+      },
+      "title": "Qwen3TTSBaseConfig",
+      "type": "object"
+    },
+    "Qwen3TTSConfig": {
+      "description": "统一 Qwen3 TTS 配置节：运行时选择（voicedesign 首选/带 refs 时路由 cosyvoice，\n失败降级 qwen3_base）与各子配置。\n\n对应 qwen3_tts_config.schema.json。缺失字段由 Pydantic default 补齐。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "runtime": {
+          "default": "vllm",
+          "title": "Runtime",
+          "type": "string"
+        },
+        "vllm": {
+          "$ref": "#/$defs/Qwen3TTSVLLMConfig"
+        },
+        "cosyvoice": {
+          "$ref": "#/$defs/Qwen3TTSCosyVoiceConfig"
+        },
+        "qwen3_base": {
+          "$ref": "#/$defs/Qwen3TTSBaseConfig"
+        },
+        "default": {
+          "$ref": "#/$defs/Qwen3TTSDefaultConfig"
+        },
+        "emotion_instruction": {
+          "$ref": "#/$defs/Qwen3TTSEmotionConfig"
+        },
+        "legacy_engine_removed": {
+          "$ref": "#/$defs/Qwen3TTSLegacyConfig"
+        }
+      },
+      "title": "Qwen3TTSConfig",
+      "type": "object"
+    },
+    "Qwen3TTSCosyVoiceConfig": {
+      "description": "CosyVoice3-0.5B 克隆运行时配置节（cosyvoice 运行时，带参考音频的语音克隆与情感合成）。\n\n对应 qwen3_tts_config.schema.json 的 cosyvoice 段。base_url 为空则禁用克隆能力。\n请求携带 refs 时 Provider 首选路由本运行时；不可用/超时/非法响应时降级 qwen3_base。",
+      "properties": {
+        "base_url": {
+          "default": "http://127.0.0.1:8094",
+          "title": "Base Url",
+          "type": "string"
+        },
+        "model": {
+          "default": "Fun-CosyVoice3-0.5B-2512",
+          "title": "Model",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 120,
+          "title": "Timeout Seconds",
+          "type": "number"
+        },
+        "sample_rate": {
+          "default": 24000,
+          "title": "Sample Rate",
+          "type": "integer"
+        }
+      },
+      "title": "Qwen3TTSCosyVoiceConfig",
+      "type": "object"
+    },
+    "Qwen3TTSDefaultConfig": {
+      "description": "Qwen3 TTS 默认合成参数配置节（voice/language/output_format/speed）。",
+      "properties": {
+        "voice": {
+          "default": "vivian",
+          "title": "Voice",
+          "type": "string"
+        },
+        "language": {
+          "default": "",
+          "title": "Language",
+          "type": "string"
+        },
+        "output_format": {
+          "default": "wav",
+          "title": "Output Format",
+          "type": "string"
+        },
+        "speed": {
+          "default": 1.0,
+          "title": "Speed",
+          "type": "number"
+        }
+      },
+      "title": "Qwen3TTSDefaultConfig",
+      "type": "object"
+    },
+    "Qwen3TTSEmotionConfig": {
+      "description": "Qwen3 TTS 情感指令配置节（开关、长度上限、中性回退）。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "max_length": {
+          "default": 200,
+          "title": "Max Length",
+          "type": "integer"
+        },
+        "fallback_neutral": {
+          "default": true,
+          "title": "Fallback Neutral",
+          "type": "boolean"
+        }
+      },
+      "title": "Qwen3TTSEmotionConfig",
+      "type": "object"
+    },
+    "Qwen3TTSLegacyConfig": {
+      "description": "旧引擎移除配置节：旧引擎配置不再作为可选引擎，命中时映射 LEGACY_ENGINE_REMOVED。",
+      "properties": {
+        "return_removed_error": {
+          "default": true,
+          "title": "Return Removed Error",
+          "type": "boolean"
+        }
+      },
+      "title": "Qwen3TTSLegacyConfig",
+      "type": "object"
+    },
+    "Qwen3TTSVLLMConfig": {
+      "description": "Qwen3 TTS vLLM VoiceDesign 运行时配置节（voicedesign 运行时，OpenAI 兼容 /v1/audio/speech）。\n\n对应 qwen3_tts_config.schema.json 的 vllm 段（配置段名保持 vllm，运行时名为\nvoicedesign，由 Provider 内部映射）。vLLM 私有参数（task_type 等）仅存在于\nProvider 与配置契约，不泄漏到前端 request/response 协议。\nvLLM 承载 VoiceDesign 任务（task_type=VoiceDesign）：无参考音频时的日常/情感合成。",
+      "properties": {
+        "base_url": {
+          "default": "http://127.0.0.1:8091",
+          "title": "Base Url",
+          "type": "string"
+        },
+        "model": {
+          "default": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+          "title": "Model",
+          "type": "string"
+        },
+        "task_type": {
+          "default": "VoiceDesign",
+          "title": "Task Type",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 60,
+          "title": "Timeout Seconds",
+          "type": "number"
+        },
+        "sample_rate": {
+          "default": 24000,
+          "title": "Sample Rate",
+          "type": "integer"
+        },
+        "runtime_name": {
+          "default": "voicedesign",
+          "title": "Runtime Name",
+          "type": "string"
+        }
+      },
+      "title": "Qwen3TTSVLLMConfig",
+      "type": "object"
+    },
+    "RadixConfig": {
+      "description": "RADIX-Lite 遗留配置兼容（端口 8011 等历史参数）。\n\nCX-O 已将 RADIX 子服务合并到主后端 8000，此配置节仅保留兼容字段，\n用于读取旧版配置文件或控制 legacy_parser 回退开关。",
+      "properties": {
+        "legacy_parser_enabled": {
+          "default": true,
+          "title": "Legacy Parser Enabled",
+          "type": "boolean"
+        },
+        "legacy_port": {
+          "default": 8011,
+          "title": "Legacy Port",
+          "type": "integer"
+        }
+      },
+      "title": "RadixConfig",
+      "type": "object"
+    },
+    "SenseVoiceStreamingConfig": {
+      "description": "SenseVoice 流式识别配置节：分块大小、跳跃长度与回看长度。",
+      "properties": {
+        "chunk_size": {
+          "default": 1024,
+          "title": "Chunk Size",
+          "type": "integer"
+        },
+        "hop_size": {
+          "default": 800,
+          "title": "Hop Size",
+          "type": "integer"
+        },
+        "look_back": {
+          "default": 8000,
+          "title": "Look Back",
+          "type": "integer"
+        }
+      },
+      "title": "SenseVoiceStreamingConfig",
+      "type": "object"
+    },
+    "ServiceConfig": {
+      "description": "通用服务连接配置节：服务地址、超时、连接池与心跳间隔。",
+      "properties": {
+        "url": {
+          "default": "",
+          "title": "Url",
+          "type": "string"
+        },
+        "http_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Http Url"
+        },
+        "timeout": {
+          "default": 30,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "pool_size": {
+          "default": 5,
+          "title": "Pool Size",
+          "type": "integer"
+        },
+        "reconnect_interval": {
+          "default": 5,
+          "title": "Reconnect Interval",
+          "type": "integer"
+        },
+        "heartbeat_interval": {
+          "default": 30,
+          "title": "Heartbeat Interval",
+          "type": "integer"
+        }
+      },
+      "title": "ServiceConfig",
+      "type": "object"
+    },
+    "ServicesConfig": {
+      "properties": {
+        "asr": {
+          "$ref": "#/$defs/ServiceConfig"
+        },
+        "tts": {
+          "$ref": "#/$defs/TTSServiceConfig"
+        },
+        "control_service_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Control Service Url"
+        },
+        "sensevoice_streaming": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SenseVoiceStreamingConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "vad": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VadConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "ServicesConfig",
+      "type": "object"
+    },
+    "SuspectConfig": {
+      "description": "可疑分级：用户维度风险分滑窗、阈值与升级封禁时长。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "score_per_hit": {
+          "default": 25,
+          "title": "Score Per Hit",
+          "type": "integer"
+        },
+        "threshold": {
+          "default": 75,
+          "title": "Threshold",
+          "type": "integer"
+        },
+        "window_sec": {
+          "default": 300,
+          "title": "Window Sec",
+          "type": "integer"
+        },
+        "escalate_block_sec": {
+          "default": 1800,
+          "title": "Escalate Block Sec",
+          "type": "integer"
+        }
+      },
+      "title": "SuspectConfig",
+      "type": "object"
+    },
+    "SystemConfig": {
+      "description": "系统服务配置节：服务监听主机、端口、调试开关、日志级别与工作进程数。",
+      "properties": {
+        "host": {
+          "default": "0.0.0.0",
+          "title": "Host",
+          "type": "string"
+        },
+        "port": {
+          "default": 8000,
+          "title": "Port",
+          "type": "integer"
+        },
+        "debug": {
+          "default": false,
+          "title": "Debug",
+          "type": "boolean"
+        },
+        "log_level": {
+          "default": "INFO",
+          "title": "Log Level",
+          "type": "string"
+        },
+        "workers": {
+          "default": 1,
+          "title": "Workers",
+          "type": "integer"
+        },
+        "leader_lock_path": {
+          "default": "",
+          "title": "Leader Lock Path",
+          "type": "string"
+        }
+      },
+      "title": "SystemConfig",
+      "type": "object"
+    },
+    "TTSConfig": {
+      "description": "TTS 配置节：Qwen3 统一编排的参数与参考音频资产目录。\n\nF5-TTS / Orpheus 旧引擎已随 Qwen3 迁移彻底移除（Task 7），不再保留\nmode/model_dir/orpheus 等旧字段。",
+      "properties": {
+        "mode": {
+          "default": "remote",
+          "title": "Mode",
+          "type": "string"
+        },
+        "device": {
+          "default": "cuda",
+          "title": "Device",
+          "type": "string"
+        },
+        "remote_url": {
+          "default": "http://127.0.0.1:5000",
+          "title": "Remote Url",
+          "type": "string"
+        },
+        "ref_audio_path": {
+          "default": "",
+          "title": "Ref Audio Path",
+          "type": "string"
+        },
+        "ref_text": {
+          "default": "",
+          "title": "Ref Text",
+          "type": "string"
+        },
+        "speed": {
+          "default": 1.0,
+          "title": "Speed",
+          "type": "number"
+        },
+        "cross_fade_duration": {
+          "default": 0.15,
+          "title": "Cross Fade Duration",
+          "type": "number"
+        },
+        "emotion_enabled": {
+          "default": true,
+          "title": "Emotion Enabled",
+          "type": "boolean"
+        },
+        "effects_enabled": {
+          "default": true,
+          "title": "Effects Enabled",
+          "type": "boolean"
+        },
+        "transitions_dir": {
+          "default": "data/voice_refs/transitions",
+          "title": "Transitions Dir",
+          "type": "string"
+        },
+        "transition_enabled": {
+          "default": true,
+          "title": "Transition Enabled",
+          "type": "boolean"
+        },
+        "transition_text": {
+          "default": "嗯，",
+          "title": "Transition Text",
+          "type": "string"
+        },
+        "ref_audio_assets_dir": {
+          "default": "data/ref_audio_assets",
+          "title": "Ref Audio Assets Dir",
+          "type": "string"
+        },
+        "allowed_ref_audio_dirs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Ref Audio Dirs",
+          "type": "array"
+        },
+        "max_ref_audio_size_mb": {
+          "default": 50,
+          "title": "Max Ref Audio Size Mb",
+          "type": "integer"
+        }
+      },
+      "title": "TTSConfig",
+      "type": "object"
+    },
+    "TTSServiceConfig": {
+      "properties": {
+        "url": {
+          "default": "http://127.0.0.1:5000",
+          "title": "Url",
+          "type": "string"
+        },
+        "timeout": {
+          "default": 120,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "ref_audio_path": {
+          "default": "",
+          "title": "Ref Audio Path",
+          "type": "string"
+        },
+        "ref_text": {
+          "default": "",
+          "title": "Ref Text",
+          "type": "string"
+        },
+        "model_type": {
+          "default": "qwen3",
+          "title": "Model Type",
+          "type": "string"
+        },
+        "speed": {
+          "default": 1.0,
+          "title": "Speed",
+          "type": "number"
+        },
+        "cross_fade_duration": {
+          "default": 0.15,
+          "title": "Cross Fade Duration",
+          "type": "number"
+        },
+        "emotion_enabled": {
+          "default": true,
+          "title": "Emotion Enabled",
+          "type": "boolean"
+        },
+        "effects_enabled": {
+          "default": true,
+          "title": "Effects Enabled",
+          "type": "boolean"
+        },
+        "default_emotion_intensity": {
+          "default": 0.5,
+          "title": "Default Emotion Intensity",
+          "type": "number"
+        },
+        "emotion_templates": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Emotion Templates"
+        }
+      },
+      "title": "TTSServiceConfig",
+      "type": "object"
+    },
+    "VadConfig": {
+      "description": "VAD 配置节（`services.vad`）：当前仅 `parallel` 子节被运行期消费。",
+      "properties": {
+        "parallel": {
+          "$ref": "#/$defs/VadParallelConfig"
+        }
+      },
+      "title": "VadConfig",
+      "type": "object"
+    },
+    "VadParallelConfig": {
+      "description": "并行 VAD 参数（`services.vad.parallel`）。\n\n默认值与 `server/api/routers/config.py::_get_default_vad_config()` 的\n`vad.parallel` 子节、`VADProcessor._PARALLEL_DEFAULTS` 逐键一致（防三套默认值\n漂移）；运行期唯一消费点是 `server/handlers/audio.py` 的网关启动读取。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "mode": {
+          "default": "hybrid",
+          "title": "Mode",
+          "type": "string"
+        },
+        "silence_threshold_ms": {
+          "default": 500,
+          "title": "Silence Threshold Ms",
+          "type": "integer"
+        },
+        "energy_threshold": {
+          "default": 500,
+          "title": "Energy Threshold",
+          "type": "number"
+        },
+        "subframe_ms": {
+          "default": 30,
+          "title": "Subframe Ms",
+          "type": "integer"
+        },
+        "webrtc_vote_ratio": {
+          "default": 0.5,
+          "title": "Webrtc Vote Ratio",
+          "type": "number"
+        },
+        "consistency_window_ms": {
+          "default": 500,
+          "title": "Consistency Window Ms",
+          "type": "integer"
+        },
+        "max_utterance_ms": {
+          "default": 30000,
+          "title": "Max Utterance Ms",
+          "type": "integer"
+        }
+      },
+      "title": "VadParallelConfig",
+      "type": "object"
+    },
+    "VectorConfig": {
+      "description": "向量检索配置节：启用开关、服务地址、集合名与嵌入参数。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "host": {
+          "default": "localhost",
+          "title": "Host",
+          "type": "string"
+        },
+        "port": {
+          "default": 6333,
+          "title": "Port",
+          "type": "integer"
+        },
+        "collection_name": {
+          "default": "cxo_memories",
+          "title": "Collection Name",
+          "type": "string"
+        },
+        "embedding_model": {
+          "default": "nomic-embed-text",
+          "title": "Embedding Model",
+          "type": "string"
+        },
+        "embedding_dimension": {
+          "default": 1024,
+          "title": "Embedding Dimension",
+          "type": "integer"
+        },
+        "api_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        }
+      },
+      "title": "VectorConfig",
+      "type": "object"
+    },
+    "VisionEnhancedConfig": {
+      "description": "视觉增强视频叙事记忆配置节（vision_enhanced，默认关闭，零侵入）。\n\n对应 public/config_template/radix_config.json 的 vision_enhanced 段。\n后端叙事记忆功能仅在 enabled=true 时生效；其余开关按下述默认值。缺失字段由\nPydantic default 补齐；越界数值字段在 _auto_fill_radix_config 中回退默认值\n（buffer_retention_sec 5-300、clip_max_sec 2-120、diff_threshold 0.01-1、\nevent_cooldown_sec 1-300、max_clips_per_hour 1-1000、filter_context_messages\n1-20、filter_timeout_seconds 2-30、filter_fail_mode ∈ passthrough|discard）。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "buffer_retention_sec": {
+          "default": 30,
+          "title": "Buffer Retention Sec",
+          "type": "integer"
+        },
+        "diff_threshold": {
+          "default": 0.08,
+          "title": "Diff Threshold",
+          "type": "number"
+        },
+        "event_cooldown_sec": {
+          "default": 15,
+          "title": "Event Cooldown Sec",
+          "type": "integer"
+        },
+        "max_clips_per_hour": {
+          "default": 12,
+          "title": "Max Clips Per Hour",
+          "type": "integer"
+        },
+        "pre_roll_sec": {
+          "default": 3,
+          "title": "Pre Roll Sec",
+          "type": "integer"
+        },
+        "post_roll_sec": {
+          "default": 6,
+          "title": "Post Roll Sec",
+          "type": "integer"
+        },
+        "clip_max_sec": {
+          "default": 10,
+          "title": "Clip Max Sec",
+          "type": "integer"
+        },
+        "narrative_memory_enabled": {
+          "default": true,
+          "title": "Narrative Memory Enabled",
+          "type": "boolean"
+        },
+        "temporal_fusion_enabled": {
+          "default": false,
+          "title": "Temporal Fusion Enabled",
+          "type": "boolean"
+        },
+        "ocr_keyframe_enabled": {
+          "default": true,
+          "title": "Ocr Keyframe Enabled",
+          "type": "boolean"
+        },
+        "require_vllm": {
+          "default": true,
+          "title": "Require Vllm",
+          "type": "boolean"
+        },
+        "frame_filter_enabled": {
+          "default": false,
+          "title": "Frame Filter Enabled",
+          "type": "boolean"
+        },
+        "filter_vlm_endpoint": {
+          "default": "",
+          "title": "Filter Vlm Endpoint",
+          "type": "string"
+        },
+        "filter_vlm_model": {
+          "default": "",
+          "title": "Filter Vlm Model",
+          "type": "string"
+        },
+        "filter_context_messages": {
+          "default": 6,
+          "title": "Filter Context Messages",
+          "type": "integer"
+        },
+        "filter_timeout_seconds": {
+          "default": 8.0,
+          "title": "Filter Timeout Seconds",
+          "type": "number"
+        },
+        "filter_fail_mode": {
+          "default": "passthrough",
+          "title": "Filter Fail Mode",
+          "type": "string"
+        }
+      },
+      "title": "VisionEnhancedConfig",
+      "type": "object"
+    },
+    "VoiceAssistantSection": {
+      "additionalProperties": false,
+      "description": "全双工语音助手增强配置节（对话 CoT / 异步工具 / 主动视觉，全部默认关闭）。",
+      "properties": {
+        "cot": {
+          "$ref": "#/$defs/VoiceCotConfig"
+        },
+        "async_tools": {
+          "$ref": "#/$defs/VoiceAsyncToolsConfig"
+        },
+        "proactive_vision": {
+          "$ref": "#/$defs/VoiceProactiveVisionConfig"
+        }
+      },
+      "title": "VoiceAssistantSection",
+      "type": "object"
+    },
+    "VoiceAsyncToolsConfig": {
+      "additionalProperties": false,
+      "description": "全双工间隙异步工具配置节（默认关闭）。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "max_pending": {
+          "default": 2,
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Max Pending",
+          "type": "integer"
+        },
+        "flush_on_gap": {
+          "default": true,
+          "title": "Flush On Gap",
+          "type": "boolean"
+        }
+      },
+      "title": "VoiceAsyncToolsConfig",
+      "type": "object"
+    },
+    "VoiceCotConfig": {
+      "additionalProperties": false,
+      "description": "语间 CoT（voice_think 工具）配置节（默认关闭）。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "tool_name": {
+          "default": "voice_think",
+          "title": "Tool Name",
+          "type": "string"
+        },
+        "endpoint": {
+          "default": "",
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "title": "Model",
+          "type": "string"
+        },
+        "timeout_ms": {
+          "default": 4000,
+          "maximum": 60000,
+          "minimum": 50,
+          "title": "Timeout Ms",
+          "type": "integer"
+        },
+        "max_tokens": {
+          "default": 512,
+          "maximum": 4096,
+          "minimum": 16,
+          "title": "Max Tokens",
+          "type": "integer"
+        },
+        "max_concurrent": {
+          "default": 1,
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Max Concurrent",
+          "type": "integer"
+        },
+        "thinking_field": {
+          "default": "chat_template_kwargs",
+          "title": "Thinking Field",
+          "type": "string"
+        },
+        "thinking_param": {
+          "default": "enable_thinking",
+          "title": "Thinking Param",
+          "type": "string"
+        }
+      },
+      "title": "VoiceCotConfig",
+      "type": "object"
+    },
+    "VoiceProactiveVisionConfig": {
+      "additionalProperties": false,
+      "description": "全双工主动视觉配置节（默认关闭）。",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "max_bytes": {
+          "default": 409600,
+          "maximum": 5242880,
+          "minimum": 1024,
+          "title": "Max Bytes",
+          "type": "integer"
+        },
+        "max_age_ms": {
+          "default": 1500,
+          "maximum": 10000,
+          "minimum": 100,
+          "title": "Max Age Ms",
+          "type": "integer"
+        },
+        "prefill_on_frame": {
+          "default": false,
+          "title": "Prefill On Frame",
+          "type": "boolean"
+        }
+      },
+      "title": "VoiceProactiveVisionConfig",
+      "type": "object"
+    },
+    "WeaviateConfig": {
+      "properties": {
+        "host": {
+          "default": "localhost",
+          "title": "Host",
+          "type": "string"
+        },
+        "port": {
+          "default": 8080,
+          "title": "Port",
+          "type": "integer"
+        },
+        "grpc_port": {
+          "default": 50051,
+          "title": "Grpc Port",
+          "type": "integer"
+        },
+        "embedded": {
+          "default": false,
+          "title": "Embedded",
+          "type": "boolean"
+        },
+        "vector_size": {
+          "default": 1024,
+          "title": "Vector Size",
+          "type": "integer"
+        },
+        "schema_class": {
+          "default": "CXOMemory",
+          "title": "Schema Class",
+          "type": "string"
+        },
+        "api_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        }
+      },
+      "title": "WeaviateConfig",
+      "type": "object"
+    }
+  },
+  "_note": "原 c:/CX-O/config/default.yaml 与 config/validation.py 已不存在，配置源统一并入 UnifiedConfig；本文件即其顶层节视图（与 unified_config.schema.json 同源生成）。"
 }

@@ -1,0 +1,105 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cxo.local/schema/firewall_limits.schema.json",
+  "title": "FirewallLimitsAndDanmakuSource",
+  "description": "防火墙限频阈值（limits.firewall，5 键）与弹幕源采集（meeting.danmaku_source，5 键）配置数据契约（@version 1.0.0）。这两节是「代码有字段但契约缺失」的补齐项（对账表 D-9 / D-10）：limits.firewall 是防火墙限频/去重/长度的**唯一真实消费点**（server/services/firewall.py::FirewallService.__init__ 逐键读取），meeting.danmaku_source 是弹幕源装配的**唯一真实来源**（server/main.py 装配弹幕连接器）。默认值与源真理 server/config.py::FirewallLimitsConfig / ::DanmakuSourceConfig 逐键一致；两节均可整节缺省，缺省等价全默认。",
+  "version": "1.0.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "limits": {
+      "type": "object",
+      "description": "顶层 limits 节（仅约束其中的 firewall 子节；其余 limits.* 子节由各自契约承接，此处放行）。",
+      "additionalProperties": true,
+      "properties": {
+        "firewall": { "$ref": "#/definitions/limitsFirewall" }
+      }
+    },
+    "meeting": {
+      "type": "object",
+      "description": "顶层 meeting 节（仅约束其中的 danmaku_source 子节；其余 meeting.* 子节由各自契约承接，此处放行）。",
+      "additionalProperties": true,
+      "properties": {
+        "danmaku_source": { "$ref": "#/definitions/meetingDanmakuSource" }
+      }
+    }
+  },
+  "definitions": {
+    "limitsFirewall": {
+      "title": "FirewallLimitsConfig",
+      "description": "防火墙限频/去重/长度阈值。源真理 server/config.py::FirewallLimitsConfig（5 字段，Pydantic 默认值）；消费者为 server/services/firewall.py::FirewallService.__init__。注意：源码**未做钳制/校验**，本契约给出的下界为语义下界（越界值不阻断加载），实际判定口径由消费点决定。",
+      "type": "object",
+      "required": ["max_message_length", "max_messages_per_second", "max_messages_per_minute", "duplicate_threshold", "duplicate_window_seconds"],
+      "additionalProperties": false,
+      "properties": {
+        "max_message_length": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10000,
+          "description": "单条弹幕最大长度（归一化后的字符数）。超长判定为拦截（原因桶 length）。默认 10000。"
+        },
+        "max_messages_per_second": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 5.0,
+          "description": "全局每秒最大收帧数。1 秒滑窗内超过该值判定为拦截（原因桶 rate_limit）。默认 5.0。"
+        },
+        "max_messages_per_minute": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 100,
+          "description": "单用户每分钟最大条数。60 秒滑窗内超过该值判定为拦截（原因桶 rate_limit）。默认 100。"
+        },
+        "duplicate_threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 3,
+          "description": "重复内容阈值：去重窗口内同一归一化文本出现次数达该值即拦截（原因桶 duplicate）。默认 3。"
+        },
+        "duplicate_window_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 30,
+          "description": "去重滑窗时长（秒）。默认 30。"
+        }
+      }
+    },
+    "meetingDanmakuSource": {
+      "title": "DanmakuSourceConfig",
+      "description": "互动空间观众弹幕源采集配置。源真理 server/config.py::DanmakuSourceConfig（5 字段）；装配点为 server/main.py（type=none 时零侵入，不启动采集器）；枚举外取值由 _auto_fill_meeting_config 回退 none 并告警。",
+      "type": "object",
+      "required": ["type", "host", "port", "room_id", "websocket_url"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["none", "bilibili", "rdf"],
+          "default": "none",
+          "description": "弹幕源类型。none=不启用（零侵入）/ bilibili=连接 B 站直播间弹幕（用 host/port/room_id）/ rdf=通用 WebSocket 文本行弹幕（用 websocket_url）。枚举外取值回退 none 并记录 CONFIG_FIELD_OUT_OF_RANGE 告警。"
+        },
+        "host": {
+          "type": "string",
+          "default": "",
+          "description": "弹幕源主机（type=bilibili 时使用；为空表示由连接器按房间初始化结果自行解析）。"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 0,
+          "description": "弹幕源端口（type=bilibili 时使用；0 表示由连接器按房间初始化结果自行解析）。"
+        },
+        "room_id": {
+          "type": "string",
+          "default": "",
+          "description": "直播间号（type=bilibili 时使用）。"
+        },
+        "websocket_url": {
+          "type": "string",
+          "default": "",
+          "description": "通用 WebSocket 地址（type=rdf 时使用）。"
+        }
+      }
+    }
+  }
+}

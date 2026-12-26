@@ -126,7 +126,7 @@ function Toggle(props: { checked: boolean; onChange: (v: boolean) => void; label
     >
       <span
         className={cn(
-          'absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all duration-fast',
+          'absolute top-0.5 h-5 w-5 rounded-full bg-white transition-[left] duration-fast',
           props.checked ? 'left-[1.375rem]' : 'left-0.5',
         )}
       />
@@ -1709,7 +1709,7 @@ function EvolutionSection() {
                   <div className="flex w-40 items-center gap-2">
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[rgba(255,255,255,0.1)]">
                       <div
-                        className="h-full rounded-full bg-primary transition-all duration-fast"
+                        className="h-full rounded-full bg-primary transition-[width] duration-fast"
                         style={{ width: `${Math.min(100, progress)}%` }}
                       />
                     </div>

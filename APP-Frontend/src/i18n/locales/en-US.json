@@ -7,7 +7,43 @@
     "confirm": "Confirm",
     "cancel": "Cancel",
     "save": "Save",
-    "retry": "Retry"
+    "retry": "Retry",
+    "empty": {
+      "noData": "No data yet",
+      "noDanmaku": "No danmaku yet",
+      "noDanmakuHint": "Recent danmaku appears here in real time once the live connection is up",
+      "noReply": "No reply yet",
+      "noReplyHint": "AI replies are typed out here as subtitles",
+      "notConnected": "Not connected"
+    }
+  },
+  "firewall": {
+    "decision": {
+      "allow": "Allowed",
+      "suspect": "Suspect",
+      "block": "Blocked"
+    },
+    "action": {
+      "pass": "Pass",
+      "drop": "Drop",
+      "withdraw": "Withdraw"
+    },
+    "source": {
+      "live": "Live danmaku",
+      "platform": "Platform danmaku",
+      "autonomy": "Autonomy publish"
+    },
+    "reason": {
+      "rate_limit": "Rate limit",
+      "duplicate": "Duplicate content",
+      "length": "Abnormal length",
+      "pattern": "Pattern matched",
+      "user": "User blocked",
+      "suspect": "Suspect escalation",
+      "prompt_injection": "Prompt injection",
+      "llm_timeout": "Model timeout",
+      "unknown": "Other"
+    }
   },
   "errorBoundary": {
     "title": "Something went wrong",
@@ -48,7 +84,107 @@
       "tuner": "Tuner",
       "cluster": "Cluster",
       "cxfc": "CXFC Console",
-      "knowledge": "Knowledge Base"
+      "knowledge": "Knowledge Base",
+      "firewall": "Firewall"
+    },
+    "firewall": {
+      "title": "Firewall",
+      "subtitle": "Danmaku moderation policy, blocklist and dispositions",
+      "refresh": "Refresh",
+      "refreshing": "Refreshing…",
+      "stats": {
+        "title": "Hit statistics",
+        "desc": "Auto-refreshes every 30 seconds and updates instantly on firewall_stats events",
+        "loading": "Loading statistics…",
+        "loadFailed": "Failed to load statistics",
+        "allowed": "Allowed",
+        "blocked": "Blocked",
+        "suspect": "Suspect",
+        "llmTimeout": "Model timeout fallbacks",
+        "injection": "Injection events",
+        "blocklist": "Blocklist",
+        "degraded": "Moderation degraded",
+        "degradedYes": "Yes",
+        "degradedNo": "No"
+      },
+      "policy": {
+        "title": "Moderation policy",
+        "desc": "Applied immediately after saving (hot reload), no restart needed",
+        "loading": "Loading policy…",
+        "loadFailed": "Failed to load policy; built-in defaults are shown",
+        "rulesTitle": "Rule firewall",
+        "rulesDesc": "Fast screening by rate, duplicates, length and patterns",
+        "enabled": "Enable rule firewall",
+        "maxPerSecond": "Max per second",
+        "maxPerMinute": "Max per minute",
+        "duplicateThreshold": "Duplicate threshold",
+        "blockedPatterns": "Blocked patterns (one per line)",
+        "blockedPatternsHint": "Overlong or nested-quantifier patterns are rejected by the backend and counted",
+        "llmTitle": "Model moderation",
+        "llmDesc": "Review danmaku with the main model or an independent model",
+        "llmEnabled": "Enable model moderation",
+        "llmMode": "Moderation mode",
+        "llmModeMain": "Main model",
+        "llmModeIndependent": "Independent model",
+        "llmModel": "Independent model name",
+        "llmEndpoint": "Independent model endpoint",
+        "llmTimeout": "Moderation timeout (ms)",
+        "badgerTitle": "Honey badger",
+        "badgerDesc": "Bite, canary and suspect escalation",
+        "biteEnabled": "Enable bite (retort + withdraw + block)",
+        "canaryEnabled": "Enable canary sentinel",
+        "suspectThreshold": "Suspect escalation threshold",
+        "save": "Save policy",
+        "saving": "Saving…",
+        "saved": "Policy saved",
+        "saveFailed": "Failed to save policy"
+      },
+      "blocklist": {
+        "title": "Blocklist",
+        "desc": "Blocked on hit; leave duration empty for a permanent block",
+        "loading": "Loading blocklist…",
+        "loadFailed": "Failed to load blocklist",
+        "userId": "User ID",
+        "userIdPlaceholder": "Required, e.g. bilibili:1234",
+        "reason": "Reason",
+        "reasonPlaceholder": "Optional, why this user is blocked",
+        "duration": "Duration (seconds)",
+        "durationPlaceholder": "Optional, empty means permanent",
+        "add": "Add",
+        "adding": "Adding…",
+        "added": "Added to blocklist",
+        "addFailed": "Failed to add",
+        "removed": "Unblocked",
+        "removeFailed": "Failed to unblock",
+        "empty": "The blocklist is empty",
+        "emptyHint": "No blocked users yet; entries appear automatically after malicious hits",
+        "colUser": "User",
+        "colReason": "Reason",
+        "colExpires": "Expires",
+        "colActions": "Actions",
+        "permanent": "Permanent",
+        "remove": "Unblock",
+        "removeConfirm": "Confirm unblock",
+        "removeConfirmTitle": "Unblock this user?",
+        "removeConfirmDesc": "After unblocking, this user's new danmaku goes through moderation again."
+      },
+      "rejected": {
+        "title": "Rejected content",
+        "desc": "Dispositions in reverse chronological order",
+        "loading": "Loading records…",
+        "loadFailed": "Failed to load records",
+        "empty": "No dispositions yet",
+        "emptyHint": "Blocked or suspect content shows up here",
+        "colTime": "Time",
+        "colSource": "Source",
+        "colUser": "User",
+        "colContent": "Content",
+        "colReason": "Reason",
+        "colAction": "Action",
+        "range": "{{from}}-{{to}} of {{total}}",
+        "prev": "Previous",
+        "next": "Next"
+      }
     },
     "neko": {
       "subtitle": "Bridge to the neko plugin runtime and plugin store",
@@ -1204,7 +1340,12 @@
       "disconnect": "Disconnect",
       "danmakuOn": "Danmaku On",
       "danmakuOff": "Danmaku Off",
-      "clear": "Clear"
+      "clear": "Clear",
+      "statsEmpty": "No danmaku data yet",
+      "statsEmptyHint": "Nothing received yet; statistics start once the live connection is up",
+      "wsDisconnectConfirmTitle": "Disconnect the Live WS connection?",
+      "wsDisconnectConfirmDesc": "Target: the Live WS connection of this page. Consequence: danmaku and subtitles stop arriving immediately, uptime and rate fall back to disconnected, and you can reconnect at any time.",
+      "wsDisconnectConfirm": "Disconnect Live WS"
     },
     "liveOverlay": {
       "title": "Live Overlay",
@@ -1213,7 +1354,9 @@
       "avatarZone": "Avatar Zone",
       "danmakuZone": "Danmaku Zone",
       "audioZone": "Audio Status",
-      "obsHint": "OBS Browser Source · Transparent"
+      "obsHint": "OBS Browser Source · Transparent",
+      "waitingFirstFrame": "Waiting for the first frame…",
+      "firstFrameHint": "Danmaku and subtitles render here as soon as the first frame arrives"
     },
     "avatarSource": {
       "obsHint": "Avatar Source · OBS Browser Source"
@@ -1543,19 +1686,29 @@
     "status": {
       "connected": "Connected",
       "connecting": "Disconnected",
-      "reconnecting": "Reconnecting"
+      "reconnecting": "Reconnecting",
+      "degraded": "Moderation degraded"
     },
     "pause": "Pause scroll",
     "resume": "Resume scroll",
     "clear": "Clear",
     "alwaysOnTop": "Always on top",
     "clickThrough": "Click-through",
-    "clickThroughHint": "Window becomes non-interactive; restore via tray menu (main-process entry pending)",
+    "clickThroughHint": "Window becomes non-interactive; restore via tray menu \"Disable danmaku click-through\" or the global shortcut Ctrl/Cmd+Shift+D",
+    "clickThroughRecover": "Click-through is on · Restore interaction via the tray menu \"Disable danmaku click-through\" or Ctrl/Cmd+Shift+D",
     "opacity": "Background opacity",
     "hideWindow": "Hide window",
     "empty": "No danmaku yet. Waiting for live messages…",
     "pausedBuffer": "Paused · {{count}} buffered",
-    "anonymous": "Anonymous"
+    "anonymous": "Anonymous",
+    "bite": {
+      "title": "Honey badger bite",
+      "target": "at {{user}}"
+    },
+    "gift": "{{user}} sent {{gift}} ×{{num}}",
+    "giftUnknown": "a gift",
+    "enter": "{{user}} entered the room",
+    "blockedBadge": "{{count}} blocked"
   },
   "connection": {
     "checking": "Checking backend connection...",

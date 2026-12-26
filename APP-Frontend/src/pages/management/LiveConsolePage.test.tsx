@@ -74,11 +74,14 @@ describe('LiveConsolePage 直播控制台页', () => {
     expect(screen.getByText('正常')).toBeInTheDocument();
   });
 
-  it('连接态按钮：已连接时点击断开、未连接时点击连接', () => {
+  it('连接态按钮：已连接时二次确认后断开、未连接时点击连接', () => {
     render(<LiveConsolePage />);
 
-    const btn = screen.getByText('断开');
-    fireEvent.click(btn);
+    // 断开 Live WS 属「断开类」操作：先弹二次确认，未确认不调用
+    fireEvent.click(screen.getByText('断开'));
+    expect(liveWs.disconnect).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveTextContent('断开 Live WS 连接？');
+    fireEvent.click(screen.getByRole('button', { name: '确认断开 Live WS' }));
     expect(liveWs.disconnect).toHaveBeenCalledTimes(1);
 
     liveWs.isConnected = false;
@@ -145,5 +148,26 @@ describe('LiveConsolePage 直播控制台页', () => {
     render(<LiveConsolePage />);
 
     expect(await screen.findAllByText('查询失败')).not.toHaveLength(0);
+  });
+
+  it('首屏加载骨架 → 真实值；无弹幕时展示空态引导（H5）', async () => {
+    render(<LiveConsolePage />);
+
+    // 首屏：后端健康与直播客户端两块以骨架占位（animate-pulse）
+    expect(document.querySelectorAll('.animate-pulse').length).toBeGreaterThan(0);
+
+    // 查询完成后骨架退场，健康状态显示真实值
+    expect(await screen.findByText('正常')).toBeInTheDocument();
+    expect(document.querySelectorAll('.animate-pulse')).toHaveLength(0);
+
+    // 无弹幕：统计区出现空态标题与引导，不是空白区域
+    expect(screen.getByText('暂无弹幕数据')).toBeInTheDocument();
+    expect(screen.getByText(/连接直播并开播后自动统计/)).toBeInTheDocument();
+
+    // 收到弹幕后空态消失
+    act(() => {
+      liveWs.onDanmaku?.({ id: 'd9', content: '空态退场' });
+    });
+    expect(screen.queryByText('暂无弹幕数据')).not.toBeInTheDocument();
   });
 });

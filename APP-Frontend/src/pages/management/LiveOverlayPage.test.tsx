@@ -10,6 +10,7 @@ import type { LiveDanmakuData } from '@/hooks/useLiveWebSocket';
  * PetAvatar 打桩（避免加载 Live2D 运行时）。
  */
 const liveWs = vi.hoisted(() => ({
+  isConnected: true,
   onDanmaku: undefined as ((d: LiveDanmakuData) => void) | undefined,
   onStreamContent: undefined as ((c: string) => void) | undefined,
   options: undefined as Record<string, unknown> | undefined,
@@ -31,7 +32,7 @@ vi.mock('@/hooks/useLiveWebSocket', () => ({
     liveWs.onStreamContent = options.onStreamContent;
     liveWs.options = options as Record<string, unknown>;
     return {
-      isConnected: true,
+      isConnected: liveWs.isConnected,
       connectionCount: 1,
       sendMessage: vi.fn(),
       sendAudio: vi.fn(),
@@ -75,6 +76,7 @@ describe('LiveOverlayPage 直播分屏页（管理窗预览）', () => {
     cleanup();
     vi.clearAllMocks();
     vi.unstubAllGlobals();
+    liveWs.isConnected = true;
     liveWs.onDanmaku = undefined;
     liveWs.onStreamContent = undefined;
     liveWs.options = undefined;
@@ -126,5 +128,29 @@ describe('LiveOverlayPage 直播分屏页（管理窗预览）', () => {
     });
     // 字幕打字机完成
     expect(screen.getByText('分屏字幕内容')).toBeInTheDocument();
+  });
+
+  it('首帧骨架 → 首帧后退场；字幕空态在无回复时可见（H5）', () => {
+    render(<LiveOverlayPage />);
+
+    // 首帧未到：弹幕区以骨架占位，字幕区给出可见空态提示
+    expect(document.querySelectorAll('.animate-pulse').length).toBeGreaterThan(0);
+    expect(screen.getByText(/暂无回复/, { selector: 'span' })).toBeInTheDocument();
+
+    // 首帧到达：骨架退场，字幕空态消失
+    act(() => {
+      liveWs.onStreamContent?.('首帧字幕');
+    });
+    expect(document.querySelectorAll('.animate-pulse')).toHaveLength(0);
+    expect(screen.queryByText(/暂无回复/, { selector: 'span' })).not.toBeInTheDocument();
+  });
+
+  it('未连接时弹幕区展示空态而非骨架（无连接/无回复）', () => {
+    liveWs.isConnected = false;
+    render(<LiveOverlayPage />);
+
+    expect(screen.getAllByText('暂无弹幕').length).toBeGreaterThan(0);
+    expect(screen.getByText('未连接')).toBeInTheDocument();
+    expect(document.querySelectorAll('.animate-pulse')).toHaveLength(0);
   });
 });

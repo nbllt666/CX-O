@@ -179,7 +179,7 @@ export function KnowledgeUploadPanel({ agentId, onUploaded }: KnowledgeUploadPan
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-[rgba(255,255,255,0.08)]">
               <div
-                className="h-full bg-[var(--color-primary)] transition-all"
+                className="h-full bg-[var(--color-primary)] transition-[width] duration-fast"
                 style={{ width: `${progress}%` }}
               />
             </div>

@@ -32,6 +32,8 @@
 | `dream_status.schema.json` | GET /dream/status 响应（spec `add-dream-engine-embedded` 冻结决策；disabled 仅 `{"status":"disabled"}`，启用后 status idle/dreaming/purge_scheduled + enabled + last_session_at + stats） | P0 | ✅ s0201 补全 |
 | `dream_physio_config.schema.json` | CX-O-Dream 生理信号接入配置（spec `add-dream-physio-heartrate` 冻结决策；源真理 `c:/CX-O/CX-O-SERVER/server/autonomy/dream/config.py` PhysioConfig，store_raw_hr 枚举强制 `[false]` 隐私红线 R6） | P0 | ✅ s0201 补全 |
 | `sleep_sensor_state.schema.json` | GET /physio/sleep 响应（spec `add-dream-physio-heartrate` 冻结决策；源真理 `sleep_sensor.py` SleepSensor.snapshot()，state 枚举 AWAKE/DROWSY/ASLEEP/AWAY + confidence + signals[{name,weight,value,available}]） | P0 | ✅ s0201 补全 |
+| `firewall_decision.schema.json` | 弹幕防火墙判定与广播帧（spec `harden-danmaku-firewall-honeybadger` Task 7A；源真理 `server/services/firewall_v3.py::ModerationDecision` + `server/services/live_client.py` 的 `danmaku`/`danmaku_removed`/`danmaku_bite`/`firewall_stats` 四帧） | P0 | ✅ Task 7A 补全（CHANGELOG 1.21.0） |
+| `firewall_limits.schema.json` | 防火墙限频阈值 + 弹幕源采集（spec `harden-danmaku-firewall-honeybadger` Task 7A；源真理 `server/config.py::FirewallLimitsConfig`（5 键，`firewall.py` 唯一真实消费点）+ `::DanmakuSourceConfig`（5 键，`main.py` 装配点）） | P0 | ✅ Task 7A 补全（CHANGELOG 1.21.0） |
 
 ### Qwen3 TTS 数据契约清单（spec `cosyvoice2-primary-qwen3tts-base-fallback`）
 
@@ -48,9 +50,9 @@
 
 ## 契约可验证性（rules-3 §五）
 
-- **测试套件**：s0601 补全的 3 个 schema 已有对应测试（tests/test_models_acp.py / tests/test_api_response.py / tests/test_router_websocket.py）
-- **合规 rubric**：s0601 补全的 3 个 schema 已在 `_contractVerifiability` 字段记录 rubric
-- **self_test**：T15 全量回归 4900 passed 含 s0601 补全 schema 对应的所有测试
+- **测试套件**：s0601 补全的 3 个 schema 已有对应测试（tests/test_models_acp.py / tests/test_api_response.py / tests/test_router_websocket.py）；本轮 `firewall_decision` / `firewall_limits` / `config_template/firewall_v3` 三份契约由 `CX-O-SERVER/tests/test_contracts_firewall.py`（29 用例）覆盖——合法/非法样例、默认值与 Pydantic 模型及 `normalize_v3_config` 的逐键比对、`.pyi` ast 解析与端点/异常声明
+- **合规 rubric**：s0601 补全的 3 个 schema 已在 `_contractVerifiability` 字段记录 rubric；本轮三份防火墙契约的 rubric = ①`Draft7Validator.check_schema` 通过 ②`version` 与 description 内 `@version` 一致 ③默认值与源真理逐键一致 ④非法样例（枚举越界/缺必填/超范围/多余段）被拒
+- **self_test**：T15 全量回归 4900 passed 含 s0601 补全 schema 对应的所有测试；本轮 `test_contracts_firewall.py` 29 passed（2026-12-26）
 
 ## 字段描述规范
 

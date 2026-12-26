@@ -35,7 +35,7 @@ export interface TrackManagerProps {
 }
 
 const selectClassName =
-  'w-full px-2 py-1.5 text-sm rounded-[var(--radius-lg)] bg-[var(--glass-surface)] text-[var(--color-text-primary)] border border-[var(--glass-border)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-transparent transition-all';
+  'w-full px-2 py-1.5 text-sm rounded-[var(--radius-lg)] bg-[var(--glass-surface)] text-[var(--color-text-primary)] border border-[var(--glass-border)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-transparent transition-colors duration-fast';
 
 export function TrackManager({ score, onDispatch, mixDebounceMs = 300 }: TrackManagerProps) {
   // 防抖 dispatch（set_track_mix 滑杆连续微调合并为一次）

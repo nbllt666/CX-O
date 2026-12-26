@@ -709,3 +709,86 @@ export interface PhysioConfig {
   base_hr_learning: boolean;
   store_raw_hr: boolean;
 }
+
+// ── 弹幕防火墙运营面（对齐 CX-O-SERVER/server/api/routers/firewall.py） ──
+
+/** 防火墙统计快照（GET /api/firewall/stats 的 stats 字段） */
+export interface FirewallStats {
+  /** 放行总数 */
+  allowed: number;
+  /** 拦截总数 */
+  blocked: number;
+  /** 可疑总数（放行但计风险分） */
+  suspect: number;
+  /** 模型复核超时降级次数 */
+  llm_timeout: number;
+  /** 注入事件计数 */
+  injection_detected: number;
+  /** 当前有效黑名单条目数 */
+  blocklist_size: number;
+  /** 按命中原因分桶 */
+  blocked_by_reason?: Record<string, number>;
+  /** 按来源通道分桶 */
+  blocked_by_source?: Record<string, number>;
+  /** 被 ReDoS 护栏拒绝的规则数 */
+  patterns_rejected?: number;
+  /** 处置留痕落库跳过次数 */
+  persist_skipped?: number;
+  /** 规则防火墙总开关（服务侧回显） */
+  enabled?: boolean;
+  /** 已编译规则数 */
+  patterns_count?: number;
+}
+
+/** 黑名单条目（GET/POST /api/firewall/blocklist 的 items/item） */
+export interface FirewallBlockEntry {
+  /** 用户标识（拉黑主键） */
+  user_id: string;
+  /** 拉黑原因 */
+  reason: string;
+  /** 到期时间戳（秒）；null 表示永久封禁 */
+  expires_at: number | null;
+  /** 创建时间戳（秒） */
+  created_at: number;
+}
+
+/** 新增黑名单请求体（POST /api/firewall/blocklist） */
+export interface FirewallBlockPayload {
+  /** 用户标识（必填，后端 422 校验） */
+  user_id: string;
+  /** 拉黑原因（可选） */
+  reason?: string;
+  /** 封禁时长（秒）；null 表示永久封禁 */
+  duration_sec?: number | null;
+}
+
+/** 处置留痕条目（GET /api/firewall/rejected 的 items） */
+export interface FirewallRejectedItem {
+  /** 处置时间戳（秒） */
+  ts: number;
+  /** 来源通道：live / meeting / gate 等 */
+  source: string;
+  user_id: string;
+  username: string;
+  /** 原始弹幕原文 */
+  content: string;
+  /** 命中原因（后端类别键或可读描述） */
+  reason: string;
+  /** 三档判定：allow / suspect / block */
+  decision: string;
+  /** 风险分 0-100 */
+  risk: number;
+  /** 处置动作：pass / drop / withdraw */
+  action: string;
+  /** 服务端消息标识 */
+  msg_id: string;
+}
+
+/** 处置留痕分页结果（GET /api/firewall/rejected） */
+export interface FirewallRejectedPage {
+  items: FirewallRejectedItem[];
+  total: number;
+}
+
+/** 模型审核模式（services.firewall_v3.interrupt.mode） */
+export type FirewallModerationMode = 'main_llm' | 'independent_llm';

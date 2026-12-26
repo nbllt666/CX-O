@@ -3,7 +3,12 @@
 源真理: 后端视觉增强视频叙事记忆功能（vision_enhanced 配置段）
 完成 Skill: s0201
 当前状态: 种子——仅含 POST /api/vision/clip 代表性端点与核心类型
-@version 1.0.1  # PATCH：追加帧过滤三态契约 FrameFilterDecision/FilterFrameRequest/FilterFrameResponse（spec add-vlm-frame-filter-face-match，纯新增声明，未动既有内容）；1.0.0 种子
+@version 2.0.0  # MAJOR：VisionClipResponse 由「异步叙事产出契约」校正为「基座端点真实返回」——
+    clip_id 必填→可选（enabled=false 只返回 accepted=false），narrative/ok 转 @deprecated；
+    影响范围 = 0（种子存根，全仓无按旧形状实现的调用方），无下游需适配。
+    VisionEventMeta/VideoClip 由 server/api/routers/vision.py 同名 Pydantic 模型宿主。
+    1.0.1 PATCH：追加帧过滤三态契约 FrameFilterDecision/FilterFrameRequest/FilterFrameResponse；
+    1.0.0 种子
 """
 
 from typing import Literal, Optional, Union
@@ -12,7 +17,11 @@ from pydantic import BaseModel
 
 
 class VisionEventMeta(BaseModel):
-    """视觉事件元信息：事件类型、时间戳与来源。"""
+    """视觉事件元信息：事件类型、时间戳与来源。
+
+    实现侧宿主：`server/api/routers/vision.py::VisionEventMeta`（Pydantic 模型，同字段）。
+    `event_type` 在实现侧以自由字符串接收（multipart Form），不按下列枚举校验。
+    """
     event_type: Literal[
         'scene_change', 'user_action', 'emotion_shift', 'focus_mode',
         'user_idle', 'user_left', 'user_returned', 'sleep_detected'
@@ -22,7 +31,10 @@ class VisionEventMeta(BaseModel):
 
 
 class VideoClip(BaseModel):
-    """视频片段：围绕事件前后滚动缓冲捕获的原始段元信息。"""
+    """视频片段：围绕事件前后滚动缓冲捕获的原始段元信息。
+
+    实现侧宿主：`server/api/routers/vision.py::VideoClip`（Pydantic 模型，同字段）。
+    """
     source: Literal['camera', 'screen']  # 片段来源
     start_ts: float  # 片段起始时间戳
     end_ts: float  # 片段结束时间戳
@@ -53,10 +65,19 @@ class VisionClipRequest(BaseModel):
 
 
 class VisionClipResponse(BaseModel):
-    """POST /api/vision/clip 响应体。"""
-    clip_id: str  # 生成的片段 ID
-    narrative: Optional[NarrativeSummary] = None  # 叙事摘要（narrative_memory_enabled=true 时存在）
-    ok: bool = True
+    """POST /api/vision/clip 响应体 data 段（由 APIResponse 信封包裹）。
+
+    实现侧宿主：`server/api/routers/vision.py::VisionClipResponse`（`response_model=
+    APIResponse[VisionClipResponse]`）。字段以**真实返回**为准：
+    `vision_enhanced.enabled=false` 时仅 `accepted=false`；已入队时为
+    `accepted/clip_id/pending/dropped`。
+    """
+    accepted: bool = True  # 是否接受该片段（enabled=false 时为 false）
+    clip_id: Optional[str] = None  # 生成的片段 ID
+    pending: Optional[int] = None  # 队列中待处理条目数
+    dropped: Optional[int] = None  # 队列累计丢弃条目数
+    narrative: Optional[NarrativeSummary] = None  # @deprecated 基座端点不产出（异步 consumer 消费，恒为 None）
+    ok: bool = True  # @deprecated 与 accepted 等价；基座端点不单独产出该键
 
 
 async def create_vision_clip(request: VisionClipRequest) -> VisionClipResponse:

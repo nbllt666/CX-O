@@ -26,6 +26,7 @@ import {
 import { cxfcApi } from '@/api/clients/cxfc';
 import type { CxfcDiscoveredPlugin, CxfcPlugin, CxfcSkill } from '@/api/types';
 import { cn } from '@/lib/utils';
+import { SkeletonList } from '@/components/ui-v2';
 
 type TabKey = 'plugins' | 'skills' | 'discover';
 
@@ -241,9 +242,7 @@ export default function PluginsPage() {
       </div>
 
       {isLoading ? (
-        <div className="glass-panel p-8 text-center text-sm text-muted-foreground">
-          {t('common.loading')}
-        </div>
+        <SkeletonList rows={3} label={t('common.loading')} />
       ) : loadError ? (
         <div className="glass-panel space-y-3 p-8 text-center">
           <p className="text-sm text-red-400">{t('management.common.loadFailed')}</p>

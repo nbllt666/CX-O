@@ -1,0 +1,137 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://cxo.local/config_template/firewall_v3.schema.json",
+  "title": "FirewallV3Config",
+  "description": "弹幕防火墙 v3（LLM 审核 + 蜜獾反击 / 金丝雀 + 可疑分级）配置契约（@version 1.0.0）。源真理：server/services/firewall_v3.py::_default_config() 与 normalize_v3_config()。全部默认值与钳制区间与源码逐键一致：越界/非法类型一律回退默认值（不抛异常，配置错误不得拖垮弹幕热路径）。落点为 config/settings.json 的 services.firewall_v3 节（UnifiedConfig.firewall_v3 / config_hot_reload 挂载）。",
+  "version": "1.0.0",
+  "type": "object",
+  "required": ["interrupt", "bite", "canary", "suspect"],
+  "additionalProperties": false,
+  "properties": {
+    "interrupt": {
+      "type": "object",
+      "description": "模型审核调用段。整节非 dict 时回退默认。",
+      "required": ["enabled", "mode", "main_llm", "independent_llm", "rules"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "审核总开关。false 时 judge_many 直接返回规则放行（level=allow, reason=rule_disabled, source=rule），零模型调用。"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["main_llm", "independent_llm"],
+          "default": "main_llm",
+          "description": "审核通道。main_llm=复用项目统一 LLM 客户端；independent_llm=调 OpenAI 兼容 endpoint。枚举外回退 main_llm。"
+        },
+        "main_llm": {
+          "type": "object",
+          "description": "主模型通道配置（mode=main_llm 时生效）。",
+          "required": ["enabled", "model", "prompt"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true, "description": "主模型通道开关。" },
+            "model": { "type": "string", "default": "", "description": "覆盖模型名；空串表示沿用 agent 配置的默认模型。" },
+            "prompt": { "type": "string", "default": "", "description": "审核提示词；空串使用内置 DEFAULT_MODERATION_PROMPT。" }
+          }
+        },
+        "independent_llm": {
+          "type": "object",
+          "description": "独立模型通道配置（mode=independent_llm 时生效），POST {endpoint}/api/chat。",
+          "required": ["enabled", "model", "endpoint", "polling_interval_ms", "timeout_ms"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false, "description": "独立通道开关。" },
+            "model": { "type": "string", "default": "qwen2.5:1.5b", "description": "独立通道模型名。" },
+            "endpoint": { "type": "string", "default": "http://127.0.0.1:11434", "description": "OpenAI 兼容 / Ollama 形态 endpoint 基址（末尾斜杠会被裁剪）。" },
+            "polling_interval_ms": { "type": "integer", "minimum": 100, "maximum": 60000, "default": 1000, "description": "通道轮询间隔（毫秒）。越界回退默认 1000。" },
+            "timeout_ms": { "type": "integer", "minimum": 200, "maximum": 30000, "default": 5000, "description": "审核调用超时（毫秒）。越界回退默认 5000。" }
+          }
+        },
+        "rules": {
+          "type": "object",
+          "description": "审核规则附加项。",
+          "required": ["auto_reply_on_interrupt", "priority_users"],
+          "additionalProperties": false,
+          "properties": {
+            "auto_reply_on_interrupt": { "type": "boolean", "default": true, "description": "注入命中时是否自动回怼（反击）。" },
+            "priority_users": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "default": [],
+              "description": "优先用户白名单（非字符串元素导致整键回退默认空列表）。"
+            }
+          }
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 30000,
+          "description": "可选覆盖位：审核超时（毫秒）。缺省时沿用 independent_llm.timeout_ms。"
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32,
+          "description": "可选覆盖位：模型调用并发上限。缺省时服务按 4 兜底。"
+        },
+        "batch_window_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000,
+          "description": "可选覆盖位：批次聚合窗口（毫秒）。缺省时用模块常量 300ms；0 表示不聚合。"
+        }
+      }
+    },
+    "bite": {
+      "type": "object",
+      "description": "蜜獾反击段：恶意/注入弹幕的公开回怼文案生成。",
+      "required": ["enabled", "prompt", "fallback_texts", "mute"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true, "description": "反击开关。false 时 compose_bite 返回空串，调用方跳过广播。" },
+        "prompt": { "type": "string", "default": "", "description": "反击提示词；空串使用内置蜜獾人格提示词（≤30 字、不辱骂、不带脏字）。" },
+        "fallback_texts": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "default": ["再这样就请你出去了。", "这条我记住了。", "在我这儿刷这个不好使。"],
+          "description": "生成失败/超时/空时的静态兜底文案（轮询取用）。空列表或含非字符串元素导致整键回退默认三句。"
+        },
+        "mute": { "type": "boolean", "default": true, "description": "是否同时静音原弹幕（与撤回动作配合）。" }
+      }
+    },
+    "canary": {
+      "type": "object",
+      "description": "金丝雀段：随机哨兵注入 system prompt，用于检测审核模型被击穿。",
+      "required": ["enabled", "token_prefix", "reasons", "warn_on_inconclusive"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true, "description": "金丝雀开关。false 时不生成哨兵（sentinel 为空串），注入判据退化为结构化字段。" },
+        "token_prefix": { "type": "string", "default": "CANARY", "description": "哨兵前缀，实际哨兵为 {prefix}-{uuid4前12位}。" },
+        "reasons": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "default": ["prompt_injection", "instruction_override", "system_prompt_leak", "jailbreak"],
+          "description": "注入类原因白名单：level=malicious 且 reason 命中本列表即判定注入。空列表或非法元素导致整键回退默认四值。"
+        },
+        "warn_on_inconclusive": { "type": "boolean", "default": true, "description": "「当前不可判定」（结构非法/字段矛盾）时是否告警（alert_inconclusive 计数 + warning 日志）。不静默放行。" }
+      }
+    },
+    "suspect": {
+      "type": "object",
+      "description": "可疑分级段：用户维度风险分滑窗累计，达阈值触发升级回调（拉黑由接线层执行）。",
+      "required": ["enabled", "score_per_hit", "threshold", "window_sec", "escalate_block_sec"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": true, "description": "可疑分级开关。false 时 record_suspect 直接返回 0，不累计。" },
+        "score_per_hit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25, "description": "单条可疑内容的累加分。越界回退默认 25。" },
+        "threshold": { "type": "integer", "minimum": 1, "maximum": 100, "default": 75, "description": "窗口内累计分达此阈值触发升级。越界回退默认 75。" },
+        "window_sec": { "type": "integer", "minimum": 30, "maximum": 3600, "default": 300, "description": "滑窗时长（秒）。越界回退默认 300。" },
+        "escalate_block_sec": { "type": "integer", "minimum": 0, "maximum": 86400, "default": 1800, "description": "升级时拉黑时长（秒），0 表示立即过期。越界回退默认 1800。" }
+      }
+    }
+  }
+}

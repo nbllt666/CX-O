@@ -29,6 +29,7 @@ from server.api.routers import (
     dream,
     dreamtalk,
     face,
+    firewall,
     physio,
     config,
     context,
@@ -148,6 +149,8 @@ def register_api_routes(app: FastAPI):
     app.include_router(voiceprint.router, prefix="/api")
     # 人脸档案 REST（/api/face/*）—— 对称声纹三层架构
     app.include_router(face.router, prefix="/api")
+    # 弹幕防火墙运营端点（/api/firewall/*）：统计 / 封禁 CRUD / 处置留痕分页
+    app.include_router(firewall.router, prefix="/api")
 
     # E3 双异常体系收敛：CoreException 全局 handler——core 侧异常（ACPError/
     # MemoryOperationError/VectorStoreError/MCPError 等）未被路由捕获时不再落

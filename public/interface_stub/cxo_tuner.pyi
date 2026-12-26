@@ -14,7 +14,20 @@
   - cxo_tuner_dpo_dataset.schema.json   -> DatasetStats 统计口径
   - cxo_tuner_config.schema.json        -> 服务自身配置（不含接口签名）
 
-@version 1.1.0
+@version 1.2.0
+@changelog v1.2.0（MINOR，spec harden-danmaku-firewall-honeybadger 契约遗留收尾）：新增
+    「CX-O 侧代理响应模型」段——ConversationSample / ConversationsResponse /
+    DatasetStatsResponse / FeedbackForwardResponse / TrainStatusResponse /
+    AdapterListResponse / AdapterDeleteResponse / JudgeBuildProxyResponse 八个信封模型
+    （与 `server/api/routers/tuner.py` 同名 Pydantic 模型 1:1 对应），并给
+    `ApplyAdapterResponse` 追加代理侧两个可选字段 `lora_enabled` / `rollback`
+    （上游 ApplyAdapterResponse 为字段子集，向后兼容）。对账表 A-2 / I-18 的
+    「响应模型契约无实现」由此收敛：契约声明与实现同一批模型名。
+@changelog v1.1.1（PATCH，Task 7A）：`build_judge` 注明 CX-O 侧新增的最小代理端点
+    `POST /api/v1/tuner/judge/build`（server/api/routers/tuner.py，转发至 CXO-Tuner
+    `POST /api/v1/judge/build`，响应包 `{"status","judge": JudgeBuildResponse}`）；
+    契约本身未变——该端点在 CXO-Tuner `tuner/api/routes.py:259` 一直真实存在，
+    对账表 A-1 的「契约无实现」实为 CX-O 代理入口缺失。
 @changelog v1.1.0 补 POST /judge/build 端点声明与 JudgeBuildSample/JudgeBuildRequest/
     JudgeBuildResponse 类型（对照 tuner/api/routes.py:242 与 tuner/models.py 实现，
     已获人类显式授权的契约修正）
@@ -39,6 +52,14 @@ __all__ = [
     "JudgeBuildSample",
     "JudgeBuildRequest",
     "JudgeBuildResponse",
+    "ConversationSample",
+    "ConversationsResponse",
+    "DatasetStatsResponse",
+    "FeedbackForwardResponse",
+    "TrainStatusResponse",
+    "AdapterListResponse",
+    "AdapterDeleteResponse",
+    "JudgeBuildProxyResponse",
     "CXOTunerAPI",
 ]
 
@@ -109,10 +130,17 @@ class AdapterInfo(BaseModel):
 
 
 class ApplyAdapterResponse(BaseModel):
-    """路由应用适配器到在线模型的响应。"""
+    """路由应用适配器到在线模型的响应。
+
+    上游（CXO-Tuner `POST /adapters/{id}/apply`）返回前三个字段；CX-O 侧代理
+    （`server/api/routers/tuner.py::apply_adapter`）另附 `lora_enabled` / `rollback`
+    （Phase1 骨架阶段记录应用意图，不真实切换 llm）。
+    """
     adapter_id: str
     applied: bool
     detail: Optional[str] = None
+    lora_enabled: Optional[bool] = None  # CX-O 代理侧追加：evolution.lora_enabled 快照
+    rollback: Optional[Dict[str, Any]] = None  # CX-O 代理侧追加：previous_llm_host/previous_llm_port
 
 
 class JudgeBuildSample(BaseModel):
@@ -134,6 +162,64 @@ class JudgeBuildResponse(BaseModel):
     skipped: int
     total_samples: int
     audit: List[Dict[str, Any]]
+
+
+# ---------------------------------------------------------------------------
+# CX-O 侧代理响应模型（POST/GET /api/v1/tuner/*，实现与本文同名同字段）
+#   CX-O 端点为**代理**：上游对象（train/judge/feedback/adapters 元素）原样透传，
+#   故这些字段声明为 Optional[Dict[str, Any]] / List[Dict[str, Any]]，响应模型不裁剪。
+# ---------------------------------------------------------------------------
+
+
+class ConversationSample(BaseModel):
+    """会话历史样本（`GET /api/v1/tuner/conversations` 的 conversations 元素）。"""
+    session_id: str
+    prompt: str  # 该会话最后一条 user 消息
+    responses: List[str] = []  # 该会话全部 assistant 回复
+
+
+class ConversationsResponse(BaseModel):
+    """`GET /api/v1/tuner/conversations` 响应。"""
+    status: str  # success
+    conversations: List[ConversationSample] = []
+
+
+class DatasetStatsResponse(BaseModel):
+    """`GET /api/v1/tuner/stats` 响应：Tuner 不可达时为 degraded + 零值默认。"""
+    status: str  # success | degraded
+    stats: DatasetStats
+
+
+class FeedbackForwardResponse(BaseModel):
+    """`POST /api/v1/tuner/feedback` 响应（feedback 为上游 FeedbackResponse 原样返回）。"""
+    status: str  # success
+    forwarded: bool
+    feedback: Optional[Dict[str, Any]] = None
+
+
+class TrainStatusResponse(BaseModel):
+    """`POST /api/v1/tuner/train/trigger` 与 `GET /api/v1/tuner/train/status` 响应。"""
+    status: str  # success
+    train: Optional[Dict[str, Any]] = None  # 上游 TrainStatus 原样返回
+
+
+class AdapterListResponse(BaseModel):
+    """`GET /api/v1/tuner/adapters` 响应：Tuner 不可达时为 degraded + 空列表。"""
+    status: str  # success | degraded
+    adapters: List[Dict[str, Any]] = []
+
+
+class AdapterDeleteResponse(BaseModel):
+    """`DELETE /api/v1/tuner/adapters/{adapter_id}` 响应：Tuner 不可达时 deleted=false。"""
+    status: str  # success | degraded
+    deleted: bool
+    adapter_id: str
+
+
+class JudgeBuildProxyResponse(BaseModel):
+    """`POST /api/v1/tuner/judge/build` 响应（judge 为上游 JudgeBuildResponse 原样返回）。"""
+    status: str  # success
+    judge: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -268,7 +354,12 @@ class CXOTunerAPI:
         ...
 
     def build_judge(self, req: JudgeBuildRequest) -> JudgeBuildResponse:
-        """历史对话→DPO 自动构建（POST /judge/build，对齐 routes.py:242）。
+        """历史对话→DPO 自动构建（POST /judge/build，对齐 routes.py:259）。
+
+        CXO-Tuner 侧实现：`CXO-Tuner/tuner/api/routes.py::judge_build`（response_model=
+        JudgeBuildResponse）；CX-O 侧代理入口：`POST /api/v1/tuner/judge/build`
+        （server/api/routers/tuner.py，响应包一层 `{"status","judge": JudgeBuildResponse}`，
+        evolution 未启用或 Tuner 不可达时 503）。
 
         输入会话历史样本（同一 prompt 的多个候选回复）+ 可选角色人设提示，触发
         LLM-as-a-Judge 批量比较并产出 source=judge 的 DPO 记录写入数据集。

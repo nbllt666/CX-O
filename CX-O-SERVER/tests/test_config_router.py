@@ -303,6 +303,35 @@ class TestYamlConfigs:
         r = c.get("/firewall/v3/config")
         assert r.json()["config"]["interrupt"]["enabled"] is True
 
+    def test_firewall_v3_default_has_effective(self, client):
+        """H1：`/firewall/v3/config` 追加 `effective` 运行期真值，旧键保留。"""
+        c, settings = client
+        config = c.get("/firewall/v3/config").json()["config"]
+        # 旧键（深合并回显）不变
+        assert config["interrupt"]["enabled"] is True
+        effective = config["effective"]
+        assert effective["source"] in (
+            "services.firewall_v3.get_firewall_v3_service",
+            "unavailable",
+        )
+        if effective["source"] != "unavailable":
+            # 运行期真值四段齐备（经 normalize_v3_config 钳制）
+            assert set(effective) >= {"interrupt", "bite", "canary", "suspect"}
+            assert effective["interrupt"]["mode"] == "main_llm"
+
+    def test_put_live_syncs_vad_parallel_runtime(self, client):
+        """H1：live 节含 vad.parallel 时写回 UnifiedConfig.services.vad.parallel。"""
+        c, settings = client
+        settings.config.services = FakeBox()
+        r = c.put("/config", json={"section": "live", "data": {
+            "vad": {"parallel": {"mode": "veto", "energy_threshold": 800}},
+        }})
+        assert r.status_code == 200
+        parallel = settings.config.services.vad.parallel
+        assert parallel.mode == "veto"
+        assert parallel.energy_threshold == 800
+        assert parallel.max_utterance_ms == 30000, "未给出的键用内置默认补齐"
+
     def test_vad_default(self, client):
         c, settings = client
         r = c.get("/vad/config")

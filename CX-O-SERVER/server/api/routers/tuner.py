@@ -16,6 +16,7 @@
     GET  /api/v1/tuner/train/status
     GET  /api/v1/tuner/adapters
     POST /api/v1/tuner/adapters/{adapter_id}/apply
+    POST /api/v1/tuner/judge/build
 
 对齐 public/interface_stub/cxo_tuner.pyi 的请求/响应模型与
 public/schema/cxo_tuner_feedback.schema.json、cxo_tuner_config.schema.json。
@@ -26,7 +27,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from server.api.routers._pagination import clamp_pagination
 from server.api.routers.admin import verify_admin_api_key
@@ -61,6 +62,123 @@ class TrainTriggerRequest(BaseModel):
     sample_ratio: float = 1.0  # 0-1
     anchor_ratio: float = 0.2  # 0-1
     job_id: str = ""
+
+
+class JudgeBuildSample(BaseModel):
+    """会话历史样本：同一 prompt 的多个候选回复（对齐 cxo_tuner.pyi / tuner/models.py）。"""
+
+    prompt: str
+    responses: List[str] = []
+    session_id: Optional[str] = None
+
+
+class JudgeBuildRequest(BaseModel):
+    """历史对话→DPO 自动构建请求（对齐 cxo_tuner.pyi::JudgeBuildRequest）。"""
+
+    samples: List[JudgeBuildSample]
+    character_card_hint: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# 响应模型（契约宿主：public/interface_stub/cxo_tuner.pyi，以真实返回为真）
+#   CX-O 侧端点为**代理**：上游 CXO-Tuner 的对象（train/judge/feedback/adapters 元素）
+#   原样透传，故这些字段声明为 Optional[Dict[str, Any]] / List[Dict[str, Any]]，
+#   不被响应模型裁剪；信封字段（status/forwarded/...）按 CX-O 侧真实返回声明。
+# ---------------------------------------------------------------------------
+class ConversationSample(BaseModel):
+    """会话历史样本（GET /v1/tuner/conversations 的 conversations 元素）。"""
+
+    session_id: str = Field(description="会话 ID")
+    prompt: str = Field(description="该会话最后一条 user 消息")
+    responses: List[str] = Field(default_factory=list, description="该会话全部 assistant 回复")
+
+
+class ConversationsResponse(BaseModel):
+    """GET /v1/tuner/conversations 响应。"""
+
+    status: str = Field(description="success")
+    conversations: List[ConversationSample] = Field(default_factory=list)
+
+
+class DatasetStats(BaseModel):
+    """DPO 数据集统计视图（对齐 cxo_tuner.pyi::DatasetStats）。
+
+    ``extra="allow"``：上游若新增统计键，原样透传，不被响应模型裁掉。
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    total: Optional[int] = Field(default=None, description="数据集总条数")
+    source_breakdown: Optional[Dict[str, int]] = Field(
+        default=None, description="来源分布（live_danmaku/judge/distillation）"
+    )
+    positive_ratio: Optional[float] = Field(default=None, description="正样本占比 0-1")
+    negative_ratio: Optional[float] = Field(default=None, description="负样本占比 0-1")
+    anchor_count: Optional[int] = Field(default=None, description="anchor 记录数")
+
+
+class DatasetStatsResponse(BaseModel):
+    """GET /v1/tuner/stats 响应：Tuner 不可达时为 degraded + 零值默认。"""
+
+    status: str = Field(description="success | degraded")
+    stats: DatasetStats
+
+
+class FeedbackForwardResponse(BaseModel):
+    """POST /v1/tuner/feedback 响应（``feedback`` 为上游原样返回）。"""
+
+    status: str = Field(description="success")
+    forwarded: bool = Field(description="是否已成功转发到 CXO-Tuner")
+    feedback: Optional[Dict[str, Any]] = Field(
+        default=None, description="上游 FeedbackResponse（feedback_id/accepted/reason）"
+    )
+
+
+class TrainStatusResponse(BaseModel):
+    """训练触发/查询响应（``train`` 为上游 TrainStatus 原样返回）。"""
+
+    status: str = Field(description="success")
+    train: Optional[Dict[str, Any]] = Field(
+        default=None, description="上游 TrainStatus（job_id/status/progress/loss_curve/...）"
+    )
+
+
+class AdapterListResponse(BaseModel):
+    """GET /v1/tuner/adapters 响应：Tuner 不可达时为 degraded + 空列表。"""
+
+    status: str = Field(description="success | degraded")
+    adapters: List[Dict[str, Any]] = Field(
+        default_factory=list, description="上游 AdapterInfo 列表"
+    )
+
+
+class AdapterDeleteResponse(BaseModel):
+    """DELETE /v1/tuner/adapters/{adapter_id} 响应：Tuner 不可达时 deleted=false。"""
+
+    status: str = Field(description="success | degraded")
+    deleted: bool = Field(description="是否已删除")
+    adapter_id: str = Field(description="目标适配器 ID")
+
+
+class ApplyAdapterResponse(BaseModel):
+    """POST /v1/tuner/adapters/{adapter_id}/apply 响应（Phase1 骨架：不强制真实切换）。"""
+
+    adapter_id: str = Field(description="目标适配器 ID")
+    applied: bool = Field(description="是否已应用（骨架阶段记录意图即视为 applied）")
+    detail: Optional[str] = Field(default=None, description="应用说明")
+    lora_enabled: Optional[bool] = Field(default=None, description="当前 evolution.lora_enabled")
+    rollback: Optional[Dict[str, Any]] = Field(
+        default=None, description="回滚信息（previous_llm_host/previous_llm_port）"
+    )
+
+
+class JudgeBuildProxyResponse(BaseModel):
+    """POST /v1/tuner/judge/build 响应（``judge`` 为上游 JudgeBuildResponse 原样返回）。"""
+
+    status: str = Field(description="success")
+    judge: Optional[Dict[str, Any]] = Field(
+        default=None, description="上游 JudgeBuildResponse（built/skipped/total_samples/audit）"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -158,6 +276,10 @@ class TunerClient:
         """DELETE /api/v1/adapters/{id} —— 删除指定适配器。"""
         return await self._request("DELETE", f"/api/v1/adapters/{adapter_id}")
 
+    async def build_judge(self, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """POST /api/v1/judge/build —— 历史对话→DPO 自动构建（judge 批量比较）。"""
+        return await self._request("POST", "/api/v1/judge/build", json=payload)
+
     async def close(self) -> None:
         # C11 双保险：若当前持有的是全局共享客户端，强制标记为非自有，防止误关全局单例
         if self._client is not None:
@@ -245,7 +367,7 @@ def _build_conversations(limit: int) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 # 路由端点
 # ---------------------------------------------------------------------------
-@router.get("/v1/tuner/conversations")
+@router.get("/v1/tuner/conversations", response_model=ConversationsResponse)
 async def export_conversations(limit: int = 10):
     """导出最近 N 条会话历史（(prompt, response 多版本)），供后端 Judge 使用。
 
@@ -257,7 +379,7 @@ async def export_conversations(limit: int = 10):
     return {"status": "success", "conversations": conversations}
 
 
-@router.post("/v1/tuner/feedback")
+@router.post("/v1/tuner/feedback", response_model=FeedbackForwardResponse)
 async def forward_feedback(
     request: Request,
     payload: FeedbackIn,
@@ -278,7 +400,7 @@ async def forward_feedback(
     return {"status": "success", "forwarded": True, "feedback": result}
 
 
-@router.get("/v1/tuner/stats")
+@router.get("/v1/tuner/stats", response_model=DatasetStatsResponse)
 async def get_dataset_stats(request: Request):
     """获取 CXO-Tuner 数据集统计。Tuner 不可达/未启用时返回降级默认结构（不 503）。"""
     client = _get_tuner_client(request)
@@ -297,7 +419,7 @@ async def get_dataset_stats(request: Request):
     return {"status": "success", "stats": stats}
 
 
-@router.post("/v1/tuner/train/trigger")
+@router.post("/v1/tuner/train/trigger", response_model=TrainStatusResponse)
 async def trigger_train(
     request: Request,
     payload: TrainTriggerRequest,
@@ -311,7 +433,7 @@ async def trigger_train(
     return {"status": "success", "train": result}
 
 
-@router.get("/v1/tuner/train/status")
+@router.get("/v1/tuner/train/status", response_model=TrainStatusResponse)
 async def get_train_status(request: Request, job_id: str = ""):
     """查询训练任务状态。Tuner 不可达时返回 503。"""
     if not job_id:
@@ -323,7 +445,7 @@ async def get_train_status(request: Request, job_id: str = ""):
     return {"status": "success", "train": result}
 
 
-@router.get("/v1/tuner/adapters")
+@router.get("/v1/tuner/adapters", response_model=AdapterListResponse)
 async def list_adapters(request: Request):
     """列出全部适配器。Tuner 不可达时返回空列表（降级默认）。"""
     client = _get_tuner_client(request)
@@ -333,7 +455,7 @@ async def list_adapters(request: Request):
     return {"status": "success", "adapters": result}
 
 
-@router.delete("/v1/tuner/adapters/{adapter_id}")
+@router.delete("/v1/tuner/adapters/{adapter_id}", response_model=AdapterDeleteResponse)
 async def delete_adapter(
     request: Request,
     adapter_id: str,
@@ -354,7 +476,7 @@ async def delete_adapter(
     }
 
 
-@router.post("/v1/tuner/adapters/{adapter_id}/apply")
+@router.post("/v1/tuner/adapters/{adapter_id}/apply", response_model=ApplyAdapterResponse)
 async def apply_adapter(
     request: Request,
     adapter_id: str,
@@ -387,3 +509,29 @@ async def apply_adapter(
         "lora_enabled": cfg.lora_enabled,
         "rollback": {"previous_llm_host": prev_llm_host, "previous_llm_port": prev_llm_port},
     }
+
+
+@router.post("/v1/tuner/judge/build", response_model=JudgeBuildProxyResponse)
+async def judge_build(
+    request: Request,
+    payload: JudgeBuildRequest,
+    _: bool = Depends(verify_admin_api_key),
+):
+    """历史对话→DPO 自动构建（写路径，补挂管理员鉴权）。
+
+    契约 `public/interface_stub/cxo_tuner.pyi::build_judge` 声明的能力由 CXO-Tuner 侧
+    `tuner/api/routes.py::judge_build` 真实实现；CX-O 侧此前只有契约声明、无代理入口，
+    属对账表 A-1 / I-11 的「契约无实现」。本路由为最小代理：原样转发请求体，返回
+    `{"status": "success", "judge": <JudgeBuildResponse>}`。
+
+    evolution 未启用（enabled=False）或 Tuner 不可达时返回 503（不抛破坏主线程）。
+    """
+    cfg = get_config().evolution
+    if not cfg.enabled:
+        raise HTTPException(status_code=503, detail="CXO-Tuner evolution 未启用")
+
+    client = _get_tuner_client(request)
+    result = await client.build_judge(payload.model_dump(exclude_none=True))
+    if result is None:
+        raise HTTPException(status_code=503, detail="CXO-Tuner 不可达，judge 构建失败")
+    return {"status": "success", "judge": result}

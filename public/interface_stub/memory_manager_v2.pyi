@@ -4,16 +4,24 @@
 在原 MemoryManager 基础上新增 write_with_decision 方法，支持 DecisionCore 驱动的智能存储。
 实现必须严格匹配此存根定义的签名，否则契约测试不通过。
 
-@version 1.1.0  # G2 契约修订（MINOR）：write_with_decision 签名对齐实现（4 参：content/decision/metadata/source，decision: Any，返回 Dict 含 location/memory_id/rejected_id）；移除无引用的 WriteWithDecisionResult 模型
+宿主类口径（Task 7A 修正，以代码为真）：本契约声明的方法挂在
+`CX-O-SERVER/server/core/memory/mixins/decision_mixin.py::_DecisionMixin`（真实类名），
+该类由 `server/core/memory/` 的 MemoryManager 混入组合。历史上的聚合类名
+`MemoryManagerV2` 在全仓 0 命中（对账表 A-4 悬空类），故改为以 `_DecisionMixin` 为
+契约主体，并保留 `MemoryManagerV2` 为 deprecated 别名（不新增实现类）。
+
+@version 1.2.0  # Task 7A 契约修订（MINOR）：宿主类名 MemoryManagerV2 → _DecisionMixin（对齐实现真实类）；MemoryManagerV2 降级为 deprecated 别名
+@changelog v1.1.0 G2 契约修订（MINOR）：write_with_decision 签名对齐实现（4 参：content/decision/metadata/source，decision: Any，返回 Dict 含 location/memory_id/rejected_id）；移除无引用的 WriteWithDecisionResult 模型
 @see public/schema/storage_decision.schema.json
+@see public/schema/rejected_content.schema.json
 @see public/schema/agent_config_v2.schema.json
 """
 
 from typing import Any, Dict, List, Optional
 
 
-class MemoryManagerV2:
-    """MemoryManager V2 接口契约。
+class _DecisionMixin:
+    """MemoryManager 决策混入（实现真实宿主：`server/core/memory/mixins/decision_mixin.py`）。
 
     在原 MemoryManager 基础上扩展，新增 write_with_decision 方法。
     原 MemoryManager 方法（write_permanent_memory / search_memories / search_all_memories）
@@ -89,3 +97,8 @@ class MemoryManagerV2:
             RuntimeError: 数据库删除失败（500）
         """
         ...
+
+
+# deprecated 别名（对账表 A-4）：全仓无 `MemoryManagerV2` 类，保留引用兼容，
+# 新代码一律使用实现真实宿主 `_DecisionMixin`。
+MemoryManagerV2 = _DecisionMixin

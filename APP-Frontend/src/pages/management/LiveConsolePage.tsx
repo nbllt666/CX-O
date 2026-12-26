@@ -32,7 +32,7 @@ import {
   toDanmakuItem,
 } from '@/components/danmaku/danmakuFeed';
 import { cn } from '@/lib/utils';
-import { ConfirmDialog } from '@/components/ui-v2';
+import { ConfirmDialog, EmptyState, Skeleton } from '@/components/ui-v2';
 
 /** 推流密钥 localStorage 持久化键 */
 const STREAM_KEY_STORAGE = 'cxo-push-stream-key';
@@ -117,10 +117,17 @@ export default function LiveConsolePage() {
   const [client, setClient] = useState<LiveClientInfo | null>(null);
   const [clientFailed, setClientFailed] = useState(false);
   const [disconnectFailed, setDisconnectFailed] = useState(false);
+  // 首屏查询中：后端健康与直播客户端两块以骨架占位，避免「先闪查询失败再变正常」
+  const [loadingBackend, setLoadingBackend] = useState(true);
+  // 断开请求在途：锁定按钮与确认框，防重复提交
+  const [disconnecting, setDisconnecting] = useState(false);
   // 断开直播客户端会中断弹幕链路，先确认再执行
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  // 断开 Live WS 连接同属「断开类」操作，二次确认后再执行
+  const [confirmWsDisconnect, setConfirmWsDisconnect] = useState(false);
 
   const refreshBackend = useCallback(async () => {
+    setLoadingBackend(true);
     setHealthFailed(false);
     setClientFailed(false);
     try {
@@ -147,6 +154,7 @@ export default function LiveConsolePage() {
       setClientFailed(true);
       setClient(null);
     }
+    setLoadingBackend(false);
   }, []);
 
   useEffect(() => {
@@ -171,25 +179,32 @@ export default function LiveConsolePage() {
   }, []);
 
   const handleDisconnectClient = useCallback(async () => {
-    if (!client?.clientId) return;
+    if (!client?.clientId || disconnecting) return;
     setDisconnectFailed(false);
+    setDisconnecting(true);
     try {
       await healthApi.disconnectLiveClient(client.clientId);
       await refreshBackend();
     } catch {
       setDisconnectFailed(true);
+    } finally {
+      setDisconnecting(false);
     }
-  }, [client, refreshBackend]);
+  }, [client, refreshBackend, disconnecting]);
 
-  const statCard = (label: string, value: string, accent?: string) => (
+  const statCard = (label: string, value: string, accent?: string, loading = false) => (
     <div className="rounded-xl border border-[var(--glass-border)] bg-[rgba(255,255,255,0.04)] p-4">
       <p className="text-xs text-muted-foreground">{label}</p>
-      <p className={cn('mt-1 text-2xl font-bold', accent)}>{value}</p>
+      {loading ? (
+        <Skeleton className="mt-2 h-7 w-20" />
+      ) : (
+        <p className={cn('mt-1 text-2xl font-bold', accent)}>{value}</p>
+      )}
     </div>
   );
 
   return (
-    <div className="mx-auto flex h-full max-w-4xl flex-col gap-5 overflow-y-auto p-1">
+    <div className="mx-auto flex h-full w-full max-w-4xl flex-col gap-5 overflow-x-hidden overflow-y-auto p-1">
       {/* 页头 */}
       <div className="shrink-0">
         <h2 className="bg-gradient-to-r from-primary to-secondary bg-clip-text text-xl font-bold text-transparent">
@@ -214,14 +229,14 @@ export default function LiveConsolePage() {
             isConnected
               ? t('management.liveConsole.wsConnected')
               : t('management.liveConsole.wsDisconnected'),
-            isConnected ? 'text-emerald-400' : 'text-red-400',
+            isConnected ? 'text-[var(--color-success)]' : 'text-[var(--color-error)]',
           )}
           {/* 连接时长卡片：后端 /api/live/client/status 无在线数字段（仅 connected/client_id），
               原先与 Live WS 卡片逐字重复，改为展示本页 Live WS 的连接时长 */}
           {statCard(
             t('management.liveConsole.connectionDuration'),
             elapsedLabel,
-            isConnected ? 'text-emerald-400' : 'text-muted-foreground',
+            isConnected ? 'text-[var(--color-success)]' : 'text-muted-foreground',
           )}
           {statCard(
             t('management.liveConsole.backendHealth'),
@@ -230,7 +245,10 @@ export default function LiveConsolePage() {
               : health?.status === 'ok'
                 ? t('management.liveConsole.backendOk')
                 : health?.status || t('management.liveConsole.loadFailed'),
-            !healthFailed && health?.status === 'ok' ? 'text-emerald-400' : 'text-amber-400',
+            !healthFailed && health?.status === 'ok'
+              ? 'text-[var(--color-success)]'
+              : 'text-[var(--color-warning)]',
+            loadingBackend,
           )}
         </div>
 
@@ -239,21 +257,27 @@ export default function LiveConsolePage() {
           <span className="text-sm text-muted-foreground">
             {t('management.liveConsole.liveClient')}
           </span>
-          {clientFailed ? (
-            <span className="text-xs text-red-400">
+          {loadingBackend ? (
+            <Skeleton className="h-3 w-16" />
+          ) : clientFailed ? (
+            <span className="text-xs text-[var(--color-error)]">
               {t('management.liveConsole.loadFailed')}
             </span>
           ) : (
             <span
               className={cn(
                 'flex items-center gap-1.5 text-xs font-medium',
-                client?.connected ? 'text-emerald-400' : 'text-muted-foreground',
+                client?.connected
+                  ? 'text-[var(--color-success)]'
+                  : 'text-muted-foreground',
               )}
             >
               <span
                 className={cn(
                   'h-1.5 w-1.5 rounded-full',
-                  client?.connected ? 'bg-emerald-400' : 'bg-[rgba(255,255,255,0.3)]',
+                  client?.connected
+                    ? 'bg-[var(--color-success)]'
+                    : 'bg-[rgba(255,255,255,0.3)]',
                 )}
               />
               {client?.connected
@@ -261,7 +285,7 @@ export default function LiveConsolePage() {
                 : t('management.liveConsole.liveClientDisconnected')}
             </span>
           )}
-          {client?.connected && client.clientId && (
+          {!loadingBackend && client?.connected && client.clientId && (
             <>
               <span className="text-xs text-muted-foreground">
                 {t('management.liveConsole.clientId')}: {client.clientId}
@@ -269,7 +293,8 @@ export default function LiveConsolePage() {
               <button
                 type="button"
                 onClick={() => setConfirmDisconnect(true)}
-                className="ml-auto flex items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs text-red-400 transition-opacity hover:opacity-85"
+                disabled={disconnecting}
+                className="ml-auto flex items-center gap-1 rounded-lg border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-2.5 py-1 text-xs text-[var(--color-error)] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Unplug className="h-3 w-3" />
                 {t('management.liveConsole.disconnectClient')}
@@ -277,7 +302,7 @@ export default function LiveConsolePage() {
             </>
           )}
           {disconnectFailed && (
-            <span className="text-xs text-red-400">
+            <span className="text-xs text-[var(--color-error)]">
               {t('management.liveConsole.disconnectClientFailed')}
             </span>
           )}
@@ -287,6 +312,7 @@ export default function LiveConsolePage() {
       <ConfirmDialog
         open={confirmDisconnect}
         tone="danger"
+        loading={disconnecting}
         title={t('management.liveConsole.disconnectConfirmTitle')}
         description={t('management.liveConsole.disconnectConfirmDesc', {
           clientId: client?.clientId ?? '-',
@@ -298,6 +324,20 @@ export default function LiveConsolePage() {
           void handleDisconnectClient();
         }}
         onCancel={() => setConfirmDisconnect(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmWsDisconnect}
+        tone="danger"
+        title={t('management.liveConsole.wsDisconnectConfirmTitle')}
+        description={t('management.liveConsole.wsDisconnectConfirmDesc')}
+        confirmLabel={t('management.liveConsole.wsDisconnectConfirm')}
+        cancelLabel={t('common.cancel')}
+        onConfirm={() => {
+          setConfirmWsDisconnect(false);
+          disconnect();
+        }}
+        onCancel={() => setConfirmWsDisconnect(false)}
       />
 
       {/* 推流信息 */}
@@ -349,6 +389,13 @@ export default function LiveConsolePage() {
           {statCard(t('management.liveConsole.totalDanmaku'), String(feed.items.length), 'text-primary')}
           {statCard(t('management.liveConsole.ratePerMinute'), `${rate} /min`, 'text-secondary')}
         </div>
+        {feed.items.length === 0 && (
+          <EmptyState
+            icon={<MessageSquare className="h-6 w-6" />}
+            title={t('management.liveConsole.statsEmpty')}
+            description={t('management.liveConsole.statsEmptyHint')}
+          />
+        )}
       </section>
 
       {/* 控制操作 */}
@@ -360,12 +407,12 @@ export default function LiveConsolePage() {
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => (isConnected ? disconnect() : reconnect())}
+            onClick={() => (isConnected ? setConfirmWsDisconnect(true) : reconnect())}
             className={cn(
               'flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-opacity hover:opacity-90',
               isConnected
-                ? 'bg-red-500/85 text-white'
-                : 'bg-emerald-500/85 text-white',
+                ? 'bg-[var(--color-error)] text-white'
+                : 'bg-[var(--color-success)] text-white',
             )}
           >
             {isConnected ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}

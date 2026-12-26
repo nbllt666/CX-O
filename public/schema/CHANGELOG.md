@@ -2,6 +2,57 @@
 
 > 遵循 AC 范式 v6 rules-3 §六 契约版本化规则。所有契约变更必须记录版本号、变更内容、变更原因、影响范围。
 
+## [1.22.0] - 2026-12-26
+
+### 变更内容
+
+- **数据契约扩展（MINOR，纯新增可选字段）**：`schema/firewall_decision.schema.json` `@version 1.0.0 → 1.1.0`——`definitions/firewallStatsPayload.properties.stats.properties` 新增 `llm_degraded: boolean`（不进 `required`，仅新增）：值为「近 60s 内是否发生过模型复核超时」，实现口径见 `server/services/firewall.py::get_stats()` + `_llm_degraded()`（时间戳环形 `_llm_timeout_ts`，窗口 `_LLM_DEGRADED_WINDOW_SEC = 60`）。
+- **配置契约补齐（MINOR）**：3 份空壳配置契约由 `UnifiedConfig.model_json_schema()` 机器生成，`properties` 由 **0** 补为完整字段表（`_seedStage: true → false`，新增 `_generatedFrom` / `_generatedAt` / `@version 2.0.0` 溯源）：
+  - `config_template/unified_config.schema.json` → **2.0.0**：35 个顶层节 + 81 个 `$defs`（完整 `UnifiedConfig`，含新增的 `services.vad` 运行期写回位）。
+  - `config_template/settings_json.schema.json` → **2.0.0**：`config/settings.json` 子集（`services` + `tts` 两节，`$ref` 指向同一批 `$defs`）。
+  - `config_template/default_yaml.schema.json` → **2.0.0**：顶层节视图（与 `unified_config` 同源，`_note` 说明原 `config/default.yaml`/`validation.py` 已并入 `UnifiedConfig`）。
+- **配置契约说明补充（PATCH）**：`config_template/env.schema.json` → **1.0.2**：`properties` 仍为空并**如实保留 `_seedStage: true`**，新增 `_seedStageReason` 说明「env 由 `.env.example` 承载，不是 `UnifiedConfig` 的字段子集」，`_todo` 首条同步该口径（不伪造 properties）。
+- **配置契约新增字段（MINOR，运行期写回）**：`unified_config.schema.json#/$defs/ServicesConfig` 新增 `vad`（`$ref: VadConfig`，含 `parallel` 子节，字段：`enabled`/`mode`/`silence_threshold_ms`/`energy_threshold`/`subframe_ms`/`webrtc_vote_ratio`/`consistency_window_ms`/`max_utterance_ms`，默认值与 `_get_default_vad_config()` 逐键一致）。对应实现 `server/config.py::VadConfig` / `VadParallelConfig`，由 `PUT /api/config` live 节写回。
+- **接口契约新增（MINOR）**：新增 `interface_stub/graph.pyi` `@version 1.0.0`——29 条图端点（`/api/graph` 前缀：节点 7 / 边 5 / 遍历与路径 3 / 语义 3 / 观测 4 / 算法 4 / 导出 3）+ 15 个 DTO；异常契约按 403（导出端点鉴权）/400（导出路径越界、建边非法）/404（节点、边、路径不存在）/422（Query 越界）/500 分级声明，并登记 `agent_id` per-agent 隔离与 `weaviate.api_key` 脱敏口径。
+- **接口契约扩展（MINOR，纯新增）**：`interface_stub/firewall.pyi` `@version 1.0.0 → 1.1.0`——①`FirewallV3Config` 新增 `effective: Dict[str, Any]`（`GET /api/firewall/v3/config` 运行期真值段，旧回显键保留）；②`FirewallStats` 新增 `llm_degraded: bool`。
+
+### 变更原因
+
+- 验证报告 `.trae/specs/harden-danmaku-firewall-honeybadger/verification_report.md` 的 5 项后端未通过项（B5 / C3c / D4 / F6 / H1）修复：F6 的「审核降级」态此前**后端无键**（`get_stats()` 只有 `llm_timeout`），前端 `DanmakuPage` 读 `llm_degraded`/`degraded` 永不触发；H1 的四份配置契约 `properties` 为 0（空壳）、`graph.pyi` 缺失、`/api/firewall/v3/config` 无 `effective`、`services.vad.parallel` 未写回。
+- 人类已在本轮修复任务中显式授权写 `public/`（子任务指令原文列明 H1 四类改动，含「每项都要在 `public/CHANGELOG.md` 或 `public/schema/CHANGELOG.md` 追加条目」）。
+
+### 影响范围
+
+- **MINOR（纯新增）**：新增 `graph.pyi`、`ServicesConfig.vad`、`FirewallV3Config.effective`、`FirewallStats.llm_degraded`、`stats.llm_degraded`；无字段删除、无类型变更、无必填性反转。
+- **行为口径变化（消费方须知）**：`GET /api/firewall/stats` 顶层新增 `degraded`（与 `stats.llm_degraded` 同值）——前端可用任一读法；`GET /api/firewall/v3/config` 的 `effective` 才是运行期真值，原四段回显仍保留（未经钳制，不得作为生效值使用）。
+- **契约生成方式变更**：`unified_config` / `settings_json` / `default_yaml` 三份 schema 自此为**机器生成产物**，后续字段变更必须先改 `server/config.py` 再重新生成，禁止手改 properties（避免契约与实现再次漂移）。
+- 版本序列：`1.21.0` → `1.22.0`（MINOR）。
+
+## [1.21.0] - 2026-12-26
+
+### 变更内容
+
+- **数据契约新增（MINOR）**：新增 `schema/firewall_decision.schema.json`（@version 1.0.0，draft-07，`$id: https://cxo.local/schema/firewall_decision.schema.json`，11 个 definitions）
+  - `moderationDecision`：约束 `server/services/firewall_v3.py::ModerationDecision` 五字段——`level` 枚举 `allow|suspect|malicious|unknown`、`reason`（非闭集，附实现枚举示例）、`score` 整数 0-100（`_clamp_score` 钳制）、`injected` bool、`source` 枚举 `rule|llm|canary|degraded`。`required` 全五键，`additionalProperties: false`。
+  - 四类 `/ws/live` 广播帧（`{type, data}` 信封 + `oneOf` 判别）：`danmakuFrame`（`danmakuPayload` 必填 `msg_id` 为 16 位十六进制、`risk` 0-100）、`danmakuRemovedFrame`（`msg_id` + `reason`）、`danmakuBiteFrame`（`text` ≤30 字 + `target_user` + `ts` 毫秒）、`firewallStatsFrame`（`stats` 全 14 键，与 `FirewallService.get_stats()` 逐键一致，`blocked_by_reason`/`blocked_by_source` 为动态键字典）。
+- **数据契约新增（MINOR）**：新增 `schema/firewall_limits.schema.json`（@version 1.0.0）——补齐对账表 D-9 / D-10 的「代码有字段但契约缺失」：
+  - `definitions.limitsFirewall`：`limits.firewall` 5 键（`max_message_length` 10000 / `max_messages_per_second` 5.0 / `max_messages_per_minute` 100 / `duplicate_threshold` 3 / `duplicate_window_seconds` 30），默认值与 `server/config.py::FirewallLimitsConfig` 逐键一致。此节是防火墙限频的**唯一真实消费点**（`firewall.py::FirewallService.__init__`），此前 `public/` 零命中。
+  - `definitions.meetingDanmakuSource`：`meeting.danmaku_source` 5 键（`type` 枚举 `none|bilibili|rdf` 默认 `none`；`host`/`port`/`room_id`/`websocket_url`），默认值与 `server/config.py::DanmakuSourceConfig` 逐键一致。
+- **配置契约新增（MINOR）**：新增 `config_template/firewall_v3.schema.json`（@version 1.0.0）——`services.firewall_v3` 四段（`interrupt` / `bite` / `canary` / `suspect`），默认值与钳制区间**逐键取自** `server/services/firewall_v3.py::_default_config()` 与 `normalize_v3_config()`（`timeout_ms` 200-30000、`polling_interval_ms` 100-60000、`concurrency` 1-32、`batch_window_ms` 0-5000、`score_per_hit` 1-100、`threshold` 1-100、`window_sec` 30-3600、`escalate_block_sec` 0-86400）；机器比对结果 `mismatches=[]`（默认值与运行期归一化输出零差异）。
+- **接口契约新增（MINOR）**：新增 `interface_stub/firewall.pyi`（@version 1.0.0）——7 条端点（`GET /api/firewall/config`、`GET /api/firewall/v3/config`、`GET /api/firewall/stats`、`GET|POST /api/firewall/blocklist`、`DELETE /api/firewall/blocklist/{user_id}`、`GET /api/firewall/rejected`）+ 16 个 DTO（含 `FirewallEffectiveConfig` / `FirewallStats` / `BlocklistItem` / `AddBlockRequest` / `DispositionItem`），异常契约按 404（`not_found`）/422（`user_id` 空串）/500 分级声明。
+
+### 变更原因
+
+- spec `harden-danmaku-firewall-honeybadger` 对账（`.trae/specs/harden-danmaku-firewall-honeybadger/contract_gap_audit.md`）表 B-1/B-2/B-7 与表 D-9/D-10 证明：防火墙配置回显与运营端点**无任何 `.pyi` 载体**（`STUB_INDEX.md` 计划中的 `config.pyi` 从未生成），新帧 `danmaku_removed`/`danmaku_bite`/`firewall_stats` 与 `danmaku` 的 `msg_id`/`risk` **无数据契约载体**，`limits.firewall` 与 `meeting.danmaku_source` 在 `public/` **零命中**——新端点与新手写实现无法被契约校验。
+- 人类已显式授权写 `public/`（Task 7A.4 [V] 闸门），本批即 s0601 契约变更流程入口。
+
+### 影响范围
+
+- **MINOR（纯新增）**：3 份新文件 + 1 份新存根，无既有契约文件被删除/改字段/改类型/反转必填性，下游不受阻断。
+- **口径声明（非契约破坏，消费方须知）**：`GET /api/firewall/config` 响应体的 `llm` / `blocking` / `decision` / `enabled` / `rules` 均标记为 **legacy 回显**（运行期无消费者，`rules` 为网络 ACL 语义误落），真值以响应体新增的 `config.effective` 为准。该口径同步写入 `interface_stub/firewall.pyi` 模块 docstring 与变更文档。
+- **未纳入本批**：`config/settings.json#services.danmaku` / `services.firewall`（不含 `network_acl`）死键的**删除**（本轮只在实际消费点暴露真值、不动运行时文件）；`GET /api/firewall/v3/config` 仍为深合并回显（未加 `effective` 段，权威值为 `FirewallV3Service.get_config()`）；`schema/unified_config.schema.json` 与 `settings_json.schema.json` 仍为空壳（`properties=0`，待 s0201）。
+- 版本序列：`1.20.0` → `1.21.0`（MINOR）。
+
 ## [1.20.0] - 2026-12-13
 
 ### 变更内容

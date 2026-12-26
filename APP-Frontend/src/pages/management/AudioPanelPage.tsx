@@ -459,8 +459,12 @@ export default function AudioPanelPage() {
           <div className="h-2.5 overflow-hidden rounded-full bg-[rgba(255,255,255,0.06)]">
             <div
               className={cn(
-                'h-full rounded-full transition-all duration-100',
-                level > 0.7 ? 'bg-red-400' : level > 0.3 ? 'bg-amber-400' : 'bg-emerald-400',
+                'h-full rounded-full transition-[width] duration-100',
+                level > 0.7
+                  ? 'bg-[var(--color-error)]'
+                  : level > 0.3
+                    ? 'bg-[var(--color-warning)]'
+                    : 'bg-[var(--color-success)]',
               )}
               style={{ width: `${level * 100}%` }}
             />

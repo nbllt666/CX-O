@@ -321,7 +321,7 @@ export default function TunerPage() {
                 </div>
                 <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[rgba(255,255,255,0.08)]">
                   <div
-                    className="h-full rounded-full bg-emerald-400 transition-all"
+                    className="h-full rounded-full bg-[var(--color-success)] transition-[width] duration-normal"
                     style={{
                       width: `${Math.max(0, Math.min(100, (trainStatus.progress ?? 0) * 100))}%`,
                     }}

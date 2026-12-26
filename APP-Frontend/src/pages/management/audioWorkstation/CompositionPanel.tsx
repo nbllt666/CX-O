@@ -64,7 +64,7 @@ export interface CompositionPanelProps {
 
 // select 元素统一样式（保留原 CompositionPanel 风格）
 const selectClassName =
-  'w-full px-3 py-2 text-sm rounded-[var(--radius-lg)] bg-[var(--glass-surface)] text-[var(--color-text-primary)] border border-[var(--glass-border)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-transparent transition-all';
+  'w-full px-3 py-2 text-sm rounded-[var(--radius-lg)] bg-[var(--glass-surface)] text-[var(--color-text-primary)] border border-[var(--glass-border)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)] focus:border-transparent transition-colors duration-fast';
 
 export function CompositionPanel({
   initialDraftId,

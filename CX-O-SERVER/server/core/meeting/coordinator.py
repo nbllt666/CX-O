@@ -22,6 +22,12 @@ from server.core.meeting.turn_arbiter import TurnArbiter
 
 logger = logging.getLogger(__name__)
 
+# Task 3：观众席弹幕模型复核后台任务强引用集（fire-and-forget，防 GC 提前回收）
+_audience_judge_tasks: set = set()
+
+# Task 3：观众弹幕命中恶意时的默认拉黑时长（秒），与 firewall_v3 suspect 默认值一致
+_AUDIENCE_BLOCK_SEC = 1800
+
 # 发言生成器：async (room, agent_id, user_text) -> str | None
 Responder = Callable[[MeetingRoom, str, str], Awaitable[Optional[str]]]
 # 发言回调（TTS/音频路由挂载点）：async (room, agent_id, text) -> None
@@ -304,16 +310,106 @@ class MeetingCoordinator:
 
         供 live_client 转发 / 外部手动弹幕调用。无匹配房间（含未开启观众席）
         时静默返回 None，不抛错。
+
+        Task 3（统一审核管线 D2）：写入房间消息流与进入 LLM 前必须先过审核
+        管线（`get_firewall_service().filter_message(source="meeting")`）；被拒
+        内容只留痕不入流、不进 agent 上下文。放行后再异步送模型复核，判定
+        恶意则拉黑并留痕（房间消息流无撤回语义，已在流内的消息不回撤）。
         """
         for room in self.rooms.values():
             if room.state == RoomState.IN_MEETING and room.audience_enabled:
-                return await self.process_message(
+                if not self._audit_audience_text(text, userid, username):
+                    return None
+                result = await self.process_message(
                     room.room_id,
                     text,
                     role="audience",
                     meta={"userid": userid or "", "username": username or ""},
                 )
+                self._dispatch_audience_judge(text, userid, username)
+                return result
         return None
+
+    def _audit_audience_text(self, text: str, userid: str, username: str) -> bool:
+        """观众弹幕规则快筛（D2 统一入口）：被拒返回 False（只留痕，不入流）。
+
+        延迟导入 firewall 避免循环依赖；审核链路自身异常按 fail-closed 拒绝
+        （不得因审核不可用而让弹幕旁路入流）。
+        """
+        try:
+            from server.services.firewall import get_firewall_service
+
+            result = get_firewall_service().filter_message(
+                text, userid, username, source="meeting"
+            )
+        except Exception as e:  # 审核链路异常 → fail-closed，不放行
+            logger.warning(f"观众弹幕审核异常，按拒绝处理（不入流）: {e}")
+            return False
+        if not result.allowed:
+            logger.debug("观众弹幕被审核拦截（不入房间消息流）: %s", result.reason)
+            return False
+        return True
+
+    def _dispatch_audience_judge(self, text: str, userid: str, username: str) -> None:
+        """调度观众弹幕模型复核后台任务（fire-and-forget，失败静默）。"""
+        try:
+            task = asyncio.create_task(
+                self._deferred_audience_judge(text, userid, username)
+            )
+        except Exception as e:  # 无事件循环等调度失败仅日志
+            logger.debug(f"观众弹幕模型复核调度失败: {e}")
+            return
+        _audience_judge_tasks.add(task)
+        task.add_done_callback(_audience_judge_tasks.discard)
+
+    async def _deferred_audience_judge(
+        self, text: str, userid: str, username: str
+    ) -> None:
+        """观众弹幕模型复核：恶意 → 拉黑 + 处置留痕；可疑 → 记风险分。
+
+        房间消息流没有撤回语义，已入流/已进 LLM 的消息不再回撤，仅对后续
+        弹幕生效（该限制已记入变更文档）。
+        """
+        try:
+            from server.services.firewall import FilterResult, get_firewall_service
+            from server.services.firewall_v3 import get_firewall_v3_service
+
+            v3 = get_firewall_v3_service()
+            decisions = await v3.judge_many([(userid, text)])
+            decision = decisions[0] if decisions else None
+            if decision is None:
+                return
+            firewall = get_firewall_service()
+            if decision.level == "malicious" or decision.injected:
+                firewall.add_block(
+                    userid,
+                    reason=decision.reason or "malicious",
+                    duration_sec=_AUDIENCE_BLOCK_SEC,
+                )
+                firewall.record_disposition(
+                    FilterResult(
+                        allowed=True,
+                        reason=decision.reason or "malicious",
+                        filtered_content=text,
+                        original_content=text,
+                        risk=int(getattr(decision, "score", 0) or 0),
+                        decision="block",
+                        action="withdraw",
+                    ),
+                    source="meeting",
+                    user_id=userid,
+                    username=username,
+                )
+                logger.warning(
+                    "观众弹幕判定恶意，已拉黑: user=%s reason=%s",
+                    userid, decision.reason,
+                )
+            elif decision.level == "suspect":
+                v3.record_suspect(userid, decision.score)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # 复核异常不得影响互动主流程
+            logger.debug(f"观众弹幕模型复核失败（静默降级）: {e}")
 
     async def process_message(
         self, room_id: str, text: str, role: str = "user", meta: Optional[Dict[str, Any]] = None

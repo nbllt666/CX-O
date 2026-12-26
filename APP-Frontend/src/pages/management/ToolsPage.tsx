@@ -25,6 +25,7 @@ import {
 import { toolsApi } from '@/api/clients/tools';
 import type { Tool, ToolStats } from '@/api/types';
 import { cn } from '@/lib/utils';
+import { SkeletonList } from '@/components/ui-v2';
 
 type FilterKey = 'all' | 'builtin' | 'mcp' | 'custom' | 'cxfc';
 const FILTERS: FilterKey[] = ['all', 'builtin', 'mcp', 'custom', 'cxfc'];
@@ -309,9 +310,7 @@ export default function ToolsPage() {
       </div>
 
       {isLoading ? (
-        <div className="glass-panel p-8 text-center text-sm text-muted-foreground">
-          {t('common.loading')}
-        </div>
+        <SkeletonList rows={3} label={t('common.loading')} />
       ) : loadError ? (
         <div className="glass-panel space-y-3 p-8 text-center">
           <p className="text-sm text-red-400">{t('management.common.loadFailed')}</p>
