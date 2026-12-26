@@ -150,6 +150,12 @@ def get_env_config() -> Dict[str, Any]:
         "CXO_EXECUTOR_TTS_CONCURRENCY": ["executor", "tts_concurrency"],
         "CXO_EXECUTOR_TTS_BACKPRESSURE_MODE": ["executor", "tts_backpressure_mode"],
         "CXO_EXECUTOR_ASR_RECV_QUEUE_MAXSIZE": ["executor", "asr_recv_queue_maxsize"],
+        # voice_assistant 节（全双工语音助手增强，三特性默认关闭）
+        "CXO_VOICE_ASSISTANT_COT_ENABLED": ["voice_assistant", "cot", "enabled"],
+        "CXO_VOICE_ASSISTANT_COT_ENDPOINT": ["voice_assistant", "cot", "endpoint"],
+        "CXO_VOICE_ASSISTANT_COT_MODEL": ["voice_assistant", "cot", "model"],
+        "CXO_VOICE_ASSISTANT_ASYNC_TOOLS_ENABLED": ["voice_assistant", "async_tools", "enabled"],
+        "CXO_VOICE_ASSISTANT_PROACTIVE_VISION_ENABLED": ["voice_assistant", "proactive_vision", "enabled"],
     }
 
     for env_key, path_parts in _env_mappings.items():
@@ -260,6 +266,12 @@ def get_env_config() -> Dict[str, Any]:
                         f"环境变量 {env_key}={value!r} 不是合法整数，忽略该键并使用默认值"
                     )
                     continue
+        # voice_assistant 节类型转换（CXO_VOICE_ASSISTANT_ 前缀键按目标字段名做 bool 转换，
+        # 对齐 VISION/MEETING/EXECUTOR/FACE 分支模式，避免 env 覆盖成字符串）
+        if env_key.startswith(f"{ENV_PREFIX}VOICE_ASSISTANT_") and path_parts:
+            field = path_parts[-1]
+            if field == "enabled" or field.endswith("_enabled"):
+                value = value.lower() in ("true", "1", "yes")
         current[path_parts[-1]] = value
 
     return env_config
@@ -1576,6 +1588,55 @@ class DreamTalkSection(BaseModel):
     chapters: DreamChaptersSection = Field(default_factory=DreamChaptersSection)
 
 
+class VoiceCotConfig(BaseModel):
+    """语间 CoT（voice_think 工具）配置节（默认关闭）。"""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    enabled: bool = False
+    tool_name: str = "voice_think"
+    endpoint: str = ""
+    model: str = ""
+    timeout_ms: int = Field(default=4000, ge=50, le=60000)
+    max_tokens: int = Field(default=512, ge=16, le=4096)
+    max_concurrent: int = Field(default=1, ge=1, le=8)
+    thinking_field: str = "chat_template_kwargs"
+    thinking_param: str = "enable_thinking"
+
+
+class VoiceAsyncToolsConfig(BaseModel):
+    """全双工间隙异步工具配置节（默认关闭）。"""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    enabled: bool = False
+    max_pending: int = Field(default=2, ge=1, le=8)
+    flush_on_gap: bool = True
+
+
+class VoiceProactiveVisionConfig(BaseModel):
+    """全双工主动视觉配置节（默认关闭）。"""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    enabled: bool = False
+    max_bytes: int = Field(default=409600, ge=1024, le=5242880)
+    max_age_ms: int = Field(default=1500, ge=100, le=10000)
+    prefill_on_frame: bool = False
+
+
+class VoiceAssistantSection(BaseModel):
+    """全双工语音助手增强配置节（对话 CoT / 异步工具 / 主动视觉，全部默认关闭）。"""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    cot: VoiceCotConfig = Field(default_factory=VoiceCotConfig)
+    async_tools: VoiceAsyncToolsConfig = Field(default_factory=VoiceAsyncToolsConfig)
+    proactive_vision: VoiceProactiveVisionConfig = Field(
+        default_factory=VoiceProactiveVisionConfig
+    )
+
+
 class UnifiedConfig(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
@@ -1621,6 +1682,8 @@ class UnifiedConfig(BaseModel):
     knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
     # DreamTalk 双 LLM 梦境（17 键与 public/config_template/dreamtalk_config.json 契约同步）
     dreamtalk: DreamTalkSection = Field(default_factory=DreamTalkSection)
+    # 全双工语音助手增强（对话 CoT / 异步工具 / 主动视觉，全部默认关闭）
+    voice_assistant: VoiceAssistantSection = Field(default_factory=VoiceAssistantSection)
 
 
 def atomic_write_json(path: str, data: Dict[str, Any]) -> None:
@@ -2136,6 +2199,60 @@ def _auto_fill_radix_config(user_config: Dict[str, Any]) -> Dict[str, Any]:
         if ds_type not in ("none", "bilibili", "rdf"):
             logger.warning(f"CONFIG_FIELD_OUT_OF_RANGE: meeting.danmaku_source.type={ds_type} 不在 none|bilibili|rdf，回退默认值 none")
             mt["danmaku_source"]["type"] = "none"
+
+    # ---- voice_assistant 节（全双工语音助手增强）越界检查 ----
+    # 区间与 VoiceCotConfig / VoiceAsyncToolsConfig / VoiceProactiveVisionConfig
+    # 的 Field(ge/le) 逐键一致；越界或非法类型回落默认值并 warning（不阻断启动）。
+    va = user_config.setdefault("voice_assistant", {})
+    if isinstance(va, dict):
+        va_cot = va.get("cot")
+        if isinstance(va_cot, dict):
+            if "timeout_ms" in va_cot:
+                v = va_cot["timeout_ms"]
+                if isinstance(v, bool) or not isinstance(v, int) or v < 50 or v > 60000:
+                    logger.warning(
+                        f"CONFIG_FIELD_OUT_OF_RANGE: voice_assistant.cot.timeout_ms={v} 越界（50-60000），回退默认值 4000"
+                    )
+                    va_cot["timeout_ms"] = 4000
+            if "max_tokens" in va_cot:
+                v = va_cot["max_tokens"]
+                if isinstance(v, bool) or not isinstance(v, int) or v < 16 or v > 4096:
+                    logger.warning(
+                        f"CONFIG_FIELD_OUT_OF_RANGE: voice_assistant.cot.max_tokens={v} 越界（16-4096），回退默认值 512"
+                    )
+                    va_cot["max_tokens"] = 512
+            if "max_concurrent" in va_cot:
+                v = va_cot["max_concurrent"]
+                if isinstance(v, bool) or not isinstance(v, int) or v < 1 or v > 8:
+                    logger.warning(
+                        f"CONFIG_FIELD_OUT_OF_RANGE: voice_assistant.cot.max_concurrent={v} 越界（1-8），回退默认值 1"
+                    )
+                    va_cot["max_concurrent"] = 1
+        va_async = va.get("async_tools")
+        if isinstance(va_async, dict):
+            if "max_pending" in va_async:
+                v = va_async["max_pending"]
+                if isinstance(v, bool) or not isinstance(v, int) or v < 1 or v > 8:
+                    logger.warning(
+                        f"CONFIG_FIELD_OUT_OF_RANGE: voice_assistant.async_tools.max_pending={v} 越界（1-8），回退默认值 2"
+                    )
+                    va_async["max_pending"] = 2
+        va_vision = va.get("proactive_vision")
+        if isinstance(va_vision, dict):
+            if "max_bytes" in va_vision:
+                v = va_vision["max_bytes"]
+                if isinstance(v, bool) or not isinstance(v, int) or v < 1024 or v > 5242880:
+                    logger.warning(
+                        f"CONFIG_FIELD_OUT_OF_RANGE: voice_assistant.proactive_vision.max_bytes={v} 越界（1024-5242880），回退默认值 409600"
+                    )
+                    va_vision["max_bytes"] = 409600
+            if "max_age_ms" in va_vision:
+                v = va_vision["max_age_ms"]
+                if isinstance(v, bool) or not isinstance(v, int) or v < 100 or v > 10000:
+                    logger.warning(
+                        f"CONFIG_FIELD_OUT_OF_RANGE: voice_assistant.proactive_vision.max_age_ms={v} 越界（100-10000），回退默认值 1500"
+                    )
+                    va_vision["max_age_ms"] = 1500
 
     logger.info("CONFIG_AUTO_FILL_APPLIED: RADIX-Lite 配置 auto_fill + 越界检查完成")
 

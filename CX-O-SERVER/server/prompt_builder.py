@@ -180,6 +180,28 @@ def _append_multimodal_user(messages: List[dict], images: List[str], user_messag
     messages.append({"role": "user", "content": content})
 
 
+def _append_multimodal_user_image_first(
+    messages: List[dict], images: List[str], user_message: str
+) -> None:
+    """追加多模态用户消息（图像在文本之前，供实时语音 image-first 路径使用）。
+
+    格式归一化与 ``_append_multimodal_user`` 一致（无 data: 前缀按 jpeg 构造 data url）。
+    仅实时语音分支调用；同 utterance 内图像固定在 content 首项 → 前缀/位置一致，
+    便于 vLLM prefix cache 复用。非实时路径仍走 text-first 的 _append_multimodal_user。
+    """
+    content: List[dict] = []
+    for img_base64 in images:
+        if img_base64.startswith("data:"):
+            img_data = img_base64.split(",", 1)[1] if "," in img_base64 else img_base64
+            mime_type = img_base64.split(";")[0].split(":")[1] if ":" in img_base64 else "image/jpeg"
+        else:
+            img_data = img_base64
+            mime_type = "image/jpeg"
+        content.append({"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{img_data}"}})
+    content.append({"type": "text", "text": user_message})
+    messages.append({"role": "user", "content": content})
+
+
 def _resolve_history(context_mgr, session_id: str, history: Optional[List[dict]], limit: int) -> List[dict]:
     """返回最近 limit 条历史消息。
 
@@ -481,8 +503,17 @@ def build_messages(
         # _resolve_history 已保证返回 ≤ REALTIME_VOICE_HISTORY_LIMIT 条，无需再切片
         _append_history(messages, realtime_history)
 
-        # 实时语音模式不支持多模态图像注入，直接送文本
-        messages.append({"role": "user", "content": user_message})
+        # 实时语音多模态（Task 5）：仅 images 非空且 agent vision_enabled 时组装
+        # image-first 内容数组（图在文本之前，同 utterance 内位置固定可复用前缀）；
+        # 无图 / 门控关闭 → 纯文本 user 消息，与变更前逐字节一致。
+        if images and agent_config.get("vision_enabled", False):
+            try:
+                _append_multimodal_user_image_first(messages, images, user_message)
+            except Exception:
+                logger.warning("实时语音多模态图像组装失败，降级为纯文本用户消息")
+                messages.append({"role": "user", "content": user_message})
+        else:
+            messages.append({"role": "user", "content": user_message})
 
         # Token 预算：核心人设 ~100 + 2 轮对话 ~200 = ~300 tokens < 600
         return messages

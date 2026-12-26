@@ -86,6 +86,9 @@ class WSFullDuplexConfig(BaseModel):
     frame_ms: int = 30
     turn_timeout_seconds: float = 90
     real_time_pacing: bool = True  # 按 30ms 帧实时节奏发送（VAD 时序真实性）
+    # 可选主动视觉探针：收到 vad_status speech_start 时发送一帧 vision_frame
+    # （默认 False：不发送任何额外消息，既有探测行为逐字节不变）
+    send_vision_frame: bool = False
 
 
 class LatencyProbeConfig(BaseModel):

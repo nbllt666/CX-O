@@ -207,6 +207,32 @@ def assemble_extra_request_fields(
     return assembly
 
 
+# 显式 reasoning=True 时的 thinking 顶层字段默认值（与 VoiceCotConfig 默认对齐）。
+_DEFAULT_THINKING_FIELD = "chat_template_kwargs"
+_DEFAULT_THINKING_PARAM = "enable_thinking"
+
+
+def resolve_reasoning_fields() -> Dict[str, Any]:
+    """按 voice_assistant.cot 配置构造开启原生 CoT 的顶层字段。
+
+    仅在调用方显式传 ``reasoning=True`` 时由 VLLMClient 合入请求体；
+    ``reasoning=False``（默认）不注入任何额外字段，保证既有请求体逐字节不变，
+    且不扩展 ``EXTRA_REQUEST_FIELD_ALLOWLIST``（INV-T4 不受影响）。
+    """
+    field = _DEFAULT_THINKING_FIELD
+    param = _DEFAULT_THINKING_PARAM
+    try:
+        from server.config import get_settings
+
+        cot = get_settings().config.voice_assistant.cot
+        field = str(getattr(cot, "thinking_field", "") or _DEFAULT_THINKING_FIELD)
+        param = str(getattr(cot, "thinking_param", "") or _DEFAULT_THINKING_PARAM)
+    except Exception:
+        # 配置不可用（独立导入/测试替身）时回退默认字段
+        pass
+    return {field: {param: True}}
+
+
 class LLMClient(ABC):
     """LLM 客户端抽象基类：定义聊天、流式聊天、模型名、可用性与嵌入的统一接口。"""
 
@@ -257,13 +283,23 @@ class LLMClient(ABC):
         return assembly
 
     @abstractmethod
-    async def chat(self, messages: List[Dict], stream: bool = False, **kwargs) -> LLMResponse:
-        """发送聊天请求并返回响应。"""
+    async def chat(
+        self, messages: List[Dict], stream: bool = False, *, reasoning: bool = False, **kwargs
+    ) -> LLMResponse:
+        """发送聊天请求并返回响应。
+
+        Args:
+            reasoning: 显式为 True 时请求开启原生 CoT（仅支持的 provider 消费），默认 False 不改变请求体。
+        """
         pass
 
     @abstractmethod
-    async def stream_chat(self, messages: List[Dict], **kwargs):
-        """流式聊天：逐块产出内容。"""
+    async def stream_chat(self, messages: List[Dict], *, reasoning: bool = False, **kwargs):
+        """流式聊天：逐块产出内容。
+
+        Args:
+            reasoning: 显式为 True 时请求开启原生 CoT（仅支持的 provider 消费），默认 False 不改变请求体。
+        """
         pass
 
     @property
@@ -656,12 +692,15 @@ class VLLMClient(LLMClient):
             if msg["role"] not in ["system", "user", "assistant", "tool"]:
                 raise ValueError(f"消息 {i} 的 role 必须是 'system', 'user', 'assistant' 或 'tool'")
 
-    async def chat(self, messages: List[Dict], stream: bool = False, **kwargs) -> LLMResponse:
+    async def chat(
+        self, messages: List[Dict], stream: bool = False, *, reasoning: bool = False, **kwargs
+    ) -> LLMResponse:
         """发送聊天请求
 
         Args:
             messages: 消息列表
             stream: 是否流式响应
+            reasoning: 显式为 True 时合入 CoT thinking 顶层字段；默认 False 请求体不变
             **kwargs: 额外参数
 
         Returns:
@@ -698,6 +737,9 @@ class VLLMClient(LLMClient):
                 payload["lora_request"] = self.lora_request
             # 额外顶层字段（CX-S provider 恒写 steer，可为 null；其余 provider 剥离）
             self._apply_extra_request_fields(payload, kwargs)
+            # 显式 reasoning=True 才注入 CoT thinking 字段（默认不注入，payload 逐字节不变）
+            if reasoning:
+                payload.update(resolve_reasoning_fields())
             response = await client.post(
                 f"{self.host}/v1/chat/completions",
                 json=payload,
@@ -779,8 +821,12 @@ class VLLMClient(LLMClient):
                 error_details={"exception": str(e)},
             )
 
-    async def stream_chat(self, messages: List[Dict], **kwargs):
-        """流式聊天：逐块产出内容或工具调用，并记录首 token 延迟。"""
+    async def stream_chat(self, messages: List[Dict], *, reasoning: bool = False, **kwargs):
+        """流式聊天：逐块产出内容或工具调用，并记录首 token 延迟。
+
+        Args:
+            reasoning: 显式为 True 时合入 CoT thinking 顶层字段；默认 False 请求体不变
+        """
         try:
             # 防御性 clamp max_tokens：调用方可能传入配置中的大值（如 131072），
             # 超过模型上下文窗口会触发 400 Bad Request，
@@ -813,8 +859,11 @@ class VLLMClient(LLMClient):
 
             # 额外顶层字段（CX-S provider 恒写 steer，可为 null；其余 provider 剥离）
             self._apply_extra_request_fields(request_body, kwargs)
+            # 显式 reasoning=True 才注入 CoT thinking 字段（默认不注入，请求体逐字节不变）
+            if reasoning:
+                request_body.update(resolve_reasoning_fields())
 
-            # 使用预热好的 shared HTTP client，避免每次调用都重新构造 httpx.AsyncClient
+            # 使用预热好的 shared http client，避免每次调用都重新构造 httpx.AsyncClient
             # （Windows 上首次构造耗 8s，会让 WS 端到端延迟从 ~10ms 飙到 ~8500ms）
             client = get_shared_http_client()
             async with client.stream(

@@ -364,6 +364,15 @@ class TestAgentInterruptUser:
             "decisions": {"INTERRUPT": 0, "CONTINUE": 0, "REPLY": 0, "SILENT": 0},
             "interrupts_triggered": 0,
             "replies_triggered": 0,
+            # Task 2：get_stats 新增 jev 统计节（既有键不变）
+            "jev": {
+                "judged": 0,
+                "degraded": 0,
+                "fallback_used": 0,
+                "circuit_open_count": 0,
+                "latency_ms_sum": 0.0,
+                "latency_ms_max": 0.0,
+            },
         }
 
     @pytest.mark.asyncio

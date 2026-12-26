@@ -673,7 +673,24 @@ def _get_default_vad_config() -> Dict[str, Any]:
             "interrupt_cooldown_ms": 3000,
             "speech_end_fallback": False,
             "question_intent_required": True,
-            "reply_on_final_question": True
+            "reply_on_final_question": True,
+            # 类 JEV 四态判定默认值（与 InterruptJevConfig.from_dict({}) 及
+            # AgentInterruptUser.set_config 解析结果逐键一致，防三套默认值漂移）
+            "jev": {
+                "enabled": False,
+                "endpoint": "http://127.0.0.1:8010",
+                "model": "",
+                "timeout_ms": 150,
+                "min_confidence": 0.6,
+                "reply_min_confidence": 0.65,
+                "interrupt_margin": 0.15,
+                "min_interval_ms": 120,
+                "min_speech_duration_ms": 300,
+                "guard_first_chunk": True,
+                "fallback_mode": "independent_llm",
+                "circuit_breaker": {"fail_threshold": 3, "cooldown_ms": 10000},
+                "label_tokens": {}
+            }
         }
     }
 
@@ -712,6 +729,22 @@ async def get_vad_config():
         _get_default_vad_config(), _load_yaml_config("vad.yaml")
     )
     return {"status": "success", "config": config}
+
+
+@router.get("/config/voice-assistant")
+async def get_voice_assistant_config():
+    """获取全双工语音助手增强配置（只读暴露，不改写任何配置）。
+
+    返回 UnifiedConfig.voice_assistant 当前值（cot / async_tools /
+    proactive_vision）；运行期缺失该节时回退 schema 默认值（三特性全关）。
+    """
+    from server.config import VoiceAssistantSection
+
+    settings = get_settings()
+    section = getattr(settings.config, "voice_assistant", None)
+    if section is None:
+        section = VoiceAssistantSection()
+    return {"status": "success", "config": section.model_dump()}
 
 
 @router.get("/live/client/status")

@@ -115,6 +115,14 @@ cd APP-Frontend
 
 > 语音对话功能还需要额外启动 ASR 和 TTS 服务，具体见部署文档。
 
+### 全双工增强能力（可选，默认关闭）
+
+以下三项全双工增强默认全部关闭，不开启则行为与旧版一致：
+
+1. **高频打断判定（类 JEV，本地 Qwen3-0.6B）**：需本地已有 `models/Qwen3-0.6B`（Apache-2.0）。双击 `CX-O-SERVER\start-jev.bat` 启动判定服务（`127.0.0.1:8010`，自动优先选用支持 CUDA 的 Python）；首次判定才开始加载模型（约 20–40 秒）。运维自检：在 `CX-O-SERVER` 目录执行 `python tools\jev_selfcheck.py --samples 2 --long-check --json`（退出码 0 即通过）。随后在 `config.json` 设置 `agent_interrupt.mode = "jev"`、`agent_interrupt.jev.enabled = true`（可选 `endpoint`、`label_tokens`）并重启后端。
+2. **语间 CoT / 间隙异步工具 / 主动视觉**：在 `config.json` 的 `voice_assistant` 节中分别打开 `cot.enabled`、`async_tools.enabled`、`proactive_vision.enabled`（默认 `false`）；`cot.endpoint` 留空时复用主模型，填写独立 OpenAI 兼容地址可让 `voice_think` 走专用推理端点。
+3. **全双工延迟对照门禁（EvalKit）**：主服务（8000）与前端在线时，在 `CXO-EvalKit` 目录执行 `python -m evalkit.vision_latency --turns 1 --max-regression-ratio 0.05 --json`，对比"无图基线 vs 说话开始取图"的 `first_partial_to_first_audio` P95，退化超过 5% 判 FAIL；目标服务不可达时诚实返回 SKIP（退出码 0）。
+
 ### Docker 分服务部署（可选）
 
 上面的 `start-all.bat` 是默认的一键裸机入口；如果想把单个服务跑在容器里（Linux 服务器、独立升级、隔离依赖），每个服务都有自己的一份 compose，可独立构建与启停。完整索引（服务一览、端口、卷、环境变量与已知边界）见 [docker/README.md](./docker/README.md)。

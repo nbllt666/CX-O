@@ -1610,3 +1610,130 @@
 - 前端：`tsc --noEmit` EXIT 0；`vitest run` 105 文件 / 911 用例全绿；`vite build` EXIT 0。
 - EvalKit `pytest -q` → 82 passed；Tuner `pytest -q` → 68 passed；VWS `test_vocal_separator.py` → 14 passed（整包受环境缺 `music21` 限制）。
 - 产出：5 份变更文档（总纲含 §6 台账）+ 约 50 个源文件改动 + 4 处测试语义/替身同步（EvalKit / VWS / WS manager / archive 替身签名）。
+
+---
+
+## 2026-12-26 全双工打断高频判定（类 JEV）+ 语间 CoT + 主动视觉 Spec 提案（未实施）
+
+> change-id: `enhance-fullduplex-judge-cot-vision`｜阶段：Spec 提案（三件套已落盘，未改源码）
+> 锚点：`.trae/specs/enhance-fullduplex-judge-cot-vision/{spec.md,tasks.md,checklist.md}`
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | 只读代码事实核对 → spec 三件套起草 → GN-004 三轮独立审查（均警示放行，无阻断级）→ 逐轮整改与状态回填 → GN-004 spec 闸门已闭合，提案可提交人类裁决 D-1~D-8 |
+| 为什么 | 用户输入 `/sepc 改进全双工打断判断：使用类jev的模型进行更高频率的判定…语间cot（通过工具调用对自己发起带启用cot的请求）…全双工间隙能调用工具等而继续接收语音输入（工具调用完成后补上增量语音文本）…全双工与主动视觉（在开始说话时获取图像，提升kv复用率，进一步提升性能）`；全双工链路 `voice.dual_stream` 现状：判定为生成式 JSON（main_llm 15s / independent_llm 3s Ollama）且受 1s 门槛+3s 冷却+单在途丢弃限制；工具调用在 `_pipeline_task` 内同步 await，用户开口即被 `_cancel_stale_pipeline` 取消丢结果；实时语音分支明确丢弃图像（`prompt_builder.py:484`），抓帧与说话时刻无关且图像 text-first 破坏轮内 KV 复用 |
+| 已定决策（推荐默认，待人类裁决 D-1~D-8） | ① 判定载体：独立本地小模型端点（JevClient 口径：choice-token 概率、容差 1e-5、降级不伪造概率、150ms 超时、熔断回落 independent_llm）；四类标签 CONTINUE/INTERRUPT/REPLY/SILENT + 置信度/边际门控；最新文本 latest-wins + `min_interval_ms=120`；冷却 3000ms 不变，仅 jev 下作用域改为只抑制触发。② 语间 CoT：新工具 `voice_think`（模型调用→服务端对自己发起带 CoT 请求，`LLMClient` 显式 `reasoning` 通路，默认关闭），门控唯一落点 `audio.py::_resolve_voice_tools()`；异步工具任务 `ToolJob`/`job_id` 幂等只消费一次，用户开口不取消工具任务；完成三态回填（空闲播报 / 说话中入单槽下间隙补播 / 新轮次并入消息），WS 事件 `voice.incremental_text`。③ 主动视觉：`speech_start` 抓 1 帧经 dual_stream `vision_frame` 上传（三重门控默认关），实时语音 user 内容 `[image, text]` 图像在前，同 utterance 快照复用；`prefill_on_frame` 默认关。④ 三特性全默认关闭（`mode` 保持 `main_llm`） |
+| 未闭合项 | ① 人类裁决 D-1~D-8 未闭合（独立端点 vs 共享 vLLM、标签集/阈值、CoT 工具形态、增量回填时机、视觉 KV 口径、默认开关、前端接入范围等）→ 阻塞 Task 0~9；② EvalKit 基线与带图指标未实测（Task 0.3/Task 8）；③ 实现 Task 0~9 未开始 |
+| 接续入口 | 先读 `.trae/specs/enhance-fullduplex-judge-cot-vision/spec.md` §9（决策表）与 §11（审查记录）；人类逐项裁决 D-1~D-8 → 做 Task 0（新建 `.trae/documents/20261226_模块0_全双工打断高频判定与语间CoT及主动视觉.md` + 基线记录）→ 按 tasks.md 批次推进 |
+| 请示追踪 | ASK-20261226-01（D-1~D-8 人类裁决）→ 已提出、未闭合；提案态无其他请示 |
+| 审查状态 | GN-004 三轮独立审查（agent `1360eae6-ce11-4ad4-8688-d20a6d03a54a`）：第一轮警示放行（P0×4/P1×8）；第二轮警示放行（第一轮全解，新 P0×2/P1×3/观察×5）；第三轮警示放行（无阻断级，满足 rules-0 §四-8.0 闸门，新 P1×4/观察×2 已处置）。**GN-004 spec 闸门：已闭合** |
+
+### (1) 工程过程
+
+只读核对关键代码 → 起草三件套（spec/tasks/checklist）→ GN-004 第一轮审查 → 整改（冷却口径、并行组/依赖/回退、`voice_think` 门控、配置键归属、三值状态、台账第二落点、job_id 幂等、前端常量、延迟指标、Task 9 拆分、补引 20261107/20260925 变更文档）→ 第二轮审查 → 二次整改（Task 2.8 承接 `_resolve_voice_tools` 注入、`voice_assistant` 配置节前移至 Task 1.0、`label_tokens` 空行为统一、`prefer_source` 改前端常量、`utterance_seq` 经 `vad_status` 下发回填对齐、排队/单槽规则）→ 第三轮审查 → 提交前状态回填与顺带修正（Task 3 依赖改 Task 1、Task 2.8 懒查、Task 3.1 明文 `category="voice"`、checklist A 措辞统一、`_frame_stats` 补 `frame_seq_inferred`、三段交接/note 同步）。
+
+### (2) 交接状态（三值状态）
+
+| 对象 | 状态 |
+|------|------|
+| spec 三件套（文件落盘） | 已闭合 |
+| 提案内容（D-1~D-8 人类裁决） | 未闭合 |
+| GN-004 spec 闸门（三轮审查） | 已闭合（第三轮警示放行，无阻断级，观察项已处置） |
+| 实现 Task 0~9 | 未闭合（未开始） |
+
+### (3) 最终结果
+
+- 产出物：`.trae/specs/enhance-fullduplex-judge-cot-vision/{spec.md,tasks.md,checklist.md}`；本 note 章节。
+- 验证结论：本阶段零源码改动、零 `public/` 与 `.trae/rules/` 改动；代码事实引用带文件行号，由 GN-004 独立抽查一致；三轮审查发现已全部处置（详见 spec §11）。
+
+---
+
+## 2026-12-26 全双工打断高频判定（类 JEV）+ 语间 CoT + 主动视觉 实施完成
+
+> change-id: `enhance-fullduplex-judge-cot-vision`｜阶段：实施完成，**待 Task 9.5 人类最终批准**（Task 0~8.6、9.1-9.3、9.4 已闭合；9.5 未闭合；三特性默认关闭）
+> 锚点：`.trae/specs/enhance-fullduplex-judge-cot-vision/{spec.md,tasks.md,checklist.md}`｜变更文档：`.trae/documents/20261226_模块0_全双工打断高频判定与语间CoT及主动视觉.md`（status=已完成）｜报告：`.trae/documents/test_reports/task8_summary.md`、`task8_jev_latency.md`
+
+### (1) 工程过程
+
+1. 人类裁决 D-1~D-8（原话「类jev的开源替代先选好，然后执行（本次允许并发agent上限为5）」）：D-1 选定 Qwen3-0.6B（Apache-2.0，下载至 `C:\CX-O\models\Qwen3-0.6B`）+ 仓库内专用本地判定服务 `server/services/interrupt_jev_server.py`（HTTP 127.0.0.1:8010，`/v1/judge` 单次前向读 A/B/C/D 标签对数概率）；D-2~D-8 采纳 ★ 默认。
+2. Task 0 变更文档 + 基线（130 passed / 6.71s；277 passed / 12.80s）。
+3. 并发批次（每批 ≤2 个 subagent，文件所有权严格隔离）：Task 1A ∥ 1B → Task 2 ∥ 3 → Task 4 → Task 5 → Task 6 ∥ 7（真实 agent id 见 tasks.md 台账）。
+4. Task 8：后端定向 447 passed；后端全量 **6663 passed / 0 failed / 321.50s**（整改后复测 **6707 passed / 0 failed / 356.16s**）；前端 typecheck/lint EXIT 0 + vitest **107 文件 / 957 用例**（整改后 **958 用例**）；EvalKit **87 passed**；JEV 真实首测 P50 169.67ms / P95 192.56ms（未达标）。
+5. Task 8.6：定位根因为 Windows torch cu128 math-SDPA 碎片算子 ~2237 kernel launch/前向（CPU launch 开销主导，CUDA 仅 8.5ms/次）→ 为 JEV 服务引入 CUDA Graph 固定桶（128/256/512）+ 左 padding + 预捕获/数值校验/回退 eager；复测 **P50 14.29ms / P95 16.20ms / P99 19.59ms / 降级率 0.00%**（200 样本，全部达标；graph 与同输入 eager 差 0.0）。
+6. Task 9.1-9.3 文档收口 → Task 9.4 GN-004 交付前审查第 4 轮（结论「阻断」+ `[SOFT_BLOCK] SB-B`：P0-1 `voice_think` 未复用帧、P0-2 审查记录缺失而锚点预填闭合；O-1~O-8）→ 整改（P0-1 contextvar 帧注入 + 4 用例；O-1 联合类型收紧 + 3 条 @ts-expect-error；O-3 `degraded_reason="circuit_open"`；O-8 2s 语流 ≥3 判定用例；O-9 多模态回退清帧；文档/清理同步）→ 后端全量复测 6707 passed / 356.16s、前端 107 文件/958 用例 → 第 5 轮完整独立复审（「警示放行 + SB-B 锚点残余预填已整改」，无代码级阻断，见 spec §11 第五轮）。
+7. 合规：`git diff --stat -- public .trae/rules` 为空；日志隐私 grep 无 base64 正文；`start-all.bat`/`stop-all.bat` 零改动；未执行 git commit。
+
+### (2) 交接状态（七字段）
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | Task 0~8.6、9.1-9.3、9.4 已闭合：三块改造已实现并有实体产物与测试证据；变更文档 status=已完成（待批准后转已关闭）；checklist A~F 全勾；GN-004 第 4 轮阻断已整改、第 5 轮警示放行+SB-B 已整改；**Task 9.5 人类最终批准未闭合（待人类裁决）** |
+| 为什么 | 用户要求以类 JEV 开源替代实现更高频全双工打断判定 + 语间 CoT 工具 + 全双工间隙异步工具与增量语音回填 + 开始说话即取图（image-first 提升轮内 KV 复用）；全部默认关闭以保证零回归 |
+| 已定决策 | ① JEV=Qwen3-0.6B 独立 torch 服务 + CUDA Graph 固定桶（128/256/512，超 512 回退 eager，`CXO_JEV_USE_CUDA_GRAPH=0` 可关）；② 四态标签 CONTINUE/INTERRUPT/REPLY/SILENT + 阈值门控（0.6/0.65/0.15）；③ mode="jev" 下冷却只抑制触发不抑制判定、latest-wins 单槽 + min_interval 120ms、`label_tokens` 空时降级走 fallback；④ `voice_think` category="voice"，门控唯一落点 `_resolve_voice_tools`，`reasoning=False` 默认 payload 逐字节不变；⑤ 异步工具 job_id=`utterance_seq:turn_id:attempt` 单次消费、用户开口不取消工具、三态回填 + `voice.incremental_text` raw 事件；⑥ 视觉 `vision_frame` 在 audio 校验前处理、三重门控、image-first、`prefill_on_frame` 默认 false、`utterance_seq` 经 `vad_status` 下发回填（缺失宽容一次计 `frame_seq_inferred`）；⑦ 三特性全默认关闭，`public/` 与 `.trae/rules/` 零改动 |
+| 未闭合项 | ① **Task 9.5 人类最终交付批准 `[V]` 未闭合**（`[SOFT_BLOCK] SB-B` 锚点残余预填闭合已整改，待人类裁定：批准/要求修正/暂停）；② EvalKit 真实全双工延迟对照（带图/无图 `first_partial_to_first_audio` P95 +5% 门禁）SKIP（未启动完整服务，已记录）；③ 前端 hook 按 D-8-A 未接入 `PetPage.tsx`；④ `voice_think` 独立 endpoint 路径未真实联调；⑤ 启用 JEV 需先启动 8010 服务并配置 `agent_interrupt.mode="jev"` + `jev.enabled=true` + `label_tokens`（默认 `{}` 会降级 fallback） |
+| 接续入口 | 先读 `spec.md` §9.1（裁决）/ §11（第 1~5 轮审查）、变更文档「实现结果」、`task8_summary.md`、`task8_jev_latency.md` §8、`task9_recheck_full_pytest.txt`；待人类批准后：将变更文档 `status` 由 `已完成` 转 `已关闭`、勾选 tasks 9.5；需要启用时：启动 `python -m server.services.interrupt_jev_server` → config.json 配 `mode="jev"`/`jev.enabled=true`/`label_tokens` → 接入前端 dual_stream hook |
+| 请示追踪 | ASK-20261226-01（D-1~D-8）→ **已闭合**（D-1 选型 Qwen3-0.6B 专用本地服务；D-2~D-8 采纳 ★ 默认）；ASK-20261226-02（GN-004 第 5 轮 `[SOFT_BLOCK] SB-B` + Task 9.5 最终交付批准 `[V]`）→ **未闭合（已送达人类，待裁决）** |
+| 审查状态 | spec 闸门 GN-004 三轮（`1360eae6-ce11-4ad4-8688-d20a6d03a54a`，第三轮警示放行）；Task 9.4 交付前审查第 4 轮（`325762ed-cb2f-413a-ba47-6e9086f29f1a`）「阻断」+ SB-B → 整改 → 第 5 轮完整独立复审（同一 GN-004 会话）「警示放行 + SB-B（锚点残余预填闭合，已整改）」，无代码级阻断；独立抽样后端 304 passed、前端 21 passed、typecheck EXIT 0；Task 9.5 人类最终批准 **未闭合** |
+
+### (3) 最终结果
+
+- 验证结论：后端全量复测 `python -m pytest tests -q` → **6707 passed / 0 failed / 4 warnings，356.16s**（首测 6663 passed / 321.50s）；前端 `npm run typecheck && npm run lint && npm run test` → typecheck/lint EXIT 0，vitest **107 files / 958 tests passed**（首测 957 / 27.30s，整改后 40.45s）；EvalKit `python -m pytest -q` → **87 passed（26.38s）**；JEV 服务 200 样本实测 **P50 14.29ms / P95 16.20ms / 降级率 0.00%**（目标 P50≤50ms、P95≤80ms、降级率≤1%，全部达标）；`git diff --stat -- public .trae/rules` 为空。
+- 产出物清单：新增 `server/services/{interrupt_jev.py,interrupt_jev_transport.py,interrupt_jev_server.py,voice_think.py}`、前端 `src/hooks/voice/useProactiveVoiceVision.ts`、后端 7 个新测试文件、EvalKit `tests/test_ws_probe.py`；修改 `agent_interrupt_user.py`、`handlers/audio.py`、`prompt_builder.py`、`core/llm/client.py`、`core/tools/master_tools.py`、`config.py`、`api/routers/config.py`、`core/admin/control_plane.py`、`services/voice_context.py`、`useWebSocket.ts`、`evalkit/{config,ws_probe}.py`；变更文档 + `test_reports/task8_*`、`task9_recheck_full_pytest.txt`。
+- 模型资产：`C:\CX-O\models\Qwen3-0.6B`（model.safetensors 1.5GB，已下载完成，可用于启动 JEV 服务）。
+
+---
+
+# current-note — enhance-fullduplex-judge-cot-vision 未闭合项治理与交付批准（2026-12-26 文件末尾追加）
+
+> 更新时间: 2026-12-26 15:20 | 变更ID: `enhance-fullduplex-judge-cot-vision` / 治理 `模块0-20261226-02` | 阶段：**已收口关闭**（治理完成、人类批准交付生效、Task 9.7 GN-004 第六轮警示放行；两份变更文档 `status=已关闭`）
+> 锚点：`.trae/specs/enhance-fullduplex-judge-cot-vision/{spec.md,tasks.md,checklist.md}`｜主变更文档：`.trae/documents/20261226_模块0_全双工打断高频判定与语间CoT及主动视觉.md`（status=已关闭）｜治理变更文档：`.trae/documents/20261226_模块0_全双工增强未闭合项治理.md`（status=已关闭）
+
+## 七字段交接状态
+
+| 字段 | 内容 |
+|------|------|
+| 做到哪了 | 人类指令「开始未闭合、低风险项治理，完成后批准交付」→ 3 个并行 subagent 完成治理 Item 3（`voice_think` 回环 HTTP 集成测试 7 passed）、Item 1（EvalKit `vision_latency.py` 门禁 22 新测 + 全量 109 passed；真实环境 SKIP）、Item 4（`jev_selfcheck.py` + `start-jev.bat` + CPU e2e + 报告）；主线程收尾修复 `start-jev.bat` CUDA Python 探测、新增 `prewarm_jev_transport()` 修复首次 httpx 构造约 7s 吞超时并接入 `init_interrupt_module`、GPU 真实复测 exit 0（8/8 ok、P50 22.77ms / P95 30.10ms、长请求 200 server 232.29ms）、README 启用说明；后端全量 **6729 passed / 0 failed / 358.62s**、EvalKit **109 passed / 28.07s**；回填两份变更文档与三件套；Task 9.5 人类批准已闭合（ASK-20261226-03）；启动 Task 9.7 GN-004 最终独立审查 |
+| 为什么 | 用户要求在交付前完成 4 项未闭合低风险项治理，并在完成后批准交付；治理坚持「工具可复跑 + 真实测量不伪造 + 环境受限如实 SKIP/说明」；同时修复治理实测暴露的两个真实运维缺陷（cmd 下 `python` 命中无 torch Anaconda；Windows 首次 `httpx.AsyncClient` 构造约 7s 吞掉 150/2000ms 超时造成首判伪降级） |
+| 已定决策 | ① Item 2 前端 hook 按 D-8-A 边界关闭（PetPage 无 `voice.dual_stream` 客户端调用方，接入属新建双流客户端的大改动，不属低风险治理；前置条件/步骤写入治理文档）；② Item 1 真实在线对照因 `localhost:8000` 未运行诚实返回 SKIP 退出 0，不伪造数字，在线后复跑 `python -m evalkit.vision_latency --turns N --max-regression-ratio 0.05 --json`；③ `prewarm_jev_transport()` 仅在 JEV 启用时由 `init_interrupt_module` 预热（默认关闭零回归），自检在计时前同 loop 预热；④ `start-jev.bat` 探测候选 `python`/`C:\Python314\python.exe`/`C:\Python312\python.exe`/`..\py311\Scripts\python.exe` 并以 `torch.cuda.is_available()` 选 CUDA；⑤ 治理变更文档与主变更文档 `status=已关闭`（GN-004 第六轮警示放行 / 无 SOFT_BLOCK / 无阻断项，O-1~O-6 已修正） |
+| 未闭合项 | 无阻塞项。① **[V] 已闭合**：人类批准交付（ASK-20261226-03，2026-12-26「开始未闭合、低风险项治理，完成后批准交付」）；② **Task 9.7 GN-004 第六轮最终审查已闭合**（警示放行 / 无 `[SOFT_BLOCK]` / 无阻断项，O-1~O-6 已处置，见 spec §11 第六轮与本节 (4)）；③ EvalKit 真实全双工延迟对照在线测量仍受环境限制（主服务 8000/主 LLM 8002 未运行 → SKIP，`governance_vision_latency_skip.json` 已落盘，工具与门禁已交付，价值残留已向人类明示）；④ 前端 hook 按 D-8-A 未接入 PetPage（设计边界，非缺陷，前置条件/步骤已落盘）；⑤ 已知限制：三特性默认关闭；CUDA Graph >512 tokens 回退 eager 已真实验证（server 232.29ms）；JEV 首次懒加载约 14s + 三桶捕获约 2.3s 为一次性开销 |
+| 接续入口 | 先读 `spec.md` §11 第六轮（GN-004 终审）、治理变更文档「实现结果」、`governance_jev_e2e.md` §9、「`task9_governance_backend_full.txt`」；复跑：`cd CX-O-SERVER && python -m pytest tests -q`；GPU JEV 自检：`CX-O-SERVER\start-jev.bat` 后 `python tools\jev_selfcheck.py --samples 2 --long-check --json`；EvalKit 在线对照：`cd CXO-EvalKit && python -m evalkit.vision_latency --turns 1 --max-regression-ratio 0.05 --json` |
+| 请示追踪 | ASK-20261226-01（D-1~D-8）已闭合；ASK-20261226-02（GN-004 第 5 轮 SB-B + Task 9.5 最终交付批准）→ **已闭合**（人类未逐字逐项确认 SB-B，给出的是后续指令「开始未闭合、低风险项治理，完成后批准交付」；原话保留，SB-B 指涉的预填闭合已整改）；ASK-20261226-03（治理与交付批准收口）→ **已闭合**；无悬空请示 |
+| 审查状态 | GN-004 spec 闸门三轮（`1360eae6-ce11-4ad4-8688-d20a6d03a54a`，第三轮警示放行）；Task 9.4 交付前审查第 4 轮（`325762ed-cb2f-413a-ba47-6e9086f29f1a`）阻断+SB-B → 整改 → 第 5 轮警示放行+SB-B 已整改；**Task 9.7 第六轮最终审查（同一 GN-004 会话 `325762ed-cb2f-413a-ba47-6e9086f29f1a`）结论「警示放行 / 无 `[SOFT_BLOCK]` / 无阻断项」，O-1~O-6 已全部处置，见 spec §11 第六轮**；两份变更文档 `status=已关闭` |
+
+## 三段交接
+
+### (1) 工程过程
+
+1. 治理变更文档落盘 `20261226_模块0_全双工增强未闭合项治理.md`（frontmatter timestamp 14:30；子 agent 产物 mtime 14:10~14:13 早于文档落盘，属并行簿记时序偏差，已在治理文档「时序说明」如实登记并由 GN-004 O-6 确认无伪造；生产代码本轮均先文后改）→ 3 并行 subagent：Item 3 `7b0abe85-56bf-4d8c-a8d2-85dbf595ad8a`（7 passed / 8.44s，生产代码零改动）、Item 1 `833ec77f-0198-49e3-8b62-ef65f88baddc`（`vision_latency.py` 22 passed；EvalKit 109 passed；真实运行 SKIP 退出 0）、Item 4 `5632ba0e-0169-46ac-80fc-89f98c671c2a`（`jev_selfcheck.py` + `start-jev.bat` + CPU e2e：8/8 ok P50 8466ms P95 15767ms、长请求 200 server 45688ms）。
+2. 主线程核查发现 py311 为 CPU-only torch 且 cmd PATH `python` 先命中无 torch Anaconda → 修 `start-jev.bat` 候选探测（cmd 实测选中 `C:\Python314\python.exe`）；增强 `jev_selfcheck.py`（`loaded=false` 自动预热、CPU 默认超时放宽 180000ms、`HEALTH_TIMEOUT_S` 15s、采样前预热）；新增 `interrupt_jev_transport.prewarm_jev_transport()` 并接入 `init_interrupt_module()`（仅 `is_jev_mode_active()`）。
+3. GPU 真实复测（`C:\Python314\python.exe`，2×RTX 3080）：日志确认三桶 CUDA Graph 捕获完成（128 1158.1ms / 256 542.8ms / 512 561.9ms，误差 0.000e+00）；首轮自检 1 条 `degraded timeout 7086.6ms` 定位为客户端首次 `httpx.AsyncClient` 构造约 7s 吞超时 → 修复预热后复跑 **exit 0 / 8/8 ok / 降级 0 / P50 22.77ms / P95 30.10ms**；长请求 1804 字符 HTTP 200、server 232.29ms、概率和 1.0；停服确认 `8010 released`。
+4. 回归：定向 10 文件 **427 passed / 18.31s**；后端全量 **6729 passed / 0 failed / 4 warnings / 358.62s**（`task9_governance_backend_full.txt`）；EvalKit **109 passed / 28.07s**；前端未改动沿用上轮 107 文件/958 用例；`git diff --stat -- public .trae/rules` 为空。
+5. 文档回填：治理文档（status=已完成）、主变更文档（9.5 已勾选 + 9.6 治理 + 未闭合项终态 + 测试数字）、tasks 台账新增治理 3 subagent + 主线程 + GN-004 终审行、spec §10、checklist F/G、README 启用说明、本 note 章节。
+6. 拉起 Task 9.7 GN-004 最终独立审查 → 第六轮「警示放行 / 无 `[SOFT_BLOCK]` / 无阻断项」，O-1~O-6 已处置（16→15、3.6 拆分+台账 9.7 回填、SKIP/EvalKit 输出落盘、bat 转 CRLF、删除过期 pid 文件并补 related_files、治理文档加时序说明）→ 回填 spec §11 第六轮、台账真实 agent id `325762ed-cb2f-413a-ba47-6e9086f29f1a`、两份变更文档 `status=已关闭`、tasks 9.5/9.7 闭合、checklist 与 spec §10 同步。详见本节 (4)。
+
+### (2) 交接状态（三值状态）
+
+| 对象 | 状态 |
+|------|------|
+| 治理 Item 3 / Item 1 / Item 4 | 已闭合（Item 1 在线测量 SKIP 属环境限制，工具/门禁闭合） |
+| 治理 Item 2 前端 hook 边界 | 已闭合（D-8-A 设计边界，接入步骤落盘） |
+| 后端定向 427 / 后端全量 6729 / EvalKit 109 | 已闭合（0 failed） |
+| 前端 958 用例 | 已闭合（本轮未改动，沿用上轮全量证据） |
+| 治理变更文档 / 主变更文档 / 三件套 / note 回填 | 已闭合（两份变更文档 `status=已关闭`，GN-004 第六轮审查后转换） |
+| Task 9.5 人类最终交付批准 `[V]` | 已闭合（ASK-20261226-03） |
+| Task 9.7 GN-004 最终独立审查 | 已闭合（第六轮「警示放行 / 无 `[SOFT_BLOCK]` / 无阻断项」，O-1~O-6 已处置） |
+| EvalKit 真实在线延迟对照 | 工具已闭合；真实测量待主服务在线（不伪造数字） |
+
+### (3) 最终结果
+
+- 治理 4 项：Item 3 闭环（7 passed，真实回环 HTTP）；Item 1 工具与门禁闭环（22 新测、全量 109 passed、真实运行 SKIP 退出 0）；Item 2 按 D-8-A 边界关闭并落盘接入步骤；Item 4 运维化与 GPU 真实验证闭环（exit 0、8/8 ok、降级 0、P50 22.77ms/P95 30.10ms、长请求 200 server 232.29ms、修复 bat 探测与 transport 预热两个缺陷）。
+- 交付批准：用户指令「开始未闭合、低风险项治理，完成后批准交付」（ASK-20261226-03）已记录并生效；治理变更文档与主变更文档 `status=已关闭`（`已关闭` 需 GN-004 已审查：第六轮回填后转换）；Task 9.5 / 9.7 已闭合。
+- 产出物清单：治理文档、主变更文档更新、`tools/jev_selfcheck.py`、`start-jev.bat`（CRLF）、`tests/test_voice_think_endpoint_integration.py`、`tests/test_jev_selfcheck.py`、`evalkit/vision_latency.py`、`tests/test_vision_latency.py`、`interrupt_jev_transport.py`（`prewarm_jev_transport`）、`handlers/audio.py`（`init_interrupt_module` 预热）、`README.md`、`test_reports/{governance_jev_e2e.md,governance_jev_selfcheck_gpu.json,governance_jev_server_gpu.log,task9_governance_backend_full.txt,governance_evalkit_full.txt,governance_vision_latency_skip.json}`。
+
+### (4) GN-004 Task 9.7 最终审查记录（追加式）
+
+- 结论：**警示放行**，无 `[SOFT_BLOCK]`，无阻断项；agent `325762ed-cb2f-413a-ba47-6e9086f29f1a`（resume 同一 GN-004 会话，2026-12-26）。
+- 独立抽验：`test_jev_selfcheck.py` 15 passed / 0.55s、`test_voice_think_endpoint_integration.py` 7 passed / 9.59s（合计 22）；治理定向 10 文件 427 passed / 18.08s；EvalKit `test_vision_latency.py` 22 passed / 0.86s、全量 109 passed / 26.52s；`evalkit.vision_latency --turns 1 --json` → `verdict=SKIP` 退出码 0；`task9_governance_backend_full.txt` 尾部 6729 passed / 4 warnings / 358.62s；`governance_jev_selfcheck_gpu.json` exit_code=0 / 8-8 ok / degraded=0 / P50 22.77ms / P95 30.10ms（最近秩复核一致）/ long_check ok / HTTP 200 / server_elapsed_ms=232.29 / 概率和 1.0；`git diff --stat -- public .trae/rules` 为空；`start-all.bat`/`stop-all.bat` 零改动；8010 无 LISTENING；无 git commit；前端无 `voice.dual_stream` 页面调用方（D-8-A 成立）。
+- O-1~O-6 处置：16→15 用例计数更正；治理文档 3.6 拆为 3.6+3.7、checklist §11 第六轮引用有效化、台账 9.7 真实 id 回填；`governance_evalkit_full.txt`（109 passed / 26.25s）与 `governance_vision_latency_skip.json` 落盘；`start-jev.bat` 转 CRLF（41 CRLF / 0 裸 LF）；删除过期 `governance_jev_server_gpu.pid`；`related_files` 补齐 CPU/GPU 证据；治理文档加「时序说明」。
+- 价值残留（须人类知悉）：Item 1 真实带图/无图 `first_partial_to_first_audio` P95 +5% 门禁尚未取得真实在线测量（SKIP），工具与门禁就绪，服务在线后复跑 `cd CXO-EvalKit && python -m evalkit.vision_latency --turns N --max-regression-ratio 0.05 --json`。
+- 放行与闭合：O-1/O-2/O-4 修正 + spec §11 第六轮回填后允许转 `已关闭`；已执行：两份变更文档 `status=已关闭`，tasks 9.5/9.7 闭合，台账 9.7 行真实 agent id 已回填，三段交接全部已闭合。

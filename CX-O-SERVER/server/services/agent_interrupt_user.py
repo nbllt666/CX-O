@@ -2,6 +2,7 @@
 Agent 打断用户模块 - 双向全双工
 Agent 可以在用户说话过程中判断是否可以插话
 """
+import asyncio
 import json
 import logging
 import time
@@ -10,6 +11,12 @@ from typing import Optional, Callable, Any
 from dataclasses import dataclass, field
 
 from server.services.interrupt_llm import InterruptModuleBase
+from server.services.interrupt_jev import (
+    InterruptJevClient,
+    InterruptJevConfig,
+    build_judge_messages,
+)
+from server.services.interrupt_jev_transport import call_voice_judge_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +68,20 @@ class AgentInterruptUser(InterruptModuleBase):
     def __init__(self):
         super().__init__()
         self.enabled = True
-        self.mode = "main_llm"  # main_llm / independent_llm
+        self.mode = "main_llm"  # main_llm / independent_llm / jev
         self.min_speech_duration_ms = 1000
+        # 类 JEV 四态判定配置与惰性客户端（Task 2）
+        self.jev_config = InterruptJevConfig()
+        # InterruptJevConfig 本身无 enabled 字段，这里单独保存 agent_interrupt.jev.enabled，
+        # 由 is_jev_mode_active() 与 mode=="jev" 共同作为判活口径。
+        self._jev_enabled = False
+        self._jev_client: Optional[InterruptJevClient] = None
+        # 高频 latest-wins 单槽：在途判定期间到达的最新 (text, is_final) 覆盖旧值
+        self._pending_judge: Optional[tuple[str, bool]] = None
+        self._pending_judge_submits = 0
+        self._last_jev_judge_ts = 0.0
+        self._last_judged_jev_text = ""
+        self._jev_logged_this_utterance = False
         self._user_state = UserSpeechState()
         self._interrupt_user_callback: Optional[Callable] = None
         self._start_tts_callback: Optional[Callable] = None
@@ -81,6 +100,15 @@ class AgentInterruptUser(InterruptModuleBase):
             "decisions": {"INTERRUPT": 0, "CONTINUE": 0, "REPLY": 0, "SILENT": 0},
             "interrupts_triggered": 0,
             "replies_triggered": 0,
+            # 类 JEV 判定统计（既有键与语义保持不变）
+            "jev": {
+                "judged": 0,
+                "degraded": 0,
+                "fallback_used": 0,
+                "circuit_open_count": 0,
+                "latency_ms_sum": 0.0,
+                "latency_ms_max": 0.0,
+            },
         }
         # 最近一次判定结论（供 DualStreamSession 做 SILENT 上下文保留/不兜底决策）
         self.last_decision: str = ""
@@ -95,8 +123,16 @@ class AgentInterruptUser(InterruptModuleBase):
         return cls._instance
 
     def set_config(self, config: dict):
-        """从配置字典加载打断阈值、模式与冷却等参数。"""
+        """从配置字典加载打断阈值、模式与冷却等参数。
+
+        缺省/非法 config 不抛异常：节结构非法时回退空 dict，
+        jev 子节回退 ``InterruptJevConfig`` 默认值，``_jev_enabled`` 保持 False。
+        """
+        if not isinstance(config, dict):
+            config = {}
         agent_interrupt = config.get("agent_interrupt", {})
+        if not isinstance(agent_interrupt, dict):
+            agent_interrupt = {}
         self.enabled = agent_interrupt.get("enabled", True)
         self.mode = agent_interrupt.get("mode", "main_llm")
         self.min_speech_duration_ms = agent_interrupt.get("min_speech_duration_ms", 1000)
@@ -111,6 +147,31 @@ class AgentInterruptUser(InterruptModuleBase):
                 "model": independent.get("model", self.independent_llm_config["model"]),
                 "endpoint": independent.get("endpoint", self.independent_llm_config["endpoint"]),
             }
+        # 类 JEV 子节解析（容错 + 忽略未知键）；配置变更后重建惰性客户端
+        jev_raw = agent_interrupt.get("jev", {})
+        if not isinstance(jev_raw, dict):
+            jev_raw = {}
+        self.jev_config = InterruptJevConfig.from_dict(jev_raw)
+        self._jev_enabled = bool(jev_raw.get("enabled", False))
+        self._jev_client = None
+        if self.mode == "jev" and not self.jev_config.label_tokens:
+            # 容错提示：不抛异常、不阻断配置加载，运行时由客户端降级为 schema_mismatch
+            logger.warning(
+                "agent_interrupt.mode=jev 但 jev.label_tokens 为空，判定将降级为 schema_mismatch"
+            )
+
+    def set_jev_client(self, client: Optional[InterruptJevClient]) -> None:
+        """注入/替换类 JEV 客户端（测试可注入带假 callable 的客户端）。"""
+        self._jev_client = client
+
+    def is_jev_mode_active(self) -> bool:
+        """判活口径：mode=="jev" 且 jev.enabled 为真才进入 jev 分支（零回归护栏）。
+
+        InterruptJevConfig 当前未定义 enabled 字段，故以 _jev_enabled 承接配置解析；
+        若未来配置模型补充 enabled 字段，则优先读取 jev_config.enabled。
+        """
+        enabled = getattr(self.jev_config, "enabled", self._jev_enabled)
+        return self.mode == "jev" and bool(enabled)
 
     def set_asr_client(self, client: Any):
         self._asr_client = client
@@ -137,15 +198,18 @@ class AgentInterruptUser(InterruptModuleBase):
             "decisions": dict(self._stats["decisions"]),
             "interrupts_triggered": self._stats["interrupts_triggered"],
             "replies_triggered": self._stats["replies_triggered"],
+            "jev": dict(self._stats["jev"]),
         }
 
     def reset_stats(self):
-        """清零判定统计。"""
+        """清零判定统计（含类 JEV 统计）。"""
         self._stats["total_judgments"] = 0
         self._stats["interrupts_triggered"] = 0
         self._stats["replies_triggered"] = 0
         for key in self._stats["decisions"]:
             self._stats["decisions"][key] = 0
+        for key in self._stats["jev"]:
+            self._stats["jev"][key] = 0.0 if key.startswith("latency_ms_") else 0
 
     def on_user_speech_start(self):
         self._user_state = UserSpeechState(
@@ -156,7 +220,27 @@ class AgentInterruptUser(InterruptModuleBase):
         self._interrupted_this_utterance = False
         self.last_decision = ""
         self.last_decision_text = ""
+        # 类 JEV：每 utterance 重置日志限流与 pending 单槽
+        self._jev_logged_this_utterance = False
+        self._pending_judge = None
         logger.debug("User speech started")
+
+    # ---------------------------------------------------------------- 类 JEV 调度辅助
+    def submit_pending_judge(self, text: str, is_final: bool) -> None:
+        """写入单槽 pending（后到覆盖先到，latest-wins）。"""
+        self._pending_judge = (text, is_final)
+        self._pending_judge_submits += 1
+
+    def take_pending_judge(self) -> Optional[tuple[str, bool]]:
+        """取出 pending 单槽；为空或文本与上次已判文本相同时清空并返回 None。"""
+        pending = self._pending_judge
+        self._pending_judge = None
+        if pending is None:
+            return None
+        pending_text, pending_final = pending
+        if pending_text == self._last_judged_jev_text:
+            return None
+        return (pending_text, pending_final)
 
     def on_user_speech_end(self):
         """记录用户结束说话状态。"""
@@ -168,6 +252,7 @@ class AgentInterruptUser(InterruptModuleBase):
         if not self.enabled:
             return {"should_interrupt": False, "should_reply": False}
 
+        jev_active = self.is_jev_mode_active()
         current_time = time.time()
         self._user_state.current_text = text
         self._user_state.last_update_time = current_time
@@ -180,12 +265,35 @@ class AgentInterruptUser(InterruptModuleBase):
             })
 
         speech_duration_ms = (current_time - self._user_state.start_time) * 1000
-
-        if speech_duration_ms < self.min_speech_duration_ms:
+        # 时长门槛：jev 模式使用 jev 子节配置，非 jev 保持原字段逐字等价
+        min_duration_ms = (
+            self.jev_config.min_speech_duration_ms if jev_active else self.min_speech_duration_ms
+        )
+        if speech_duration_ms < min_duration_ms:
             return {"should_interrupt": False, "should_reply": False}
 
-        if current_time - self._last_interrupt_time < self._interrupt_cooldown_ms / 1000:
+        # 冷却早退仅非 jev 模式保留（jev 模式冷却只抑制触发、不抑制判定）
+        if (
+            not jev_active
+            and current_time - self._last_interrupt_time < self._interrupt_cooldown_ms / 1000
+        ):
             return {"should_interrupt": False, "should_reply": False}
+
+        if jev_active:
+            # 最小判定间隔节流 + latest-wins：窗口内等待剩余时间，唤醒后取最新 pending 覆盖
+            min_interval_s = max(0.0, float(self.jev_config.min_interval_ms) / 1000.0)
+            if self._last_jev_judge_ts > 0.0:
+                remaining = min_interval_s - (time.monotonic() - self._last_jev_judge_ts)
+                if remaining > 0:
+                    await asyncio.sleep(remaining)
+            pending = self.take_pending_judge()
+            if pending is not None:
+                text, is_final = pending
+            self._last_jev_judge_ts = time.monotonic()
+            self._last_judged_jev_text = text
+            self._user_state.current_text = text
+            current_time = time.time()
+            self._user_state.last_update_time = current_time
 
         result = await self._check_can_interrupt(text, is_final)
 
@@ -208,6 +316,16 @@ class AgentInterruptUser(InterruptModuleBase):
         if not is_final and decision in ("REPLY", "SILENT"):
             decision = "CONTINUE"
 
+        # 类 JEV：冷却只抑制触发（不抑制判定）——打断被降级为 CONTINUE，
+        # 不更新 _last_interrupt_time、不置 _interrupted_this_utterance、不累计触发数。
+        if (
+            jev_active
+            and decision == "INTERRUPT"
+            and current_time - self._last_interrupt_time < self._interrupt_cooldown_ms / 1000
+        ):
+            decision = "CONTINUE"
+            result = {"can_interrupt": False, "should_reply": False, "reply_content": ""}
+
         # 判定统计：仅在真正调用 _check_can_interrupt 后累计
         # （disabled / 时长不足 / 冷却早退不产生判定，不计入）。
         # decision 计数按闸门降级后的【实际生效 decision】累计，避免统计语义漂移。
@@ -218,6 +336,11 @@ class AgentInterruptUser(InterruptModuleBase):
         # 供 DualStreamSession 做 SILENT 上下文保留 / 不兜底决策（含判定所依据文本）
         self.last_decision = decision
         self.last_decision_text = self._user_state.current_text
+
+        # 类 JEV：每 utterance 至多一行 INFO 判定摘要（非 jev 模式不新增日志）
+        if jev_active and not self._jev_logged_this_utterance:
+            self._jev_logged_this_utterance = True
+            self._log_jev_summary(decision, result)
 
         if decision == "INTERRUPT":
             self._last_interrupt_time = current_time
@@ -262,11 +385,40 @@ class AgentInterruptUser(InterruptModuleBase):
             "reply_content": "",
         }
 
+    def _log_jev_summary(self, decision: str, result: dict) -> None:
+        """类 JEV 判定摘要限流日志（每 utterance 至多一行 INFO）。"""
+        info = result.get("jev") if isinstance(result, dict) else None
+        if not isinstance(info, dict):
+            info = {}
+        jev_stats = self._stats["jev"]
+        logger.info(
+            "[JEV] session=%s decision=%s raw_decision=%s confidence=%.3f elapsed_ms=%.2f "
+            "degraded=%s degraded_reason=%s circuit_open=%s judged=%d degraded_count=%d fallback_used=%d",
+            self._session_id or "-",
+            decision,
+            info.get("raw_decision", "") or "-",
+            float(info.get("confidence", 0.0) or 0.0),
+            float(info.get("elapsed_ms", 0.0) or 0.0),
+            bool(info.get("degraded", False)),
+            info.get("degraded_reason", "") or "-",
+            bool(info.get("circuit_open", False)),
+            jev_stats["judged"],
+            jev_stats["degraded"],
+            jev_stats["fallback_used"],
+        )
+
     async def _check_can_interrupt(self, asr_text: str, is_final: bool) -> dict:
+        # 类 JEV 模式（mode=="jev" 且 jev.enabled）：优先走四态小模型判定
+        if self.is_jev_mode_active():
+            return await self._check_with_jev(asr_text, is_final)
         # 独立小模型模式：只输出标记，不占用主 LLM 并发槽
         if self.mode == "independent_llm":
             return await self._check_with_independent_llm(asr_text, is_final)
+        # 其余（main_llm / mode=="jev" 但 jev.enabled=false）走既有主 LLM 分支
+        return await self._check_with_main_llm(asr_text, is_final)
 
+    async def _check_with_main_llm(self, asr_text: str, is_final: bool) -> dict:
+        """既有主 LLM 判定分支（从 _check_can_interrupt 抽出以便 jev 降级复用）。"""
         try:
             # 注入结构化判定指令：主 LLM 也输出三态标记（CONTINUE/IGNORE/INTERRUPT），
             # 打断时直接输出插话内容，不打断时只输出标记（符合"按模式区分"设计）
@@ -279,6 +431,116 @@ class AgentInterruptUser(InterruptModuleBase):
         except Exception as e:
             logger.error(f"Failed to check can interrupt: {e}")
             return {"decision": "IGNORE", "can_interrupt": False, "should_reply": False}
+
+    async def _jev_callable(self, messages, label_tokens):
+        """类 JEV 客户端默认 callable：转发到传输层 call_voice_judge_tokens。"""
+        return await call_voice_judge_tokens(
+            messages,
+            label_tokens,
+            endpoint=self.jev_config.endpoint,
+            model=self.jev_config.model,
+            timeout_ms=self.jev_config.timeout_ms,
+        )
+
+    async def _check_with_jev(self, asr_text: str, is_final: bool) -> dict:
+        """类 JEV 四态判定（惰性客户端 + 降级回落 + 统计累计）。
+
+        降级回落策略（fallback_mode）：
+          - ``independent_llm``（默认）：走独立小模型分支；
+          - ``main_llm``：走既有主 LLM 分支；
+          - ``none``：直接返回保守 CONTINUE；
+          - 未知值：按 ``none`` 保守 CONTINUE 处理并 warning。
+        任何降级（含 ``none``）都会累计 ``fallback_used``，保持一致口径。
+        """
+        if self._jev_client is None:
+            self._jev_client = InterruptJevClient(
+                call_choice_tokens=self._jev_callable,
+                config=self.jev_config,
+            )
+        res = await self._jev_client.evaluate(
+            build_judge_messages(asr_text, is_final), None
+        )
+        jev_stats = self._stats["jev"]
+        jev_stats["judged"] += 1
+        elapsed_ms = float(res.elapsed_ms)
+        jev_stats["latency_ms_sum"] += elapsed_ms
+        if elapsed_ms > jev_stats["latency_ms_max"]:
+            jev_stats["latency_ms_max"] = elapsed_ms
+        if res.circuit_open:
+            jev_stats["circuit_open_count"] += 1
+
+        audit = {
+            "decision": res.decision,
+            "raw_decision": res.raw_decision,
+            "confidence": float(res.confidence),
+            "elapsed_ms": elapsed_ms,
+            "degraded": bool(res.degraded),
+            "degraded_reason": res.degraded_reason,
+            "circuit_open": bool(res.circuit_open),
+        }
+
+        if res.degraded:
+            jev_stats["degraded"] += 1
+            jev_stats["fallback_used"] += 1
+            fallback_mode = self.jev_config.fallback_mode
+            if fallback_mode == "independent_llm":
+                out = await self._check_with_independent_llm(asr_text, is_final)
+            elif fallback_mode == "main_llm":
+                out = await self._check_with_main_llm(asr_text, is_final)
+            elif fallback_mode == "none":
+                out = {
+                    "decision": "CONTINUE",
+                    "can_interrupt": False,
+                    "should_reply": False,
+                    "reply_content": "",
+                }
+            else:
+                logger.warning("未知 jev.fallback_mode=%s，保守回落 CONTINUE", fallback_mode)
+                out = {
+                    "decision": "CONTINUE",
+                    "can_interrupt": False,
+                    "should_reply": False,
+                    "reply_content": "",
+                }
+            if isinstance(out, dict):
+                out = dict(out)
+                out["jev"] = audit
+            return out
+
+        if res.decision == "INTERRUPT":
+            out = {
+                "decision": "INTERRUPT",
+                "can_interrupt": True,
+                "should_reply": True,
+                "reply_content": "",
+                "reason": "jev",
+            }
+        elif res.decision == "REPLY":
+            out = {
+                "decision": "REPLY",
+                "can_interrupt": False,
+                "should_reply": True,
+                "reply_content": "",
+                "reason": "jev",
+            }
+        elif res.decision == "SILENT":
+            out = {
+                "decision": "SILENT",
+                "can_interrupt": False,
+                "should_reply": False,
+                "reply_content": "",
+                "reason": "jev",
+            }
+        else:
+            out = {
+                "decision": "CONTINUE",
+                "can_interrupt": False,
+                "should_reply": False,
+                "reply_content": "",
+                "reason": "jev",
+            }
+        out["jev"] = audit
+        return out
 
     async def _check_with_independent_llm(self, asr_text: str, is_final: bool) -> dict:
         """独立小模型判定：只输出 INTERRUPT/IGNORE/CONTINUE 标记，不生成回复内容。
@@ -505,6 +767,10 @@ def _inherit_agent_config(src: AgentInterruptUser, dst: AgentInterruptUser) -> N
     dst.question_intent_required = src.question_intent_required
     dst.reply_on_final_question = src.reply_on_final_question
     dst.independent_llm_config = dict(src.independent_llm_config)
+    # 类 JEV：复制不可变配置；_jev_client 不复制（保持 per-client 独立熔断状态）
+    dst.jev_config = src.jev_config
+    dst._jev_enabled = src._jev_enabled
+    dst._jev_client = None
 
 
 # per-client 打断模块注册表（client_id -> 独立实例）

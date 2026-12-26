@@ -1,0 +1,25 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+
+[*.py]
+indent_size = 4
+
+[*.{ts,tsx,js,jsx,json,jsonc,json5}]
+indent_size = 2
+
+[*.{yml,yaml}]
+indent_size = 2
+
+[*.md]
+# Markdown 的硬换行与表格对齐依赖行尾空格，保留不清除
+trim_trailing_whitespace = false
+
+# Windows 批处理若被存为 LF，cmd 解析 goto/标签/块会出错，强制 CRLF
+[*.{bat,cmd}]
+end_of_line = crlf

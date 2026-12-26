@@ -131,6 +131,17 @@ ADMIN_CONFIG_UPDATE_WHITELIST: Dict[str, Set[str]] = {
         "db_dir", "db_filename", "recall_limit",
         "summary_title_max_chars", "summary_max_chars", "chapters",
     },
+    # voice_assistant：全双工语音助手增强配置节（cot/async_tools/proactive_vision，
+    # 三特性默认关闭；全量为标量字段；数值区间由 _CONFIG_NUMERIC_BOUNDS 兜底，
+    # 对齐 config.py VoiceCotConfig / VoiceAsyncToolsConfig / VoiceProactiveVisionConfig）
+    "voice_assistant": {
+        "cot.enabled", "cot.tool_name", "cot.endpoint", "cot.model",
+        "cot.timeout_ms", "cot.max_tokens", "cot.max_concurrent",
+        "cot.thinking_field", "cot.thinking_param",
+        "async_tools.enabled", "async_tools.max_pending", "async_tools.flush_on_gap",
+        "proactive_vision.enabled", "proactive_vision.max_bytes",
+        "proactive_vision.max_age_ms", "proactive_vision.prefill_on_frame",
+    },
 }
 # 兼容旧名：扁平 frozenset 视图（"节.子路径" 展平），既有引用语义零变更
 _CONFIG_UPDATE_WHITELIST = frozenset(
@@ -201,6 +212,13 @@ _CONFIG_NUMERIC_BOUNDS: Dict[Tuple[str, str], Tuple[float, float]] = {    # exec
     ("dreamtalk", "recall_limit"): (1, 100),
     ("dreamtalk", "summary_title_max_chars"): (1, 200),
     ("dreamtalk", "summary_max_chars"): (1, 1000),
+    # voice_assistant：超时 / token / 并发 / 帧大小与时效区间
+    ("voice_assistant.cot", "timeout_ms"): (50, 60000),
+    ("voice_assistant.cot", "max_tokens"): (16, 4096),
+    ("voice_assistant.cot", "max_concurrent"): (1, 8),
+    ("voice_assistant.async_tools", "max_pending"): (1, 8),
+    ("voice_assistant.proactive_vision", "max_bytes"): (1024, 5242880),
+    ("voice_assistant.proactive_vision", "max_age_ms"): (100, 10000),
     # autonomy：比例型标量（0~1）
 }
 # 日志级别枚举（对齐 spec：PUT /admin/logging/level 校验口径，大小写不敏感）

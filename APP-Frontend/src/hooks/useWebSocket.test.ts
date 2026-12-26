@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderHook, act, cleanup } from '@testing-library/react';
 
-import { useWebSocket } from './useWebSocket';
+import { useWebSocket, type DualStreamPayload } from './useWebSocket';
 import { useToastStore } from '../store/toastStore';
 import { useEventsStore } from '../store/eventsStore';
 
@@ -250,5 +250,155 @@ describe('useWebSocket 重连退避（/ws 与 /ws/live 同口径）', () => {
       vi.advanceTimersByTime(60000);
     });
     expect(MockWebSocket.instances.length).toBe(9);
+  });
+});
+
+describe('useWebSocket sendDualStream visionFrame 协议扩展（Task 6）', () => {
+  async function openWithResult() {
+    const { result } = renderHook(() => useWebSocket({ agentId: 'agent-vision' }));
+    await act(async () => {});
+    const ws = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+    await act(async () => {
+      ws.open();
+    });
+    return { result, ws };
+  }
+
+  function dualStreamSends(ws: MockWebSocket): Record<string, unknown>[] {
+    return ws.send.mock.calls
+      .map((c) => JSON.parse(c[0] as string) as Record<string, unknown>)
+      .filter((msg) => msg.action === 'voice.dual_stream');
+  }
+
+  it('visionFrame 映射为 snake_case 的 data.vision_frame，action 保持 voice.dual_stream', async () => {
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const { result, ws } = await openWithResult();
+
+    act(() => {
+      result.current.sendDualStream({
+        visionFrame: {
+          utteranceSeq: 4,
+          source: 'screen',
+          image: 'data:image/jpeg;base64,AAA',
+          ts: 123.5,
+        },
+      });
+    });
+
+    const msgs = dualStreamSends(ws);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]).toEqual({
+      action: 'voice.dual_stream',
+      data: {
+        vision_frame: {
+          utterance_seq: 4,
+          source: 'screen',
+          image: 'data:image/jpeg;base64,AAA',
+          ts: 123.5,
+        },
+      },
+    });
+    const data = msgs[0].data as Record<string, unknown>;
+    expect('visionFrame' in data).toBe(false);
+    expect('audio' in data).toBe(false);
+  });
+
+  it('visionFrame 缺 utteranceSeq 时省略 utterance_seq 字段', async () => {
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const { result, ws } = await openWithResult();
+
+    act(() => {
+      result.current.sendDualStream({
+        visionFrame: {
+          source: 'camera',
+          image: 'data:image/jpeg;base64,BBB',
+          ts: 1.25,
+        },
+      });
+    });
+
+    const msgs = dualStreamSends(ws);
+    expect(msgs).toHaveLength(1);
+    const data = msgs[0].data as { vision_frame: Record<string, unknown> };
+    expect('utterance_seq' in data.vision_frame).toBe(false);
+    expect(data.vision_frame).toEqual({
+      source: 'camera',
+      image: 'data:image/jpeg;base64,BBB',
+      ts: 1.25,
+    });
+  });
+
+  it('未传 visionFrame 时既有 payload 序列化逐字节不变（不含 vision_frame）', async () => {
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    const { result, ws } = await openWithResult();
+
+    act(() => {
+      result.current.sendDualStream({
+        type: 'init',
+        session_id: 'sess-1',
+        agent_id: 'agent-1',
+        request_id: 'req-1',
+      });
+    });
+
+    const raw = ws.send.mock.calls
+      .map((c) => c[0] as string)
+      .find((payload) => payload.includes('voice.dual_stream'));
+    expect(raw).toBe(
+      JSON.stringify({
+        action: 'voice.dual_stream',
+        data: { type: 'init', session_id: 'sess-1', agent_id: 'agent-1', request_id: 'req-1' },
+      }),
+    );
+    expect(raw).not.toContain('vision_frame');
+  });
+});
+
+describe('DualStreamPayload 类型契约收紧（O-1）', () => {
+  it('既有 init/audio/end 形态保持必填约束；视觉帧分支仅需 visionFrame', () => {
+    // 既有形态：四个必填字段齐全可通过类型检查
+    const legacyInit: DualStreamPayload = {
+      type: 'init',
+      session_id: 'sess-1',
+      agent_id: 'agent-1',
+      request_id: 'req-1',
+    };
+    const legacyAudio: DualStreamPayload = {
+      type: 'audio',
+      audio: 'QUJD',
+      session_id: 'sess-1',
+      agent_id: 'agent-1',
+      request_id: 'req-2',
+    };
+    // 视觉帧分支：只携带 visionFrame 合法
+    const visionOnly: DualStreamPayload = {
+      visionFrame: { source: 'screen', image: 'data:image/jpeg;base64,AAA', ts: 1.5 },
+    };
+    // 既有形态漏传任一必填字段必须在编译期报错（typecheck 阶段由 @ts-expect-error 校验）
+    // @ts-expect-error 既有形态漏传 request_id 必须编译期报错
+    const missingRequestId: DualStreamPayload = {
+      type: 'init',
+      session_id: 'sess-1',
+      agent_id: 'agent-1',
+    };
+    // @ts-expect-error 既有形态漏传 type 必须编译期报错
+    const missingType: DualStreamPayload = {
+      session_id: 'sess-1',
+      agent_id: 'agent-1',
+      request_id: 'req-3',
+    };
+    // @ts-expect-error 既有形态漏传 session_id 必须编译期报错
+    const missingSessionId: DualStreamPayload = {
+      type: 'end',
+      agent_id: 'agent-1',
+      request_id: 'req-4',
+    };
+
+    expect(legacyInit.type).toBe('init');
+    expect('audio' in legacyAudio && legacyAudio.audio).toBe('QUJD');
+    expect('visionFrame' in visionOnly).toBe(true);
+    expect(missingRequestId).toBeDefined();
+    expect(missingType).toBeDefined();
+    expect(missingSessionId).toBeDefined();
   });
 });

@@ -402,6 +402,45 @@ def register_master_tools():
     except Exception as exc:
         logger.warning(f"注册知识库工具失败，已跳过: {exc}")
 
+    # 15. voice_think - 语间 CoT（在对话间隙内部推理并只返回简短结论）
+    # category="voice"：不在 get_tools_for_agent() 的 main_tool_names / category='cxfc'
+    # 白名单内，天然不会被普通/语音聊天工具集选中；仅由语音链路按
+    # voice_assistant.cot.enabled 条件追加（见 handlers/audio.py::_resolve_voice_tools）。
+    tool_registry.register(
+        name="voice_think",
+        description=(
+            "在对话间隙对问题进行内部思考/推理，只返回一句简短的中文结论。"
+            "适用于需要先想清楚再回答的复杂问题。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "需要先在内部推理思考的问题",
+                },
+                "style": {
+                    "type": "string",
+                    "enum": ["brief", "deep"],
+                    "default": "brief",
+                    "description": "结论风格",
+                },
+            },
+            "required": ["question"],
+        },
+        function=_voice_think_dispatch,
+        category="voice",
+        tags=["voice", "cot", "think"],
+        examples=["用户问一个需要推理的问题 → voice_think(question='...', style='brief')"],
+    )
+
+
+async def _voice_think_dispatch(question: str = "", style: str = "brief", **kwargs) -> str:
+    """voice_think 工具执行入口：惰性导入服务层 handler，避免模块级循环依赖。"""
+    from server.services.voice_think import voice_think_tool_handler
+
+    return await voice_think_tool_handler(question=question, style=style, **kwargs)
+
 
 def write_long_term_memory(
     content: str = None,

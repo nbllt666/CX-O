@@ -93,13 +93,50 @@ export interface WebSocketOptions {
   }) => void;
 }
 
-export interface DualStreamPayload {
+/** 主动视觉帧来源（Task 6：voice.dual_stream 可选帧协议） */
+export type VisionFrameSource = 'screen' | 'camera';
+
+/**
+ * 主动视觉帧载荷（TS 层 camelCase）。
+ * 发送时由 sendDualStream 映射为后端 snake_case 的 `data.vision_frame`；
+ * `utteranceSeq` 缺失时省略 `utterance_seq` 字段（服务端宽容按当前 seq 接受一次）。
+ */
+export interface VisionFramePayload {
+  utteranceSeq?: number;
+  source: VisionFrameSource;
+  image: string;
+  /** 秒级 epoch 浮点（与服务端 time.time() 比较） */
+  ts: number;
+}
+
+/**
+ * 既有双流会话消息形态（init/audio/end）：保持变更前的必填字段约束，
+ * 漏传 type/session_id/agent_id/request_id 仍在编译期报错。
+ */
+export interface LegacyDualStreamPayload {
   type: 'init' | 'audio' | 'end';
   audio?: string;
   session_id: string;
   agent_id: string;
   request_id: string;
 }
+
+/**
+ * 主动视觉帧消息形态（Task 6）：独立消息，仅需 visionFrame；
+ * 可选携带既有字段（不传时序列化结果不含 vision_frame 以外的额外键）。
+ */
+export interface VisionFrameDualStreamPayload {
+  /** 主动视觉帧（Task 6）：独立消息，不携带 audio */
+  visionFrame: VisionFramePayload;
+  type?: 'init' | 'audio' | 'end';
+  audio?: string;
+  session_id?: string;
+  agent_id?: string;
+  request_id?: string;
+}
+
+/** sendDualStream 载荷：既有会话消息 | 主动视觉帧消息（判别依据：是否含 visionFrame 键） */
+export type DualStreamPayload = LegacyDualStreamPayload | VisionFrameDualStreamPayload;
 
 export interface UseWebSocketReturn {
   isConnected: boolean;
@@ -513,11 +550,29 @@ export function useWebSocket(options: WebSocketOptions): UseWebSocketReturn {
         onErrorRef.current?.('WebSocket is not connected');
         return;
       }
+      // Task 6：visionFrame（camelCase）→ 后端 snake_case 的 vision_frame；
+      // 非视觉帧消息直接透传 payload，既有 init/audio/end 消息序列化结果逐字节不变。
+      let data: Record<string, unknown>;
+      if ('visionFrame' in payload) {
+        const { visionFrame, ...rest } = payload;
+        data = { ...rest };
+        const frame: Record<string, unknown> = {
+          source: visionFrame.source,
+          image: visionFrame.image,
+          ts: visionFrame.ts,
+        };
+        if (visionFrame.utteranceSeq !== undefined) {
+          frame.utterance_seq = visionFrame.utteranceSeq;
+        }
+        data.vision_frame = frame;
+      } else {
+        data = { ...payload };
+      }
       // 复用 voice.dual_stream action，通过 payload.type 字段区分 init/audio/end
       wsRef.current.send(
         JSON.stringify({
           action: VoiceActions.DUAL_STREAM,
-          data: payload,
+          data,
         }),
       );
     },

@@ -4,17 +4,26 @@
 from __future__ import annotations
 
 import base64
+import copy
+import hashlib
 import json
 import logging
 import asyncio
 import time
+from collections import deque
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
 from server.protocol.message import create_response, create_error, create_stream
 from server.protocol.actions import ASRActions, TTSActions, EmotionActions, EffectActions, VoiceActions
 from server.services.emotion_parser import get_supported_emotions, extract_emotions_with_text
 from server.services.effect_parser import EffectParser
-from server.services.voice_context import reset_active_client_id, set_active_client_id
+from server.services.voice_context import (
+    reset_active_client_id,
+    reset_active_round_frame,
+    set_active_client_id,
+    set_active_round_frame,
+)
 # 语音链路延迟采集（spec Task 4）：record 内部吞异常，埋点零阻断主链路
 from server.core.metrics.voice_latency import get_voice_latency_tracker
 # 模块级导入实时语音访问器：vad_processor 无对 audio 的反向依赖（无循环导入），
@@ -180,6 +189,89 @@ def latest_registered_speaker_by_client(client_id: str) -> str:
     return _latest_speaker_by_client.get(client_id, "")
 
 
+async def _maybe_agent_interrupt(session, asr_result):
+    """非阻塞"AI 打断人"判定：命中后停当前 TTS 并播插话回应。
+
+    内部判定（agent_interrupt_user.on_asr_partial_result）可能调用 LLM（~8s），
+    因此必须由调用方以 create_task 异步发起，绝不阻塞音频帧处理。
+
+    B3 在途防护：判定为 fire-and-forget（每帧 ASR 文本都可触发一次），若无
+    并发护栏，判定堆积时会并发占用多个 LLM 判定槽。此处加会话级在途标记：
+    已有判定在途时非 jev 模式直接丢弃，保证每时刻最多 1 个判定。
+
+    类 JEV latest-wins：jev 模式下在途期间新到达的 ASR 文本不丢弃，而是写入
+    模块单槽 pending（后到覆盖先到）；当前这一拍判定结束后自动取最新 pending
+    继续下一拍，直到 pending 为空再释放 _interrupt_judging。
+
+    首包窗口护栏（2026-09-26 修复 4）：主回复首包未送出前不发起判定——判定
+    请求（~450 tokens prefill）会与主回复 decode 交错抢占，P7 插桩实测使
+    "首段补全/派发差"从 9~32ms 涨到 216~339ms（每轮 5~7 次判定，首次多落
+    在首包窗口内）。窗口结束（首块送出）即恢复判定。jev 模式下可由
+    jev.guard_first_chunk=false 关闭该护栏（高频判定优先）。
+    """
+    try:
+        from server.services.agent_interrupt_user import get_agent_interrupt_module
+
+        agent_interrupt = get_agent_interrupt_module(session.client_id)
+    except Exception as e:
+        logger.error(f"AI 插话判定模块获取失败: {e}")
+        return
+
+    is_jev_active = getattr(agent_interrupt, "is_jev_mode_active", None)
+    jev_active = bool(is_jev_active()) if callable(is_jev_active) else False
+    if getattr(session, "_tts_first_chunk_pending", False):
+        guard_first_chunk = bool(
+            getattr(getattr(agent_interrupt, "jev_config", None), "guard_first_chunk", True)
+        )
+        if (not jev_active) or guard_first_chunk:
+            return
+
+    text = (asr_result.get("text") or "").strip()
+    is_final = bool(asr_result.get("is_final", False))
+
+    if getattr(session, "_interrupt_judging", False):
+        # 在途：jev 模式仅写入 pending 单槽（latest-wins），非 jev 保持直接丢弃
+        if jev_active and text:
+            agent_interrupt.submit_pending_judge(text, is_final)
+        return
+    if not text:
+        return
+
+    session._interrupt_judging = True
+    try:
+        cur_text, cur_final = text, is_final
+        while True:
+            res = await agent_interrupt.on_asr_partial_result(
+                cur_text,
+                is_final=cur_final,
+            )
+            decision = (res.get("decision") or "").strip().upper()
+            _note_agent_decision(session, decision, cur_text)
+            # SILENT：说完不回复 → 写入历史（仅 user）并保留 ASR 上下文
+            if (
+                decision == "SILENT"
+                and cur_final
+                and not session._has_triggered_this_utterance
+            ):
+                await session.record_silent_turn(cur_text)
+            # 【标签解耦】路由决策收敛到 route_agent_interrupt_result：
+            # should_interrupt（真打断）→ interrupt_and_reply；
+            # should_reply（Feature B 回复）→ ensure_reply 回复兜底（不打断）。
+            await route_agent_interrupt_result(session, res)
+            if not jev_active:
+                break
+            nxt = agent_interrupt.take_pending_judge()
+            if nxt is None:
+                break
+            cur_text, cur_final = nxt
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        logger.error(f"AI 插话判定错误: {e}")
+    finally:
+        session._interrupt_judging = False
+
+
 async def set_tts_playing(client_id: str, playing: bool):
     """更新指定客户端的 TTS 播放状态，并同步到该客户端的 ASR 打断模块。
 
@@ -214,6 +306,31 @@ async def cleanup_dual_stream_session(client_id: str) -> None:
             logger.info(f"WS 断开，已清理双流式会话: client_id={client_id}")
         except Exception as e:
             logger.warning(f"清理双流式会话失败 {client_id}: {e}")
+
+
+@dataclass
+class ToolJob:
+    """全双工间隙异步工具任务（spec §2.B2）：一次工具执行 + 二次生成的数据载体。
+
+    job_id 形如 ``f"{utterance_seq}:{turn_id}:{attempt}"``；consumed 提供幂等消费语义，
+    保证结果只播报/只记上下文一次（重复消费直接忽略）。
+    """
+
+    job_id: str
+    utterance_seq: int
+    turn_id: int
+    attempt: int
+    tool_calls: list
+    messages_snapshot: list
+    llm: object
+    temperature: float
+    max_tokens: int
+    task: Optional[asyncio.Task] = None
+    started_at: float = 0.0
+    consumed: bool = False
+    result_text: str = ""
+    failed: bool = False
+    user_text: str = ""
 
 
 class DualStreamSession:
@@ -360,6 +477,54 @@ class DualStreamSession:
         # 供 _send_partial 的 speaker_label 参数取用。
         self._last_speaker_label: str = ""
 
+        # ---- B2 全双工间隙异步工具任务 + 增量语音文本三态 ----
+        # 语音轮次序号（on_vad_speech_start 自增；Task 5 主动视觉同样复用该序号）
+        self._utterance_seq: int = 0
+        # 在途工具任务表：job_id -> ToolJob（仅已启动/运行中的 job，完成即消费移除）
+        self._tool_jobs: dict[str, ToolJob] = {}
+        # 待运行工具任务队列（有界，长度上限 max_pending；超限丢最旧待运行 job 并计数）
+        self._tool_pending: deque = deque()
+        # 工具任务 attempt 递增计数（保证同一 turn 内多个 job 的 job_id 唯一）
+        self._tool_job_attempt: int = 0
+        # 主回复轮次计数（_run_pipeline 开始自增，构成 job_id 的 turn_id）
+        self._turn_counter: int = 0
+        # 单槽增量语音文本（后到覆盖先到；覆盖非空槽时 _incremental_drops 计数）
+        self._incremental_text: str = ""
+        self._incremental_drops: int = 0
+        self._incremental_reason: str = ""
+        # 异步工具任务统计（供观测与单测断言）
+        self._tool_stats: dict = {
+            "started": 0,
+            "completed": 0,
+            "failed": 0,
+            "dropped_pending": 0,
+            "played": 0,
+            "queued": 0,
+            "merged": 0,
+        }
+
+        # ---- Task 5：主动视觉帧缓存（说话开始取图 + 轮内 KV 复用）----
+        # 当前 utterance 的首帧（accept_vision_frame 校验通过后写入）。
+        # 只驻内存：不写上下文历史、不落盘、不写记忆库、日志不含 image 正文/base64。
+        self._proactive_frame: Optional[dict] = None
+        # 本轮 pipeline 绑定的帧快照（_run_pipeline 启动时懒绑定；同 utterance 内
+        # voice_think / 工具续写 / 增量补播等后续请求复用同一帧，保证图像内容与位置一致）
+        self._round_frame: Optional[dict] = None
+        # 帧统计（session 级累计；新 utterance 不清零，仅释放帧本体）
+        self._frame_stats: dict = {
+            "attached": 0,
+            "dropped_expired": 0,
+            "dropped_seq": 0,
+            "dropped_size": 0,
+            "frame_seq_inferred": 0,
+            "dropped_duplicate": 0,
+        }
+        # 违规 warning 限流时间戳（1s 内至多一行，避免高频帧刷屏）
+        self._vision_warn_last: float = 0.0
+        # 本 utterance 内带图 LLM 调用计数 + ttft 历史（首请求 vs 后续请求对比日志用）
+        self._vision_round_llm_calls: int = 0
+        self._vision_ttft_history: list = []
+
     def _store_speaker(self, asr_result: Optional[dict]) -> None:
         """接收 asr_result 的入口统一调用：把注册说话人名存入 session 最近状态。
 
@@ -437,6 +602,321 @@ class DualStreamSession:
         task.add_done_callback(self._background_tasks.discard)
         return task
 
+    # ------------------------------------------------------------------ #
+    # Task 5：服务端主动视觉帧缓存 + 实时语音多模态 image-first
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _get_proactive_vision_cfg():
+        """读取 voice_assistant.proactive_vision 配置节；读取失败返回 None（按全关闭处理）。"""
+        try:
+            from server.config import get_settings
+
+            return get_settings().config.voice_assistant.proactive_vision
+        except Exception:
+            return None
+
+    def _log_vision_warn(self, msg: str, *args) -> None:
+        """主动视觉违规 warning 限流（1s 内至多一行，避免刷屏）。"""
+        now = time.monotonic()
+        if now - getattr(self, "_vision_warn_last", 0.0) < 1.0:
+            return
+        self._vision_warn_last = now
+        logger.warning(msg, *args)
+
+    def accept_vision_frame(self, payload: dict) -> bool:
+        """接收客户端主动视觉帧（只驻内存；任何非法入参绝不抛异常）。
+
+        校验顺序：入参/图像格式 → 配置门控 → utterance_seq → 单帧首到优先 →
+        字节上限 → 时效上限 →（缺失 seq 宽容接受并计 frame_seq_inferred）→ 接受。
+        日志仅记 source / 字节数 / hash 前 8 位，绝不输出 image 正文或 base64。
+        """
+        if not isinstance(payload, dict):
+            self._log_vision_warn(
+                "[VISION] 丢弃帧：payload 非 dict client=%s", self.client_id
+            )
+            return False
+        image = payload.get("image")
+        if not isinstance(image, str) or not image.startswith("data:image/"):
+            self._log_vision_warn(
+                "[VISION] 丢弃帧：image 缺失或非 data:image/ client=%s", self.client_id
+            )
+            return False
+
+        cfg = self._get_proactive_vision_cfg()
+        if not bool(getattr(cfg, "enabled", False)):
+            # 门控关闭：直接返回 False，不污染统计
+            return False
+        try:
+            max_bytes = int(getattr(cfg, "max_bytes", 409600))
+        except Exception:
+            max_bytes = 409600
+        try:
+            max_age_ms = int(getattr(cfg, "max_age_ms", 1500))
+        except Exception:
+            max_age_ms = 1500
+
+        # utterance_seq 校验：相等 → 正常；缺失 → 宽容接受一次（计 inferred）；
+        # 带了但不相等（含 ±1 漂移/非 int）→ 丢弃计 dropped_seq（不做猜测，避免错挂下一轮）
+        raw_seq = payload.get("utterance_seq")
+        seq_inferred = False
+        if raw_seq is None:
+            seq_inferred = True
+        else:
+            valid_int = isinstance(raw_seq, int) and not isinstance(raw_seq, bool)
+            if (not valid_int) or raw_seq != self._utterance_seq:
+                self._frame_stats["dropped_seq"] += 1
+                self._log_vision_warn(
+                    "[VISION] 丢弃帧：utterance_seq 不匹配 client=%s got=%s cur=%d",
+                    self.client_id, raw_seq, self._utterance_seq,
+                )
+                return False
+
+        # 单 utterance 单帧首到优先（缺失 seq 但已有帧时同样按重复处理）
+        if self._proactive_frame is not None:
+            self._frame_stats["dropped_duplicate"] += 1
+            self._log_vision_warn(
+                "[VISION] 丢弃帧：本 utterance 已有首帧 client=%s seq=%d",
+                self.client_id, self._utterance_seq,
+            )
+            return False
+
+        # 字节上限（按 utf-8 字节计，含 data url 头）
+        img_bytes = len(image.encode("utf-8"))
+        if img_bytes > max_bytes:
+            self._frame_stats["dropped_size"] += 1
+            self._log_vision_warn(
+                "[VISION] 丢弃帧：超字节上限 client=%s bytes=%d max_bytes=%d",
+                self.client_id, img_bytes, max_bytes,
+            )
+            return False
+
+        # 时效上限：ts 缺失/非数值按接收时刻处理（不判过期）；兼容毫秒时间戳
+        ts = payload.get("ts")
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            ts_val = float(ts)
+            if ts_val > 1e12:
+                ts_val = ts_val / 1000.0
+            age = time.time() - ts_val
+            if age > max_age_ms / 1000.0:
+                self._frame_stats["dropped_expired"] += 1
+                self._log_vision_warn(
+                    "[VISION] 丢弃帧：超时效上限 client=%s age_ms=%.0f max_age_ms=%d",
+                    self.client_id, age * 1000.0, max_age_ms,
+                )
+                return False
+
+        if seq_inferred:
+            self._frame_stats["frame_seq_inferred"] += 1
+        source = str(payload.get("source") or "")
+        sha8 = hashlib.sha256(image.encode("utf-8")).hexdigest()[:8]
+        self._proactive_frame = {
+            "image": image,
+            "source": source,
+            "ts_received": time.monotonic(),
+            "utterance_seq": self._utterance_seq,
+            "sha8": sha8,
+        }
+        self._frame_stats["attached"] += 1
+        logger.info(
+            "[VISION] attached client=%s seq=%d source=%s bytes=%d sha=%s inferred=%s",
+            self.client_id, self._utterance_seq, source or "-", img_bytes, sha8, seq_inferred,
+        )
+
+        # 可选：帧到达预填（默认 false；开启时后台非阻塞调度，失败静默）
+        if bool(getattr(cfg, "prefill_on_frame", False)):
+            try:
+                asyncio.get_running_loop()
+                self._track_background_task(
+                    asyncio.create_task(self._maybe_prefill_vision_prefix())
+                )
+            except RuntimeError:
+                pass
+            except Exception as e:
+                logger.debug("[VISION] 预填任务调度失败（忽略）: %s", e)
+        return True
+
+    def consume_round_frame(self) -> Optional[dict]:
+        """懒绑定本轮帧快照：把当前 utterance 的 _proactive_frame 复制到 _round_frame。
+
+        仅在尚未绑定且帧与本轮 utterance 同 seq 时绑定；绑定后同 utterance 内
+        voice_think / 工具续写 / 增量补播等后续请求复用同一帧（内容与位置完全一致）。
+        清空由新 utterance（on_vad_speech_start）或 finish() 触发。
+        """
+        if self._round_frame is None and isinstance(self._proactive_frame, dict):
+            if self._proactive_frame.get("utterance_seq") == self._utterance_seq:
+                self._round_frame = dict(self._proactive_frame)
+        return self._round_frame
+
+    def _round_images(self, agent_config: dict) -> Optional[list]:
+        """三重门控取本轮图像：proactive_vision.enabled ∧ agent vision_enabled ∧ 本轮帧存在。
+
+        任一不满足返回 None（下游 messages 与纯文本基线逐字节一致）。
+        """
+        if not isinstance(agent_config, dict) or not agent_config.get("vision_enabled", False):
+            return None
+        cfg = self._get_proactive_vision_cfg()
+        if not bool(getattr(cfg, "enabled", False)):
+            return None
+        frame = self._round_frame
+        if not isinstance(frame, dict) or not frame.get("image"):
+            return None
+        return [frame["image"]]
+
+    def _wrap_vision_ttft(self, stream, round_call: int):
+        """带图请求 ttft 打点：首个非空 token 到达时输出一行 INFO（首请求 vs 后续请求对比）。"""
+        t0 = time.monotonic()
+        marked = False
+
+        async def _gen():
+            nonlocal marked
+            async for chunk in stream:
+                if not marked:
+                    text = chunk if isinstance(chunk, str) else (
+                        chunk.get("content") or chunk.get("text")
+                        if isinstance(chunk, dict) else None
+                    )
+                    if text:
+                        marked = True
+                        ttft_ms = (time.monotonic() - t0) * 1000.0
+                        try:
+                            self._vision_ttft_history.append(ttft_ms)
+                            first_ms = self._vision_ttft_history[0]
+                            logger.info(
+                                "[VISION] ttft client=%s seq=%d round_call=%d "
+                                "ttft_ms=%.1f first_ms=%.1f delta_ms=%.1f",
+                                self.client_id, self._utterance_seq, round_call,
+                                ttft_ms, first_ms, ttft_ms - first_ms,
+                            )
+                        except Exception:
+                            pass
+                yield chunk
+
+        return _gen()
+
+    @staticmethod
+    def _is_multimodal_error(exc: Exception) -> bool:
+        """判断异常是否疑似多模态/图像不被支持（用于纯文本单次回退门控）。"""
+        msg = str(exc).lower()
+        return any(k in msg for k in ("image", "vision", "multimodal", "400", "unsupported"))
+
+    def _open_llm_stream_with_fallback(
+        self, llm, messages, tools, temperature: float, max_tokens: int,
+        fallback_factory=None,
+    ):
+        """发起 LLM 流式请求；带图路径在产出首个 token 前因多模态不被支持失败时单次回退纯文本。
+
+        fallback_factory=None（无图路径）时行为与原实现完全一致：不包裹流、不改 messages。
+        回退时原地替换 messages 内容为纯文本重建结果，使后续工具续写沿用同一纯文本前缀。
+        """
+        try:
+            stream = llm.stream_chat(
+                messages=messages, temperature=temperature, max_tokens=max_tokens, tools=tools,
+            )
+        except Exception as e:
+            if fallback_factory is None or not self._is_multimodal_error(e):
+                raise
+            logger.warning("[VISION] 多模态请求发起失败，单次回退纯文本: %s", str(e)[:120])
+            fb_messages = fallback_factory()
+            if isinstance(messages, list):
+                messages[:] = fb_messages
+            return llm.stream_chat(
+                messages=fb_messages, temperature=temperature, max_tokens=max_tokens, tools=tools,
+            )
+
+        if fallback_factory is None:
+            return stream
+
+        async def _gen():
+            produced = False
+            try:
+                async for chunk in stream:
+                    produced = True
+                    yield chunk
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                if produced or not self._is_multimodal_error(e):
+                    raise
+                logger.warning("[VISION] 多模态流失败，单次回退纯文本: %s", str(e)[:120])
+            fb_messages = fallback_factory()
+            if isinstance(messages, list):
+                messages[:] = fb_messages
+            fb_stream = llm.stream_chat(
+                messages=fb_messages, temperature=temperature, max_tokens=max_tokens, tools=tools,
+            )
+            async for chunk in fb_stream:
+                yield chunk
+
+        return _gen()
+
+    async def _maybe_prefill_vision_prefix(self) -> None:
+        """帧到达预填（proactive_vision.prefill_on_frame，默认 false；任何异常静默）。
+
+        仅当消息前缀在帧到达时即可确定（voice_memory_fast=True，无动态 memory 段）时，
+        用 build_messages(images=...) 构造前缀并发出 max_tokens=1 的 prefill-only 请求，
+        消费首个 chunk 后立即收流。不写上下文、不发声、不外发事件。
+        """
+        try:
+            from server.chat_helpers import get_agent_config, get_llm_client_for_agent
+            from server.prompt_builder import (
+                REALTIME_VOICE_HISTORY_LIMIT,
+                build_messages,
+                load_history_snapshot,
+            )
+            from server.dependencies import get_context_manager
+
+            frame = self._proactive_frame
+            if not isinstance(frame, dict) or not frame.get("image"):
+                return
+            cfg = self._get_proactive_vision_cfg()
+            if not bool(getattr(cfg, "enabled", False)):
+                return
+            agent_config = get_agent_config(self.agent_id)
+            if not agent_config or not agent_config.get("vision_enabled", False):
+                return
+            # 仅前缀可确定场景（fast 模式无动态 memory 段）才预填；其余跳过（无收益）
+            if not agent_config.get("voice_memory_fast", False):
+                return
+            context_mgr = get_context_manager()
+            history = await load_history_snapshot(
+                context_mgr, self.session_id, REALTIME_VOICE_HISTORY_LIMIT
+            )
+            messages = build_messages(
+                agent_config, context_mgr, self.session_id, "",
+                memory_context=None,
+                images=[frame["image"]],
+                is_realtime_voice=True,
+                history=history,
+            )
+            llm = get_llm_client_for_agent(agent_config)
+            stream = llm.stream_chat(
+                messages=messages,
+                temperature=agent_config.get("temperature", 0.7),
+                max_tokens=1,
+            )
+            if stream is None:
+                return
+            try:
+                async for _chunk in stream:
+                    break
+            finally:
+                aclose = getattr(stream, "aclose", None)
+                if callable(aclose):
+                    try:
+                        await aclose()
+                    except Exception:
+                        pass
+            logger.info(
+                "[VISION] prefill sent client=%s seq=%d sha=%s",
+                self.client_id, self._utterance_seq, frame.get("sha8", ""),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug("[VISION] 帧到达预填失败（忽略）: %s", e)
+
     def _schedule_finalize_turn(self, pipeline_task: asyncio.Task) -> None:
         """调度 _finalize_turn 后台任务（B7 防重复调度护栏）。
 
@@ -460,6 +940,14 @@ class DualStreamSession:
         用户开口即立即停止 TTS 播放，无需等待 ASR 识别出完整文本，
         省去 ASR 识别延迟（~200ms），实现毫秒级全双工打断。
         """
+        # B2：进入新语音 utterance，轮次序号自增（异步工具三态判定 / Task 5 视觉共用）
+        self._utterance_seq += 1
+        # Task 5：新 utterance 清空上一轮主动视觉帧（seq 已在上方自增，此处不重复自增；
+        # 累计 _frame_stats 保留，帧本体只驻内存）
+        self._proactive_frame = None
+        self._round_frame = None
+        self._vision_round_llm_calls = 0
+        self._vision_ttft_history = []
         # 仅当本客户端 TTS 确实在播放（Agent 正在说话）时才打断流水线。
         # LLM 预填充/尚未出声阶段（_tts_playing_clients 未标记）触发打断会误伤
         # 刚启动的回复——VAD 对语音尾部/静音边缘的假 speech_start 实测会取消
@@ -762,6 +1250,9 @@ class DualStreamSession:
             pipeline_task = self._pipeline_task
             if pipeline_task is not None:
                 self._schedule_finalize_turn(pipeline_task)
+            else:
+                # 无在途 pipeline 时（如异步工具已接管本轮）在语音结束间隙尝试补播增量文本
+                await self._maybe_flush_incremental_on_gap_safe()
             return
 
         # ---- 未触发：VAD speech_end 兜底触发 ----
@@ -774,12 +1265,16 @@ class DualStreamSession:
                 self._silent_utterance,
                 self.client_id,
             )
+            # B2：无 pipeline 启动，语音结束间隙尝试补播单槽增量文本
+            await self._maybe_flush_incremental_on_gap_safe()
             return
 
         # 若本 utterance 已由 LLM 插话打断（interrupt_and_reply 置位），则跳过 VAD
         # 兜底触发：插话回应（_play_reply）已作为新 pipeline 在播，此刻再兜底触发
         # 主 pipeline 会形成双路 TTS 并发。LLM 选择打断即不兜底（不再依赖配置开关）。
         if self._agent_interrupt_triggered:
+            # B2：无 pipeline 启动，语音结束间隙尝试补播单槽增量文本
+            await self._maybe_flush_incremental_on_gap_safe()
             return
 
         # final 若已在 speech_end 前到达，会被 on_final_result 以 is_speaking=True
@@ -789,6 +1284,8 @@ class DualStreamSession:
         # （如 "你好" + "你好今天" → "你好 你好今天"）。
         candidate = final_text or self._pending_user_text
         if len(candidate) < self._trigger_char_threshold:
+            # B2：文本过短不触发主回复，语音结束间隙尝试补播单槽增量文本
+            await self._maybe_flush_incremental_on_gap_safe()
             return
 
         if self._pending_user_text and final_text:
@@ -922,9 +1419,15 @@ class DualStreamSession:
         LLM 吐出第一个 token 即开始平滑缓冲，平滑缓冲输出第一个词组即开始 TTS 合成，
         TTS 合成出第一个音频块即推送给前端。全链路首包音频延迟 < 300ms。
         """
+        # B2：主回复轮次计数自增（异步工具 job_id 的 turn_id 组成）
+        self._turn_counter += 1
+        # Task 5：把当前 utterance 的主动视觉帧绑定为本轮快照（同 utterance 内复用同一帧）
+        self.consume_round_frame()
         # 注入当前语音会话 client_id 到 contextvars（工具执行读取）。
         # token 保存 set 的返回值，供 finally 中复位，避免引用未定义变量抛 NameError。
         token = set_active_client_id(self.client_id)
+        # P0-1：本轮图像帧 contextvar token（构建 messages 后按三重门控写入，finally 复位）
+        frame_token = None
         try:
             # 延迟导入避免循环依赖
             from server.chat_helpers import (
@@ -970,11 +1473,21 @@ class DualStreamSession:
             # 保留：核心 System Prompt(padded) + 记忆(auto 预注入) + 最近 2 轮对话
             # 跳过：重型隐藏提示词、技能注入（控制 token 膨胀，维持语音低延迟）
             history = await load_history_snapshot(context_mgr, self.session_id, REALTIME_VOICE_HISTORY_LIMIT)
+            # Task 5：三重门控（proactive_vision.enabled ∧ agent vision_enabled ∧ 本轮帧存在）；
+            # 通过则 images=[data_url]，否则 None（messages 与纯文本基线逐字节一致）
+            round_images = self._round_images(agent_config)
             messages = build_messages(
                 agent_config, context_mgr, self.session_id,
-                user_text, memory_context=memory_context, is_realtime_voice=True,
+                user_text, memory_context=memory_context,
+                images=round_images,
+                is_realtime_voice=True,
                 history=history,
             )
+            # B2：单槽增量工具文本并入本轮 messages（异步工具关闭时槽恒为空 → 零改动）
+            messages = self._absorb_incremental_into_messages(messages)
+            # P0-1：三重门控通过时把本轮帧注入 contextvars，本轮内 voice_think 等工具
+            # 复用同一帧（image-first 同一位置）；门控未通过显式置 None，避免残留泄漏
+            frame_token = set_active_round_frame(round_images[0] if round_images else None)
 
             # 4. 获取 LLM client
             llm = get_llm_client_for_agent(agent_config)
@@ -990,18 +1503,44 @@ class DualStreamSession:
             #   - fast：不预检索，靠工具按需召回
             # 语音延迟埋点（spec Task 4）：发起 LLM 请求前打 llm_start（零阻断）
             get_voice_latency_tracker().record(self.client_id, "llm_start")
-            llm_stream = llm.stream_chat(
-                messages=messages,
-                temperature=agent_config.get("temperature", 0.7),
-                max_tokens=min(agent_config.get("max_tokens", 4096), 150),
-                tools=self._resolve_voice_tools(),
+            _temperature = agent_config.get("temperature", 0.7)
+            _max_tokens = min(agent_config.get("max_tokens", 4096), 150)
+            _tools = self._resolve_voice_tools()
+            _fallback_factory = None
+            if round_images:
+                # 可观测日志（限流一行，不含 base64）：带图请求 + 同 utterance 内调用序号
+                self._vision_round_llm_calls += 1
+                logger.info(
+                    "[VISION] request client=%s seq=%d round_call=%d source=%s bytes=%d sha=%s",
+                    self.client_id, self._utterance_seq, self._vision_round_llm_calls,
+                    (self._round_frame or {}).get("source", "") or "-",
+                    len(round_images[0].encode("utf-8")),
+                    (self._round_frame or {}).get("sha8", ""),
+                )
+                # 多模态失败单次回退：同参数重建不含 images 的纯文本 messages
+                def _text_only_fallback_factory():
+                    # 带图请求已降级为纯文本：同步清空本轮帧 contextvar，
+                    # 避免本轮后续 voice_think 仍带同帧图像重复失败（降级口径一致）
+                    set_active_round_frame(None)
+                    return build_messages(
+                        agent_config, context_mgr, self.session_id,
+                        user_text, memory_context=memory_context, images=None,
+                        is_realtime_voice=True, history=history,
+                    )
+                _fallback_factory = _text_only_fallback_factory
+            llm_stream = self._open_llm_stream_with_fallback(
+                llm, messages, _tools, _temperature, _max_tokens,
+                fallback_factory=_fallback_factory,
             )
             llm_stream = self._voice_stream_with_tools(
                 llm_stream, messages, llm,
-                temperature=agent_config.get("temperature", 0.7),
-                max_tokens=min(agent_config.get("max_tokens", 4096), 150),
+                temperature=_temperature,
+                max_tokens=_max_tokens,
             )
             llm_stream = self._mark_llm_first_token(llm_stream)
+            if round_images:
+                # 带图请求 ttft 打点：首请求 vs 同 utterance 第二次调用对比日志
+                llm_stream = self._wrap_vision_ttft(llm_stream, self._vision_round_llm_calls)
 
             # 6. TextSmoother 平滑缓冲（30ms 滑动窗口聚合碎片 Token）
             # LLM 吐出的 token 往往只有 1~2 字，直接喂 TTS 会导致发音诡异。
@@ -1077,7 +1616,9 @@ class DualStreamSession:
                 message=str(e)
             ))
         finally:
-            # 复位 contextvars，避免 task 复用/异常路径下 client_id 残留串扰
+            # 复位 contextvars，避免 task 复用/异常路径下 client_id / 本轮图像帧残留串扰
+            if frame_token is not None:
+                reset_active_round_frame(frame_token)
             reset_active_client_id(token)
             try:
                 await set_tts_playing(self.client_id, False)
@@ -1090,14 +1631,52 @@ class DualStreamSession:
         直接透传全部工具（内置 + 主模型工具），使语音链路具备与普通聊天相同的
         工具能力（记忆召回 / 搜索 / 助手 / 插件等）。工具调用经 _voice_stream_with_tools
         执行并二次生成。失败时返回 None（等价于不注入工具，静默降级）。
+
+        语间 CoT（voice_assistant.cot）：仅当 cot.enabled=True 时条件注入 voice_think
+        工具 schema（追加到返回列表副本，不原地修改共享列表）；关闭或工具未注册时
+        直接返回基线工具集，与既有行为逐对象一致，绝不让注入失败拖垮语音链路。
         """
         from server.chat_helpers import get_tools_for_agent
 
         try:
-            return get_tools_for_agent() or None
+            base = get_tools_for_agent() or None
         except Exception as e:
             logger.warning(f"双流式工具解析失败: {e}")
             return None
+
+        try:
+            from server.config import get_settings
+
+            cfg = get_settings().config.voice_assistant.cot
+        except Exception as e:
+            logger.warning(f"语间 CoT 配置读取失败，跳过工具注入: {e}")
+            return base
+        if not getattr(cfg, "enabled", False):
+            return base
+
+        tool_name = getattr(cfg, "tool_name", "") or "voice_think"
+        try:
+            from server.core.tools.master_tools import tool_registry
+
+            tool = tool_registry.get_tool(tool_name)
+            if tool is None:
+                logger.warning(f"语间 CoT 工具未注册: {tool_name}，回退基线工具集")
+                return base
+            if hasattr(tool, "to_openai_function"):
+                schema = tool.to_openai_function()
+            elif isinstance(tool, dict):
+                schema = tool
+            else:
+                schema = None
+            if not isinstance(schema, dict):
+                logger.warning(f"语间 CoT 工具 schema 非法: {tool_name}，回退基线工具集")
+                return base
+            tools = list(base or [])
+            tools.append(schema)
+            return tools
+        except Exception as e:
+            logger.warning(f"语间 CoT 工具注入失败({tool_name})，回退基线工具集: {e}")
+            return base
 
     async def _voice_stream_with_tools(
         self, llm_stream, messages, llm, temperature: float, max_tokens: int
@@ -1118,6 +1697,13 @@ class DualStreamSession:
         if not tool_calls:
             return
 
+        # B2：全双工间隙异步工具（voice_assistant.async_tools.enabled）
+        # 开启时不 await 工具执行：仅启动后台工具任务后结束本轮 pipeline（不 yield 文本）
+        cfg = self._get_async_tools_cfg()
+        if bool(getattr(cfg, "enabled", False)):
+            self._start_tool_job(tool_calls, messages, llm, temperature, max_tokens)
+            return
+
         from server.core.tools.builtin import execute_tool_calls_async
 
         try:
@@ -1134,6 +1720,492 @@ class DualStreamSession:
         text = (getattr(resp, "content", None) or "").strip()
         if text:
             yield text
+
+    # ------------------------------------------------------------------ #
+    # B2：全双工间隙异步工具任务 + 增量语音文本三态回填
+    # ------------------------------------------------------------------ #
+
+    def _get_async_tools_cfg(self):
+        """读取 voice_assistant.async_tools 配置节；任何异常返回 None（视为关闭）。"""
+        try:
+            from server.config import get_settings
+
+            return get_settings().config.voice_assistant.async_tools
+        except Exception:
+            return None
+
+    def _start_tool_job(
+        self, tool_calls, messages, llm, temperature: float, max_tokens: int
+    ) -> Optional[ToolJob]:
+        """启动/排队一次异步工具任务（非阻塞同步函数，不 await 工具执行）。
+
+        - messages 深拷贝快照（execute_tool_calls_async 会原地 append assistant/tool 消息）；
+        - 捕获当前 _utterance_seq / user_text，分配 job_id = f"{utterance_seq}:{turn_id}:{attempt}"；
+        - 运行中 job 数达到 max_pending 时入有界队列 _tool_pending（超限丢最旧待运行 job 并计数）；
+        - 否则立即创建后台任务并登记 _tool_jobs。
+        """
+        cfg = self._get_async_tools_cfg()
+        try:
+            max_pending = int(getattr(cfg, "max_pending", 2) or 2)
+        except Exception:
+            max_pending = 2
+        max_pending = max(1, max_pending)
+
+        self._tool_job_attempt += 1
+        attempt = self._tool_job_attempt
+        utterance_seq = self._utterance_seq
+        turn_id = self._turn_counter
+        job_id = f"{utterance_seq}:{turn_id}:{attempt}"
+        job = ToolJob(
+            job_id=job_id,
+            utterance_seq=utterance_seq,
+            turn_id=turn_id,
+            attempt=attempt,
+            tool_calls=list(tool_calls or []),
+            messages_snapshot=copy.deepcopy(messages),
+            llm=llm,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            started_at=time.time(),
+            user_text=self._current_user_text or self._final_user_text or "",
+        )
+
+        # 当前运行中（已启动且未完成）的 job 数
+        running = len(
+            [j for j in self._tool_jobs.values() if j.task and not j.task.done()]
+        )
+        if running >= max_pending:
+            # 有界队列：长度上限 max_pending，超限丢弃最旧待运行 job 并计数
+            while len(self._tool_pending) >= max_pending:
+                dropped = self._tool_pending.popleft()
+                self._tool_stats["dropped_pending"] += 1
+                logger.warning(
+                    "[ASYNC-TOOLS] 待运行队列已满(max_pending=%d)，丢弃最旧待运行 job=%s",
+                    max_pending,
+                    getattr(dropped, "job_id", "-"),
+                )
+            self._tool_pending.append(job)
+            self._tool_stats["queued"] += 1
+            logger.info(
+                "[ASYNC-TOOLS] 工具任务排队 job=%s running=%d pending=%d",
+                job_id,
+                running,
+                len(self._tool_pending),
+            )
+            return job
+
+        self._register_and_start_tool_job(job)
+        return job
+
+    def _register_and_start_tool_job(self, job: ToolJob) -> None:
+        """登记并启动单个工具任务：放入 _tool_jobs + 后台任务追踪 + 统计 started。"""
+        self._tool_jobs[job.job_id] = job
+        job.task = self._track_background_task(
+            asyncio.create_task(self._run_tool_job(job))
+        )
+        self._tool_stats["started"] += 1
+        logger.info(
+            "[ASYNC-TOOLS] 启动后台工具任务 job=%s tools=%d",
+            job.job_id,
+            len(job.tool_calls),
+        )
+
+    def _pump_tool_pending(self) -> None:
+        """运行中 job 数低于 max_pending 时，从待运行队列弹出最旧 job 启动。"""
+        if not self._is_active:
+            return
+        cfg = self._get_async_tools_cfg()
+        try:
+            max_pending = int(getattr(cfg, "max_pending", 2) or 2)
+        except Exception:
+            max_pending = 2
+        max_pending = max(1, max_pending)
+        while self._tool_pending:
+            running = len(
+                [j for j in self._tool_jobs.values() if j.task and not j.task.done()]
+            )
+            if running >= max_pending:
+                break
+            job = self._tool_pending.popleft()
+            if job.consumed:
+                continue
+            self._register_and_start_tool_job(job)
+
+    async def _run_tool_job(self, job: ToolJob) -> None:
+        """后台执行工具调用并二次生成最终文本，完成后按三态回填。
+
+        不持有任何锁；失败/空结果仅日志 + 统计，不发声、不发事件。
+        """
+        try:
+            from server.core.tools.builtin import execute_tool_calls_async
+
+            try:
+                await execute_tool_calls_async(job.tool_calls, job.messages_snapshot)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                job.failed = True
+                self._tool_stats["failed"] += 1
+                logger.warning(
+                    "[ASYNC-TOOLS] 工具执行失败 job=%s: %s", job.job_id, e
+                )
+                return
+
+            # 二次生成：与旧同步路径同款 llm.chat 调用（TypeError 回退最小参数）
+            try:
+                resp = await job.llm.chat(
+                    messages=job.messages_snapshot,
+                    stream=False,
+                    temperature=job.temperature,
+                    max_tokens=job.max_tokens,
+                )
+            except TypeError:
+                resp = await job.llm.chat(
+                    messages=job.messages_snapshot, stream=False
+                )
+            text = (getattr(resp, "content", None) or "").strip()
+            if not text:
+                job.failed = True
+                self._tool_stats["failed"] += 1
+                logger.info(
+                    "[ASYNC-TOOLS] 工具任务结果为空，不发声不发事件 job=%s",
+                    job.job_id,
+                )
+                return
+
+            job.result_text = text
+            self._tool_stats["completed"] += 1
+            await self._handle_tool_job_completion(job, text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            job.failed = True
+            self._tool_stats["failed"] += 1
+            logger.warning(
+                "[ASYNC-TOOLS] 工具任务异常 job=%s: %s", job.job_id, e
+            )
+        finally:
+            # 失败/空结果/异常路径：消费并清理 job（成功路径已在完成分流中消费）
+            if not job.consumed:
+                self._consume_tool_job(job)
+            # 当前 job 结束（完成/失败/取消）：推进待运行队列
+            try:
+                self._pump_tool_pending()
+            except Exception as e:
+                logger.warning("[ASYNC-TOOLS] 队列推进失败: %s", e)
+
+    def _consume_tool_job(self, job: ToolJob) -> bool:
+        """幂等消费工具任务：首次返回 True 并置 consumed/从 _tool_jobs 移除；
+        重复消费返回 False（防重复播报/重复写上下文/重复发事件）。
+        """
+        if job is None:
+            return False
+        if job.consumed:
+            return False
+        job.consumed = True
+        self._tool_jobs.pop(job.job_id, None)
+        return True
+
+    def _put_incremental_text(self, text: str, reason: str) -> None:
+        """写入单槽增量语音文本（后到覆盖先到；覆盖非空槽时 _incremental_drops 计数）。"""
+        if not text:
+            return
+        if self._incremental_text:
+            self._incremental_drops += 1
+            logger.info(
+                "[ASYNC-TOOLS] 单槽增量文本覆盖旧值（drops=%d reason=%s）",
+                self._incremental_drops,
+                reason,
+            )
+        self._incremental_text = text
+        self._incremental_reason = reason
+
+    async def _handle_tool_job_completion(self, job: ToolJob, text: str) -> None:
+        """工具结果三态回填（D-5 默认三态）。
+
+        判断顺序（先特殊后一般，确保「新 utterance」即使空闲也不单独播）：
+        1) 新 utterance（_utterance_seq 变化）或 flush_on_gap=False → 并入单槽仅等下一轮吸收；
+        2) 用户正在说话 / 主回复在途（pipeline 未结束或 TTS 播放中）→ 入单槽待间隙补播；
+        3) 空闲且无新轮次且用户未说话且非回复中 → 立即续播 + 事件 + 记一轮上下文。
+        """
+        if not self._is_active:
+            self._consume_tool_job(job)
+            return
+
+        cfg = self._get_async_tools_cfg()
+        flush_on_gap = bool(getattr(cfg, "flush_on_gap", True))
+        new_utterance = self._utterance_seq != job.utterance_seq
+        user_speaking = bool(self.user_speech_active())
+        replying = (
+            (self._pipeline_task is not None and not self._pipeline_task.done())
+            or (self.client_id in _tts_playing_clients)
+        )
+
+        # 幂等：仅首次消费生效；重复调用不产生重复事件/上下文/TTS
+        if not self._consume_tool_job(job):
+            return
+
+        if new_utterance or not flush_on_gap:
+            # 态 3：并入单槽，仅用于下一轮主回复 messages 吸收（不补播）
+            self._put_incremental_text(text, reason="merge_next_turn")
+            logger.info(
+                "[ASYNC-TOOLS] 工具结果并入下一轮（new_utterance=%s flush_on_gap=%s）job=%s",
+                new_utterance,
+                flush_on_gap,
+                job.job_id,
+            )
+            return
+
+        if user_speaking or replying:
+            # 态 2：不抢话，写入单槽等待间隙补播
+            self._put_incremental_text(text, reason="wait_gap")
+            logger.info(
+                "[ASYNC-TOOLS] 工具结果入槽待间隙补播（speaking=%s replying=%s）job=%s",
+                user_speaking,
+                replying,
+                job.job_id,
+            )
+            return
+
+        # 态 1：空闲且无新轮次且用户未说话且非回复中 → 立即续播
+        started = self._start_incremental_playback(
+            text, job, reason="tool_result", record_turn=True
+        )
+        if not started:
+            # 占槽失败（极小竞态窗口）→ 退回单槽，等待间隙补播/下一轮吸收
+            self._put_incremental_text(text, reason="wait_gap")
+            logger.info(
+                "[ASYNC-TOOLS] 即时播报占槽失败，转入单槽 job=%s", job.job_id
+            )
+            return
+        logger.info(
+            "[ASYNC-TOOLS] 工具结果即时续播 len=%d job=%s", len(text), job.job_id
+        )
+
+    def _start_incremental_playback(
+        self,
+        text: str,
+        job: Optional[ToolJob],
+        reason: str,
+        record_turn: bool,
+        append_assistant: bool = False,
+    ) -> bool:
+        """占用 _pipeline_task 槽位启动增量文本播报（与主回复互斥，防双路 TTS）。
+
+        复用 _play_reply 同款 TextSmoother→TTS 流播；返回是否成功占槽启动。
+        """
+        if not text or not self._is_active:
+            return False
+        if self._pipeline_task is not None and not self._pipeline_task.done():
+            return False
+        if self.client_id in _tts_playing_clients:
+            return False
+        task = self._track_background_task(
+            asyncio.create_task(
+                self._play_incremental_reply(
+                    text,
+                    job,
+                    reason=reason,
+                    record_turn=record_turn,
+                    append_assistant=append_assistant,
+                )
+            )
+        )
+        self._pipeline_task = task
+        self._tool_stats["played"] += 1
+        return True
+
+    async def _send_incremental_text_event(self, text: str, reason: str) -> None:
+        """发送 voice.incremental_text raw 事件（与 agent_reply 同模式；失败仅 warning）。"""
+        try:
+            await self.manager.send_message(
+                self.client_id,
+                {
+                    "type": "voice.incremental_text",
+                    "data": {
+                        "text": text,
+                        "session_id": self.session_id,
+                        "reason": reason,
+                        "timestamp": time.time(),
+                    },
+                },
+            )
+        except Exception as e:
+            logger.warning(f"发送 voice.incremental_text 事件失败（仅告警）: {e}")
+
+    async def _play_incremental_reply(
+        self,
+        text: str,
+        job: Optional[ToolJob],
+        reason: str,
+        record_turn: bool,
+        append_assistant: bool = False,
+    ) -> None:
+        """播报增量工具结果文本（_play_reply 同款流式 TTS），完成后回填上下文。
+
+        - record_turn=True（态 1 即时续播）：`_record_context(job.user_text, text)` 记完整一轮；
+        - append_assistant=True（间隙补播）：仅追加 assistant 一条；
+        - 任务被新 utterance 打断时以 CancelledError 退出（不记上下文）。
+        """
+        if not text:
+            return
+        from server.services.text_smoother import TextSmoother
+
+        # 先发 raw 事件（前端可展示增量文本；发送失败仅 warning 不影响播报）
+        await self._send_incremental_text_event(text, reason)
+
+        async def _tokens():
+            # 按字符产出，模拟 LLM token 流（TextSmoother 按窗口聚合）
+            for ch in text:
+                yield ch
+
+        await set_tts_playing(self.client_id, True)
+        self._tts_chunk_index = 0
+        # 增量播报同为新一轮 TTS：允许首块音频重新开启 300ms 保护窗
+        self._tts_bargein_block_armed = False
+        # 语音延迟埋点：增量工具播报不属用户语音轮次，禁用 tts_first_chunk 打点
+        self._tts_first_chunk_pending = False
+        self._current_assistant_text = ""
+        completed = False
+        try:
+            async for chunk in self.tts_service.synthesize_stream_fine(
+                token_stream=self._tts_affect_stream(
+                    TextSmoother.smooth(_tokens(), window_ms=30, char_threshold=2)
+                ),
+                **self._build_tts_kwargs(),
+            ):
+                if chunk.get("is_final"):
+                    await self._send_tts_chunk(chunk, is_final=True)
+                    break
+                text_segment = chunk.get("text_segment", "")
+                if text_segment:
+                    self._current_assistant_text += text_segment
+                if chunk.get("audio_data"):
+                    await self._send_tts_chunk(chunk, is_final=False)
+            completed = True
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(
+                "[ASYNC-TOOLS] 增量文本播报失败（reason=%s）: %s", reason, e
+            )
+            completed = False
+        finally:
+            try:
+                await set_tts_playing(self.client_id, False)
+            except Exception:
+                pass
+            # 释放 _pipeline_task 槽位（仅当仍指向本任务时，避免误清其他任务）
+            try:
+                if self._pipeline_task is asyncio.current_task():
+                    self._pipeline_task = None
+            except Exception:
+                pass
+
+        if completed and record_turn and job is not None:
+            try:
+                await self._record_context(job.user_text, text)
+            except Exception as e:
+                logger.warning(f"[ASYNC-TOOLS] 增量文本上下文记录失败: {e}")
+        elif completed and append_assistant:
+            try:
+                from server.dependencies import get_context_manager
+
+                context_mgr = get_context_manager()
+                await context_mgr.add_message_async(
+                    session_id=self.session_id, role="assistant", content=text
+                )
+            except Exception as e:
+                logger.warning(f"[ASYNC-TOOLS] 间隙补播上下文追加失败: {e}")
+
+        # 播报结束即重新回到间隙：若期间又有工具结果入槽，继续补播
+        try:
+            await self._maybe_flush_incremental_on_gap()
+        except Exception as e:
+            logger.warning(f"[ASYNC-TOOLS] 补播后间隙检查失败: {e}")
+
+    async def _maybe_flush_incremental_on_gap(self) -> None:
+        """间隙补播：TTS 结束且用户静默、无主回复在途时，把单槽文本补播一次。
+
+        条件：会话活跃、flush_on_gap=True、槽非空、_pipeline_task 空或已 done、
+        本客户端不在 TTS 播放中、用户未在说话；任一不满足保持槽内容等待下次。
+        """
+        if not self._is_active:
+            return
+        cfg = self._get_async_tools_cfg()
+        if not bool(getattr(cfg, "flush_on_gap", True)):
+            return
+        if not self._incremental_text:
+            return
+        if self._pipeline_task is not None and not self._pipeline_task.done():
+            return
+        if self.client_id in _tts_playing_clients:
+            return
+        if self.user_speech_active():
+            return
+
+        text = self._incremental_text
+        self._incremental_text = ""
+        self._incremental_reason = "tool_result_gap"
+        started = self._start_incremental_playback(
+            text,
+            None,
+            reason="tool_result_gap",
+            record_turn=False,
+            append_assistant=True,
+        )
+        if not started:
+            # 占槽失败（并发竞态）→ 回填单槽，留给下次检查
+            self._put_incremental_text(text, reason="tool_result_gap")
+            return
+        logger.info("[ASYNC-TOOLS] 间隙补播增量文本 len=%d", len(text))
+
+    async def _maybe_flush_incremental_on_gap_safe(self) -> None:
+        """间隙补播调用包装：任何异常不影响语音主流程。"""
+        try:
+            await self._maybe_flush_incremental_on_gap()
+        except Exception as e:
+            logger.warning(f"间隙补播检查失败（忽略）: {e}")
+
+    def _absorb_incremental_into_messages(self, messages):
+        """把单槽增量工具文本并入下一轮主回复 messages（仅当槽非空）。
+
+        优先插在最后一条 user 之前（保持 user 位于末尾，兼容常见 chat 模板），
+        找不到 user 时追加到末尾；并入后清空单槽并计 merged。
+        async_tools 关闭时槽恒为空 → 与变更前逐字节一致。
+        """
+        if not self._incremental_text:
+            return messages
+        try:
+            merged_text = self._incremental_text
+            self._incremental_text = ""
+            self._incremental_reason = ""
+            if not isinstance(messages, list):
+                return messages
+            snapshot = list(messages)
+            insert_msg = {
+                "role": "system",
+                "content": f"[工具结果补充] {merged_text}",
+            }
+            user_idx = -1
+            for i in range(len(snapshot) - 1, -1, -1):
+                item = snapshot[i]
+                if isinstance(item, dict) and item.get("role") == "user":
+                    user_idx = i
+                    break
+            if user_idx >= 0:
+                snapshot.insert(user_idx, insert_msg)
+            else:
+                snapshot.append(insert_msg)
+            self._tool_stats["merged"] += 1
+            logger.info(
+                "[ASYNC-TOOLS] 单槽增量文本已并入下一轮 messages len=%d",
+                len(merged_text),
+            )
+            return snapshot
+        except Exception as e:
+            logger.warning(f"增量工具文本并入 messages 失败（忽略）: {e}")
+            return messages
 
     async def _cancel_stale_pipeline(self) -> None:
         """取消并回收旧流水线任务（覆盖 _pipeline_task 槽位前调用）
@@ -1211,6 +2283,8 @@ class DualStreamSession:
             self._current_assistant_text = ""
             self._final_user_text = ""
             self._pipeline_completed = False
+            # B2：主回复结束且状态复位后，若单槽有增量工具文本且满足间隙条件则补播
+            await self._maybe_flush_incremental_on_gap_safe()
 
     def _build_tts_kwargs(self) -> dict:
         """构建 Qwen3 统一编排合成参数：
@@ -1493,11 +2567,39 @@ class DualStreamSession:
                 # CancelledError），正常不会走到这里；此分支防御 cancel 竞态
                 # 窗口（取消送达前任务恰好抛错），确保 finish() 幂等安全。
                 logger.warning(f"等待流水线任务结束时捕获非取消异常: {e}")
-        # 取消所有追踪中的后台任务（打断判定/finalize 等），
-        # 防止断连后在途任务仍启动新的 LLM+TTS pipeline 向已死连接推流。
-        for task in list(self._background_tasks):
+        # B2：只有 finish() 取消在途工具任务（_cancel_stale_pipeline /
+        # _interrupt_pipeline 绝不取消它们，以保留工具副作用与结果）。
+        tool_tasks = []
+        for job in list(self._tool_jobs.values()):
+            task = getattr(job, "task", None)
+            if task is None:
+                continue
             if not task.done():
                 task.cancel()
+            tool_tasks.append(task)
+        # 待运行队列中的 job 尚未创建任务，直接丢弃
+        self._tool_pending.clear()
+        self._tool_jobs.clear()
+        if tool_tasks:
+            results = await asyncio.gather(*tool_tasks, return_exceptions=True)
+            for res in results:
+                if isinstance(res, BaseException) and not isinstance(
+                    res, asyncio.CancelledError
+                ):
+                    logger.debug(f"[ASYNC-TOOLS] 会话关闭回收工具任务异常（已吞）: {res}")
+        # 取消所有追踪中的后台任务（打断判定/finalize 等）并显式回收，
+        # 防止断连后在途任务仍启动新的 LLM+TTS pipeline 向已死连接推流。
+        bg_tasks = [t for t in list(self._background_tasks) if not t.done()]
+        for task in bg_tasks:
+            task.cancel()
+        if bg_tasks:
+            await asyncio.gather(*bg_tasks, return_exceptions=True)
+        # 释放单槽增量文本（不再补播/吸收）
+        self._incremental_text = ""
+        self._incremental_reason = ""
+        # Task 5：释放主动视觉帧缓存（只驻内存，不落盘/不进上下文）
+        self._proactive_frame = None
+        self._round_frame = None
         # 重置 TTS 播放状态
         try:
             await set_tts_playing(self.client_id, False)
@@ -1533,6 +2635,16 @@ def init_interrupt_module():
             logger.info("已加载 agent_interrupt 配置: %s", raw_cfg["agent_interrupt"])
     except Exception as e:
         logger.warning(f"加载 agent_interrupt 配置失败: {e}")
+
+    # JEV 模式预热传输层共享 HTTP 客户端：Windows 首次构造 AsyncClient 可能耗时数秒，
+    # 必须移出首次判定的 timeout_ms 窗口（否则首判必超时降级），仅启用 JEV 时执行一次
+    try:
+        if agent_interrupt.is_jev_mode_active():
+            from server.services.interrupt_jev_transport import prewarm_jev_transport
+            if prewarm_jev_transport():
+                logger.info("JEV 传输层共享 HTTP 客户端预热完成")
+    except Exception as e:
+        logger.warning(f"JEV 传输层预热失败: {e}")
 
 
 def init_audio_stream_processor(asr_client):
@@ -2026,56 +3138,6 @@ def register_audio_handlers(
                 message=str(e)
             ))
 
-    async def _maybe_agent_interrupt(session, asr_result):
-        """非阻塞"AI 打断人"判定：命中后停当前 TTS 并播插话回应。
-
-        内部判定（agent_interrupt_user.on_asr_partial_result）可能调用 LLM（~8s），
-        因此必须由调用方以 create_task 异步发起，绝不阻塞音频帧处理。
-
-        B3 在途防护：判定为 fire-and-forget（每帧 ASR 文本都可触发一次），若无
-        并发护栏，判定堆积时会并发占用多个 LLM 判定槽。此处加会话级在途标记：
-        已有判定在途时新触发直接丢弃（非阻塞、不排队），保证每时刻最多 1 个判定。
-
-        首包窗口护栏（2026-09-26 修复 4）：主回复首包未送出前不发起判定——判定
-        请求（~450 tokens prefill）会与主回复 decode 交错抢占，P7 插桩实测使
-        "首段补全/派发差"从 9~32ms 涨到 216~339ms（每轮 5~7 次判定，首次多落
-        在首包窗口内）。窗口结束（首块送出）即恢复判定。
-        """
-        if getattr(session, "_tts_first_chunk_pending", False):
-            return
-        if session._interrupt_judging:
-            return
-        session._interrupt_judging = True
-        try:
-            from server.services.agent_interrupt_user import get_agent_interrupt_module
-            agent_interrupt = get_agent_interrupt_module(session.client_id)
-            text = (asr_result.get("text") or "").strip()
-            if not text:
-                return
-            res = await agent_interrupt.on_asr_partial_result(
-                text,
-                is_final=bool(asr_result.get("is_final", False)),
-            )
-            decision = (res.get("decision") or "").strip().upper()
-            _note_agent_decision(session, decision, text)
-            # SILENT：说完不回复 → 写入历史（仅 user）并保留 ASR 上下文
-            if (
-                decision == "SILENT"
-                and asr_result.get("is_final", False)
-                and not session._has_triggered_this_utterance
-            ):
-                await session.record_silent_turn(text)
-            # 【标签解耦】路由决策收敛到 route_agent_interrupt_result：
-            # should_interrupt（真打断）→ interrupt_and_reply；
-            # should_reply（Feature B 回复）→ ensure_reply 回复兜底（不打断）。
-            await route_agent_interrupt_result(session, res)
-        except asyncio.CancelledError:
-            pass
-        except Exception as e:
-            logger.error(f"AI 插话判定错误: {e}")
-        finally:
-            session._interrupt_judging = False
-
     async def handle_voice_dual_stream(websocket, message, client_id):
         """双流式语音 handler：编排 ASR → LLM → TTS 全链路流水线
 
@@ -2164,6 +3226,11 @@ def register_audio_handlers(
                 action=VoiceActions.DUAL_STREAM,
                 data={"status": "ended"}
             ))
+            return
+
+        # ---- Task 5：主动视觉帧（独立消息，无 audio；必须在 audio 校验之前处理）----
+        if data.get("vision_frame") is not None:
+            session.accept_vision_frame(data.get("vision_frame"))
             return
 
         # ---- 处理音频帧 ----
@@ -2266,12 +3333,17 @@ def register_audio_handlers(
 
                 # 发送 VAD 状态给前端（与半双工模式格式一致，保持兼容）
                 status = "speech_start" if vad_result["is_speaking"] else "speech_end"
+                status_data = {
+                    "status": status,
+                    "speech_duration_ms": vad_result.get("speech_duration_ms", 0)
+                }
+                # Task 5：speech_start 时附带自增后的当前 utterance_seq（客户端回填到
+                # vision_frame；speech_end 不带，向后兼容）
+                if status == "speech_start":
+                    status_data["utterance_seq"] = session._utterance_seq
                 await manager.send_message(client_id, {
                     "type": "vad_status",
-                    "data": {
-                        "status": status,
-                        "speech_duration_ms": vad_result.get("speech_duration_ms", 0)
-                    }
+                    "data": status_data
                 })
 
             # ASR Partial Result 主驱动：立即触发 LLM Speculative Prefill

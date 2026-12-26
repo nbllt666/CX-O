@@ -35,6 +35,13 @@ from evalkit.config import EVALKIT_ROOT, EvalConfig
 
 DEFAULT_ASSET = os.path.join(EVALKIT_ROOT, "evalkit", "assets", "utterance_16k.wav")
 WS_EVENT_STAGES = ("asr_first_partial", "asr_final", "prefill_started", "tts_first_audio", "tts_done", "vad_speech_end")
+# 主动视觉探针占位帧：1x1 JPEG data URL（仅 send_vision_frame=True 时使用，不影响默认路径）
+DEFAULT_VISION_FRAME_DATA_URL = (
+    "data:image/jpeg;base64,"
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a"
+    "HBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAA"
+    "AAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+)
 
 
 class WsProbeError(RuntimeError):
@@ -97,6 +104,55 @@ def _classify(msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if kind.strip() == "error" or "error" in kind and msg.get("error"):
         return {"event": "server_error", "is_final": True, "text": json.dumps(msg, ensure_ascii=False)[:300]}
     return None
+
+
+def _vad_speech_start_info(msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """识别 vad_status speech_start：返回 {"utterance_seq": int}（无该字段时返回 {}），否则 None。
+
+    容错口径与 _classify 一致：type/action 任一命中 vad_status、data 可为 dict 或 JSON 字符串。
+    """
+    kind = f"{msg.get('action') or ''} {msg.get('type') or ''}"
+    if "vad_status" not in kind:
+        return None
+    data = msg.get("data")
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except (json.JSONDecodeError, ValueError):
+            data = {}
+    data = data if isinstance(data, dict) else {}
+    status = str(data.get("status") or msg.get("status") or "")
+    if status != "speech_start":
+        return None
+    raw_seq = data.get("utterance_seq")
+    if isinstance(raw_seq, int) and not isinstance(raw_seq, bool):
+        return {"utterance_seq": raw_seq}
+    return {}
+
+
+def build_vision_frame_message(
+    request_id: str,
+    utterance_seq: Optional[int] = None,
+    source: str = "screen",
+    image: Optional[str] = None,
+    ts: Optional[float] = None,
+) -> Dict[str, Any]:
+    """构造 voice.dual_stream 主动视觉帧消息（独立消息，不带 audio）。
+
+    utterance_seq 缺失时省略该字段（服务端宽容按当前 seq 接受一次）。
+    """
+    frame: Dict[str, Any] = {
+        "source": source,
+        "image": DEFAULT_VISION_FRAME_DATA_URL if image is None else image,
+        "ts": time.time() if ts is None else ts,
+    }
+    if isinstance(utterance_seq, int) and not isinstance(utterance_seq, bool):
+        frame["utterance_seq"] = utterance_seq
+    return {
+        "request_id": request_id,
+        "action": "voice.dual_stream",
+        "data": {"vision_frame": frame},
+    }
 
 
 def summarize_ws_turns(turns: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -280,6 +336,9 @@ class FullDuplexProbe:
         init_event = threading.Event()
         done_event = threading.Event()
         quiet_after_first_audio = 6.0
+        # 主动视觉探针请求队列：recv 线程登记 speech_start（utterance_seq 可能缺失），
+        # 主线程在送流/收尾循环中串行发送（避免跨线程并发 WS send）。默认关闭时恒为空。
+        vision_requests: List[Dict[str, Any]] = []
 
         def _recv_loop() -> None:
             """收包线程：init 应答置位 init_event；t0 后记录事件时刻，触发收尾。"""
@@ -339,6 +398,12 @@ class FullDuplexProbe:
                     done_event.set()
                     return
 
+                # Task 6 可选探针：收到 vad_status speech_start 时登记一帧主动视觉请求
+                if cfg.send_vision_frame:
+                    vad_info = _vad_speech_start_info(msg)
+                    if vad_info is not None:
+                        vision_requests.append(vad_info)
+
                 ev = _classify(msg)
                 if ev is None:
                     state["last_msg_t"] = now
@@ -382,7 +447,16 @@ class FullDuplexProbe:
         # ---- 实时节奏流式发帧（recv 线程并发记录事件）----
         t0 = time.perf_counter()
         state["t0"] = t0
+
+        def _flush_vision_frames() -> None:
+            """发送 recv 线程登记的主动视觉帧（主线程串行写 WS，独立消息不带 audio）。"""
+            while vision_requests:
+                req = vision_requests.pop(0)
+                ws.send(json.dumps(build_vision_frame_message(rid, **req)))
+
         for idx, frame in enumerate(frames):
+            if cfg.send_vision_frame:
+                _flush_vision_frames()
             ws.send(json.dumps({"request_id": rid, "action": "voice.dual_stream",
                                 "data": {"audio": base64.b64encode(frame).decode("ascii")}}))
             if cfg.real_time_pacing:
@@ -393,7 +467,19 @@ class FullDuplexProbe:
 
         # ---- 等待收尾（tts_done / 静默收尾 / 整体超时）----
         remaining = cfg.turn_timeout_seconds - (time.perf_counter() - t0)
-        done_event.wait(timeout=max(0.1, remaining))
+        if not cfg.send_vision_frame:
+            # 默认关闭：阻塞等待收尾，行为与改动前逐字节一致
+            done_event.wait(timeout=max(0.1, remaining))
+        else:
+            # 可选探针：小步轮询，确保收尾窗口内收到的 speech_start 也能发出 vision_frame
+            deadline = time.perf_counter() + max(0.1, remaining)
+            while not done_event.is_set():
+                _flush_vision_frames()
+                left = deadline - time.perf_counter()
+                if left <= 0:
+                    break
+                done_event.wait(timeout=min(0.05, left))
+            _flush_vision_frames()
         done_event.set()  # 通知 recv 线程退出
         recv_thread.join(timeout=2)
         try:
